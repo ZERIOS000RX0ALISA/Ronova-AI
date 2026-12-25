@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AppDatabase
+import com.example.data.repository.AttachmentRepository
 import com.example.data.repository.ConversationRepository
 import com.example.data.repository.EndpointRepository
 import com.example.data.repository.WorkspaceRepository
@@ -28,6 +29,23 @@ import com.example.ui.screens.chat.ChatViewModel
 import com.example.ui.screens.home.HomeScreen
 import com.example.ui.screens.home.HomeViewModel
 import com.example.ui.theme.RonovaTheme
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.example.data.model.AppLanguage
+import com.example.data.model.AppSettings
+import com.example.data.repository.SettingsRepository
+import com.example.ui.components.SettingsDialog
+import kotlinx.coroutines.launch
+
+import com.example.diagnostics.LogCategory
+import com.example.diagnostics.LogLevel
+import com.example.diagnostics.RonovaLogManager
+import androidx.compose.runtime.LaunchedEffect
 
 sealed class Screen {
     data object Home : Screen()
@@ -40,22 +58,51 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        // Initialize Ronova Log diagnostic subsystem early in application lifecycle
+        try {
+            RonovaLogManager.init(applicationContext)
+        } catch (_: Throwable) {
+            // Diagnostics must never prevent application startup
+        }
+
         val database = AppDatabase.getInstance(applicationContext)
         val endpointRepository = EndpointRepository(database.endpointProfileDao())
         val workspaceRepository = WorkspaceRepository(database.workspaceDao())
-        val conversationRepository = ConversationRepository(
-            database.conversationDao(),
-            database.messageDao()
+        val attachmentRepository = AttachmentRepository.forApp(applicationContext, database)
+        val conversationRepository = ConversationRepository.create(
+            database = database,
+            attachmentRepository = attachmentRepository
         )
+        val settingsRepository = SettingsRepository(database.settingsDao())
 
         setContent {
-            RonovaTheme(darkTheme = true) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    RonovaAppNavigation(
-                        endpointRepository = endpointRepository,
-                        workspaceRepository = workspaceRepository,
-                        conversationRepository = conversationRepository
-                    )
+            val settings by settingsRepository.settings.collectAsState(initial = AppSettings())
+            val configuration = LocalConfiguration.current
+            val appLanguage = AppLanguage.fromCode(settings.language)
+            val layoutDirection = when (appLanguage) {
+                AppLanguage.ARABIC -> LayoutDirection.Rtl
+                AppLanguage.ENGLISH -> LayoutDirection.Ltr
+                AppLanguage.SYSTEM -> {
+                    val sysLocale = configuration.locales.get(0) ?: java.util.Locale.getDefault()
+                    if (androidx.core.text.TextUtilsCompat.getLayoutDirectionFromLocale(sysLocale) == androidx.core.view.ViewCompat.LAYOUT_DIRECTION_RTL) {
+                        LayoutDirection.Rtl
+                    } else {
+                        LayoutDirection.Ltr
+                    }
+                }
+            }
+
+            CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                RonovaTheme(darkTheme = true) {
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        RonovaAppNavigation(
+                            endpointRepository = endpointRepository,
+                            workspaceRepository = workspaceRepository,
+                            conversationRepository = conversationRepository,
+                            attachmentRepository = attachmentRepository,
+                            settingsRepository = settingsRepository
+                        )
+                    }
                 }
             }
         }
@@ -66,9 +113,91 @@ class MainActivity : ComponentActivity() {
 fun RonovaAppNavigation(
     endpointRepository: EndpointRepository,
     workspaceRepository: WorkspaceRepository,
-    conversationRepository: ConversationRepository
+    conversationRepository: ConversationRepository,
+    attachmentRepository: AttachmentRepository,
+    settingsRepository: SettingsRepository
 ) {
     var currentScreen by remember { mutableStateOf<Screen>(Screen.Home) }
+    var isSettingsOpen by remember { mutableStateOf(false) }
+    val currentSettings by settingsRepository.settings.collectAsState(initial = AppSettings())
+    val coroutineScope = rememberCoroutineScope()
+    var navigationStartTime by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    fun navigateTo(target: Screen) {
+        val targetName = when (target) {
+            is Screen.Home -> "Home"
+            is Screen.AddModel -> "AddModel"
+            is Screen.Chat -> "Chat(${target.conversationId})"
+        }
+        if (target is Screen.Chat) {
+            RonovaLogManager.getInstance().log(
+                level = LogLevel.INFO,
+                category = LogCategory.CONVERSATION,
+                eventName = "CHAT_NAVIGATION_REQUESTED",
+                message = "Navigating to chat ${target.conversationId}",
+                correlationId = target.conversationId,
+                component = "MainActivity"
+            )
+        }
+        RonovaLogManager.getInstance().log(
+            level = LogLevel.INFO,
+            category = LogCategory.NAVIGATION,
+            eventName = "NAVIGATION_STARTED",
+            message = "Navigating to $targetName",
+            component = "Navigation"
+        )
+        navigationStartTime = System.currentTimeMillis()
+        currentScreen = target
+    }
+
+    LaunchedEffect(currentScreen) {
+        val duration = System.currentTimeMillis() - navigationStartTime
+        val screenName = when (currentScreen) {
+            is Screen.Home -> "Home"
+            is Screen.AddModel -> "AddModel"
+            is Screen.Chat -> "Chat(${(currentScreen as Screen.Chat).conversationId})"
+        }
+        RonovaLogManager.getInstance().log(
+            level = LogLevel.INFO,
+            category = LogCategory.NAVIGATION,
+            eventName = "NAVIGATION_COMPLETED",
+            message = "Navigation to $screenName completed",
+            durationMs = duration,
+            component = "Navigation"
+        )
+    }
+
+    if (isSettingsOpen) {
+        SettingsDialog(
+            currentSettings = currentSettings,
+            onSaveSettings = { updated ->
+                coroutineScope.launch {
+                    settingsRepository.saveSettings(updated)
+                }
+            },
+            onDismiss = {
+                RonovaLogManager.getInstance().log(
+                    level = LogLevel.INFO,
+                    category = LogCategory.NAVIGATION,
+                    eventName = "SETTINGS_RETURNED",
+                    message = "Returned from Preferences dialog",
+                    component = "Settings"
+                )
+                isSettingsOpen = false
+            }
+        )
+    }
+
+    fun openSettings() {
+        RonovaLogManager.getInstance().log(
+            level = LogLevel.INFO,
+            category = LogCategory.NAVIGATION,
+            eventName = "SETTINGS_OPENED",
+            message = "Opened Preferences dialog",
+            component = "Settings"
+        )
+        isSettingsOpen = true
+    }
 
     AnimatedContent(
         targetState = currentScreen,
@@ -86,8 +215,9 @@ fun RonovaAppNavigation(
                 }
                 HomeScreen(
                     viewModel = homeViewModel,
-                    onNavigateToAddModel = { currentScreen = Screen.AddModel() },
-                    onOpenConversation = { convId -> currentScreen = Screen.Chat(convId) }
+                    onNavigateToAddModel = { navigateTo(Screen.AddModel()) },
+                    onOpenConversation = { convId -> navigateTo(Screen.Chat(convId)) },
+                    onOpenSettings = { openSettings() }
                 )
             }
 
@@ -99,19 +229,11 @@ fun RonovaAppNavigation(
                     viewModel = addModelViewModel,
                     onBack = {
                         val returnConvId = screen.returnToConversationId
-                        currentScreen = if (returnConvId != null) {
-                            Screen.Chat(returnConvId)
-                        } else {
-                            Screen.Home
-                        }
+                        navigateTo(if (returnConvId != null) Screen.Chat(returnConvId) else Screen.Home)
                     },
-                    onProfileSaved = { savedProfile ->
+                    onProfileSaved = { _ ->
                         val returnConvId = screen.returnToConversationId
-                        currentScreen = if (returnConvId != null) {
-                            Screen.Chat(returnConvId)
-                        } else {
-                            Screen.Home
-                        }
+                        navigateTo(if (returnConvId != null) Screen.Chat(returnConvId) else Screen.Home)
                     }
                 )
             }
@@ -121,15 +243,17 @@ fun RonovaAppNavigation(
                     ChatViewModel(
                         conversationId = screen.conversationId,
                         conversationRepository = conversationRepository,
-                        endpointRepository = endpointRepository
+                        endpointRepository = endpointRepository,
+                        attachmentRepository = attachmentRepository
                     )
                 }
                 ChatScreen(
                     viewModel = chatViewModel,
-                    onBack = { currentScreen = Screen.Home },
+                    onBack = { navigateTo(Screen.Home) },
                     onNavigateToAddModel = {
-                        currentScreen = Screen.AddModel(returnToConversationId = screen.conversationId)
-                    }
+                        navigateTo(Screen.AddModel(returnToConversationId = screen.conversationId))
+                    },
+                    onOpenSettings = { openSettings() }
                 )
             }
         }

@@ -452,34 +452,10 @@ class AnthropicAdapter(
     }
 
     private fun mapHttpError(code: Int, baseUrl: String, path: String, responseBody: String?): String {
-        val detail = try {
-            if (!responseBody.isNullOrBlank()) {
-                val json = JSONObject(responseBody)
-                val errorObj = json.optJSONObject("error")
-                errorObj?.optString("message") ?: responseBody.take(150)
-            } else ""
-        } catch (_: Exception) {
-            responseBody?.take(150) ?: ""
-        }
-
-        return when (code) {
-            400 -> "Bad Request (400): $detail"
-            401 -> "Anthropic Authentication Failed (401): Invalid x-api-key. $detail"
-            403 -> "Forbidden (403): Your Anthropic account lacks permission for this model. $detail"
-            404 -> "Not found (404) at $baseUrl$path. $detail"
-            429 -> "Anthropic Rate Limit Exceeded (429): $detail"
-            529, 500, 503 -> "Anthropic servers overloaded ($code). Please try again shortly."
-            else -> "Anthropic error ($code): $detail"
-        }
+        return com.example.domain.error.NetworkErrorMapper.mapHttpError(code, baseUrl, path, responseBody)
     }
 
     private fun mapException(e: Exception, baseUrl: String): Exception {
-        return when (e) {
-            is UnknownHostException -> IOException("DNS failure: Unable to reach Anthropic endpoint '$baseUrl'. Check internet connection.", e)
-            is ConnectException -> IOException("Connection refused while connecting to Anthropic ($baseUrl).", e)
-            is SocketTimeoutException -> IOException("Connection timed out waiting for Anthropic response.", e)
-            is IOException -> e
-            else -> IOException("Anthropic error: ${e.localizedMessage ?: "Unknown failure"}", e)
-        }
+        return com.example.domain.error.NetworkErrorMapper.mapException(e, baseUrl)
     }
 }

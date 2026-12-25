@@ -37,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -497,55 +498,84 @@ fun AddModelScreen(
                 }
             }
 
-            // 4. Discovered Models (shown when test succeeds)
-            AnimatedVisibility(visible = state.discoveredModels.isNotEmpty()) {
+            // 4. Model Selection & Identifier (shown when test succeeds)
+            AnimatedVisibility(visible = state.hasTestedSuccessfully) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "DISCOVERED MODELS (${state.discoveredModels.size})",
+                        text = "MODEL CONFIGURATION",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         letterSpacing = 1.sp
                     )
 
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            state.discoveredModels.forEach { model ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { viewModel.selectModel(model.id) }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = state.selectedModel == model.id,
-                                        onClick = { viewModel.selectModel(model.id) },
-                                        colors = RadioButtonDefaults.colors(
-                                            selectedColor = RonovaCrimson,
-                                            unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column {
-                                        Text(
-                                            text = model.id,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (state.selectedModel == model.id) FontWeight.Bold else FontWeight.Normal,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (!model.ownedBy.isNullOrEmpty()) {
-                                            Text(
-                                                text = "by ${model.ownedBy}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    OutlinedTextField(
+                        value = state.selectedModel,
+                        onValueChange = { viewModel.selectModel(it) },
+                        label = { Text("Model Identifier") },
+                        placeholder = { Text("e.g. gpt-4o, llama3:8b, gemini-2.5-flash") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("model_identifier_input"),
+                        singleLine = true,
+                        colors = textFieldColors(),
+                        shape = RoundedCornerShape(10.dp),
+                        supportingText = {
+                            Text(
+                                text = if (state.discoveredModels.isNotEmpty()) "Select from discovered models below or customize the ID" else "Enter the target model ID for this endpoint",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    )
+
+                    if (state.discoveredModels.isNotEmpty()) {
+                        Text(
+                            text = "DISCOVERED MODELS (${state.discoveredModels.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            letterSpacing = 1.sp
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                state.discoveredModels.forEach { model ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { viewModel.selectModel(model.id) }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = state.selectedModel == model.id,
+                                            onClick = { viewModel.selectModel(model.id) },
+                                            colors = RadioButtonDefaults.colors(
+                                                selectedColor = RonovaCrimson,
+                                                unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = model.id,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (state.selectedModel == model.id) FontWeight.Bold else FontWeight.Normal,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (!model.ownedBy.isNullOrEmpty()) {
+                                                Text(
+                                                    text = "by ${model.ownedBy}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -598,6 +628,34 @@ fun AddModelScreen(
                 )
             }
 
+            // Save Error Banner
+            AnimatedVisibility(visible = state.saveError != null) {
+                state.saveError?.let { err ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(RonovaCrimson.copy(alpha = 0.15f))
+                            .border(1.dp, RonovaCrimson.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = RonovaCrimson,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
 
             // 6. Save Profile Button
@@ -607,7 +665,7 @@ fun AddModelScreen(
                         onProfileSaved(saved)
                     }
                 },
-                enabled = state.hasTestedSuccessfully && state.selectedModel.isNotBlank(),
+                enabled = state.hasTestedSuccessfully && state.selectedModel.isNotBlank() && !state.isSaving,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
@@ -620,11 +678,31 @@ fun AddModelScreen(
                 ),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text(
-                    text = if (state.hasTestedSuccessfully) "Save Endpoint Profile" else "Test Connection to Enable Saving",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                if (state.isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Saving Endpoint...",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Text(
+                        text = if (!state.hasTestedSuccessfully) {
+                            "Test Connection to Enable Saving"
+                        } else if (state.selectedModel.isBlank()) {
+                            "Enter Model Identifier to Save"
+                        } else {
+                            "Save Endpoint Profile"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))

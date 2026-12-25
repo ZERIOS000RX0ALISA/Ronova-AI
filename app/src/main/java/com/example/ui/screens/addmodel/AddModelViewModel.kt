@@ -10,6 +10,10 @@ import com.example.data.model.ProfileCategory
 import com.example.data.model.ProviderType
 import com.example.data.repository.EndpointRepository
 import com.example.domain.tester.ConnectionTester
+import com.example.diagnostics.LogCategory
+import com.example.diagnostics.LogLevel
+import com.example.diagnostics.RonovaLogManager
+import com.example.diagnostics.RonovaLogSanitizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +38,9 @@ data class AddModelUiState(
     val discoveredModels: List<ModelInfo> = emptyList(),
     val selectedModel: String = "",
     val category: String = ProfileCategory.ASTRA,
+    val isSaving: Boolean = false,
     val isSaved: Boolean = false,
+    val saveError: String? = null,
     val hasTestedSuccessfully: Boolean = false
 )
 
@@ -191,39 +197,71 @@ class AddModelViewModel(
             selectedModel = state.selectedModel.trim()
         )
 
+        RonovaLogManager.getInstance().log(
+            level = LogLevel.INFO,
+            category = LogCategory.NETWORK,
+            eventName = "MODEL_CONNECTION_TEST_STARTED",
+            message = "Testing connection for provider=${state.providerType}, baseUrl=${RonovaLogSanitizer.maskUrl(state.baseUrl)}",
+            component = "AddModelViewModel"
+        )
+
+        val startTime = System.currentTimeMillis()
         _uiState.update {
             it.copy(
                 isTesting = true,
                 testError = null,
-                testSuccess = null
+                testSuccess = null,
+                saveError = null
             )
         }
 
         viewModelScope.launch {
             val result = connectionTester.test(tempProfile)
+            val duration = System.currentTimeMillis() - startTime
             result.fold(
                 onSuccess = { status ->
+                    RonovaLogManager.getInstance().log(
+                        level = LogLevel.INFO,
+                        category = LogCategory.NETWORK,
+                        eventName = "MODEL_CONNECTION_TEST_SUCCEEDED",
+                        message = "Connection test passed: modelsFound=${status.models.size}, latencyMs=${status.latencyMs}",
+                        durationMs = duration,
+                        component = "AddModelViewModel"
+                    )
                     val defaultSelection = status.models.firstOrNull()?.id ?: ""
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { current ->
+                        val resolvedModel = when {
+                            current.selectedModel.isNotBlank() && (status.models.isEmpty() || status.models.any { m -> m.id == current.selectedModel }) -> current.selectedModel
+                            defaultSelection.isNotBlank() -> defaultSelection
+                            current.selectedModel.isNotBlank() -> current.selectedModel
+                            current.providerType == ProviderType.GEMINI -> "gemini-2.5-flash"
+                            current.providerType == ProviderType.ANTHROPIC -> "claude-3-7-sonnet-20250219"
+                            else -> "default"
+                        }
+                        current.copy(
                             isTesting = false,
                             testSuccess = status,
                             testError = null,
                             discoveredModels = status.models,
-                            selectedModel = if (it.selectedModel.isNotEmpty() && status.models.any { m -> m.id == it.selectedModel }) {
-                                it.selectedModel
-                            } else {
-                                defaultSelection
-                            },
+                            selectedModel = resolvedModel,
                             hasTestedSuccessfully = true
                         )
                     }
                 },
                 onFailure = { error ->
+                    val errorMsg = error.localizedMessage ?: "Connection failed with unknown error."
+                    RonovaLogManager.getInstance().log(
+                        level = LogLevel.ERROR,
+                        category = LogCategory.NETWORK,
+                        eventName = "MODEL_CONNECTION_TEST_FAILED",
+                        message = "Connection test failed: $errorMsg",
+                        durationMs = duration,
+                        component = "AddModelViewModel"
+                    )
                     _uiState.update {
                         it.copy(
                             isTesting = false,
-                            testError = error.localizedMessage ?: "Connection failed with unknown error.",
+                            testError = errorMsg,
                             testSuccess = null,
                             hasTestedSuccessfully = false
                         )
@@ -244,9 +282,48 @@ class AddModelViewModel(
     }
 
     fun saveProfile(onSuccess: (EndpointProfile) -> Unit) {
+        RonovaLogManager.getInstance().log(
+            level = LogLevel.INFO,
+            category = LogCategory.STORAGE,
+            eventName = "MODEL_SAVE_ACTION_RECEIVED",
+            message = "Save profile action triggered",
+            component = "AddModelViewModel"
+        )
+
         val state = _uiState.value
-        if (!state.hasTestedSuccessfully) return
-        if (state.selectedModel.isBlank()) return
+        if (!state.hasTestedSuccessfully) {
+            val errorMsg = "Cannot save model profile: connection has not been verified."
+            RonovaLogManager.getInstance().log(
+                level = LogLevel.WARN,
+                category = LogCategory.STORAGE,
+                eventName = "MODEL_SAVE_VALIDATION_FAILED",
+                message = errorMsg,
+                component = "AddModelViewModel"
+            )
+            _uiState.update { it.copy(saveError = errorMsg) }
+            return
+        }
+        if (state.selectedModel.isBlank()) {
+            val errorMsg = "Cannot save model profile: model identifier is blank."
+            RonovaLogManager.getInstance().log(
+                level = LogLevel.WARN,
+                category = LogCategory.STORAGE,
+                eventName = "MODEL_SAVE_VALIDATION_FAILED",
+                message = errorMsg,
+                component = "AddModelViewModel"
+            )
+            _uiState.update { it.copy(saveError = errorMsg) }
+            return
+        }
+
+        _uiState.update { it.copy(isSaving = true, saveError = null) }
+        RonovaLogManager.getInstance().log(
+            level = LogLevel.INFO,
+            category = LogCategory.STORAGE,
+            eventName = "MODEL_SAVE_STARTED",
+            message = "Starting persistence for model=${state.selectedModel}, provider=${state.providerType}, name=${state.name}",
+            component = "AddModelViewModel"
+        )
 
         val selectedModelInfo = state.discoveredModels.firstOrNull { it.id == state.selectedModel }
         val isGemini = state.providerType == ProviderType.GEMINI
@@ -270,10 +347,34 @@ class AddModelViewModel(
             )
         )
 
+        val startTime = System.currentTimeMillis()
         viewModelScope.launch {
-            endpointRepository.saveProfile(profile)
-            _uiState.update { it.copy(isSaved = true) }
-            onSuccess(profile)
+            try {
+                endpointRepository.saveProfile(profile)
+                val duration = System.currentTimeMillis() - startTime
+                RonovaLogManager.getInstance().log(
+                    level = LogLevel.INFO,
+                    category = LogCategory.STORAGE,
+                    eventName = "MODEL_SAVE_SUCCEEDED",
+                    message = "Model profile saved successfully: id=${profile.id}, name=${profile.name}",
+                    durationMs = duration,
+                    component = "AddModelViewModel"
+                )
+                _uiState.update { it.copy(isSaving = false, isSaved = true) }
+                onSuccess(profile)
+            } catch (e: Exception) {
+                val duration = System.currentTimeMillis() - startTime
+                val errorMsg = e.localizedMessage ?: "Failed to save profile: ${e.javaClass.simpleName}"
+                RonovaLogManager.getInstance().log(
+                    level = LogLevel.ERROR,
+                    category = LogCategory.STORAGE,
+                    eventName = "MODEL_SAVE_FAILED",
+                    message = errorMsg,
+                    durationMs = duration,
+                    component = "AddModelViewModel"
+                )
+                _uiState.update { it.copy(isSaving = false, saveError = errorMsg) }
+            }
         }
     }
 }

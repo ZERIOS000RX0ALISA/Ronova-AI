@@ -71,6 +71,9 @@ import com.example.data.model.Conversation
 import com.example.data.model.EndpointProfile
 import com.example.data.model.ProfileCategory
 import com.example.data.model.Workspace
+import com.example.diagnostics.LogCategory
+import com.example.diagnostics.LogLevel
+import com.example.diagnostics.RonovaLogManager
 import com.example.ui.components.RonovaLoadingIndicator
 import com.example.ui.theme.CategoryAstra
 import com.example.ui.theme.CategoryFlash
@@ -82,12 +85,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import androidx.compose.material.icons.filled.Settings
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
     onNavigateToAddModel: () -> Unit,
-    onOpenConversation: (String) -> Unit
+    onOpenConversation: (String) -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
 
@@ -133,7 +139,7 @@ fun HomeScreen(
                     Button(
                         onClick = onNavigateToAddModel,
                         modifier = Modifier
-                            .padding(end = 8.dp)
+                            .padding(end = 4.dp)
                             .testTag("add_model_button"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = RonovaPurple,
@@ -152,6 +158,17 @@ fun HomeScreen(
                             text = "Add Model",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Preferences",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
@@ -436,7 +453,17 @@ private fun ConversationsTabContent(
                 ConversationListItem(
                     conversation = conv,
                     profile = profile,
-                    onClick = { onOpenConversation(conv.id) },
+                    onClick = {
+                        RonovaLogManager.getInstance().log(
+                            level = LogLevel.INFO,
+                            category = LogCategory.CONVERSATION,
+                            eventName = "CHAT_OPEN_ACTION_RECEIVED",
+                            message = "Opening existing chat ${conv.id} ('${conv.title}')",
+                            correlationId = conv.id,
+                            component = "HomeScreen"
+                        )
+                        onOpenConversation(conv.id)
+                    },
                     onRename = { onRename(conv) },
                     onDelete = { onDelete(conv) }
                 )

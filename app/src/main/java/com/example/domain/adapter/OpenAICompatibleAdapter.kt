@@ -471,33 +471,11 @@ class OpenAICompatibleAdapter(
         return list
     }
 
-    private fun mapHttpError(code: Int, baseUrl: String, path: String): String {
-        return when (code) {
-            401 -> "Unauthorized (401): Invalid or missing API key for this endpoint."
-            403 -> "Forbidden (403): Access denied. Your API key does not have permission or account is restricted."
-            404 -> "Endpoint not found (404): The path '$path' was not found at '$baseUrl'. Check if '/v1' is needed in the URL."
-            429 -> "Rate limited (429): You have exceeded the rate limit or quota for this model provider."
-            500, 502, 503, 504 -> "Server error ($code): The remote endpoint '$baseUrl' returned an internal error. Please try again later."
-            else -> "HTTP request failed with status code $code ($baseUrl$path)."
-        }
+    private fun mapHttpError(code: Int, baseUrl: String, path: String, responseBody: String? = null): String {
+        return com.example.domain.error.NetworkErrorMapper.mapHttpError(code, baseUrl, path, responseBody)
     }
 
     private fun mapException(e: Exception, baseUrl: String): Exception {
-        return when (e) {
-            is UnknownHostException -> IOException(
-                "DNS / host resolution failure: Unable to resolve host '${e.message ?: baseUrl}'. Check URL spelling or network connection.",
-                e
-            )
-            is ConnectException -> IOException(
-                "Unreachable host: Connection refused at '$baseUrl'. Ensure the local server (Ollama, LM Studio, etc.) is running and listening on the given IP and port.",
-                e
-            )
-            is SocketTimeoutException -> IOException(
-                "Connection timeout: The endpoint at '$baseUrl' did not respond within the timeout limit (12s). Check if the IP is correct and accessible from this device.",
-                e
-            )
-            is IOException -> e
-            else -> IOException("Network error: ${e.localizedMessage ?: "Unknown connection failure"}", e)
-        }
+        return com.example.domain.error.NetworkErrorMapper.mapException(e, baseUrl)
     }
 }

@@ -5,9 +5,10 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.example.data.storage.AttachmentContentAccess
+import com.example.data.storage.AttachmentStorageManager
+import com.example.data.storage.DefaultAttachmentContentAccess
+import com.example.data.storage.LocalAttachmentStorageManager
 
 @Database(
     entities = [
@@ -16,10 +17,16 @@ import kotlinx.coroutines.launch
         WorkspaceEntity::class,
         ConversationEntity::class,
         MessageEntity::class,
-        AppSettingsEntity::class
+        AppSettingsEntity::class,
+        AttachmentEntity::class,
+        QuestionVersionEntity::class,
+        QuestionVersionAttachmentEntity::class,
+        DraftAttachmentEntity::class,
+        AnswerVersionEntity::class,
+        StorageMigrationIssueEntity::class
     ],
-    version = 3,
-    exportSchema = false
+    version = 7,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun endpointProfileDao(): EndpointProfileDao
@@ -27,18 +34,24 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun conversationDao(): ConversationDao
     abstract fun messageDao(): MessageDao
     abstract fun settingsDao(): SettingsDao
+    abstract fun attachmentDao(): AttachmentDao
+    abstract fun questionVersionDao(): QuestionVersionDao
+    abstract fun draftAttachmentDao(): DraftAttachmentDao
+    abstract fun answerVersionDao(): AnswerVersionDao
+    abstract fun migrationIssueDao(): StorageMigrationIssueDao
 
     companion object {
+        const val DATABASE_NAME = "ronova_ai.db"
         const val DEFAULT_WORKSPACE_ID = "default-workspace-001"
 
-        private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+        internal val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN reasoningContent TEXT DEFAULT NULL")
                 db.execSQL("ALTER TABLE messages ADD COLUMN thoughtDurationSeconds INTEGER DEFAULT NULL")
             }
         }
 
-        private val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+        internal val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE endpoint_profiles ADD COLUMN thinkingBudget INTEGER DEFAULT NULL")
                 db.execSQL("ALTER TABLE conversations ADD COLUMN isThinkingEnabled INTEGER NOT NULL DEFAULT 1")
@@ -47,46 +60,168 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN language TEXT NOT NULL DEFAULT 'system'")
+            }
+        }
+
+        internal val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN questionVersionsJson TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE messages ADD COLUMN activeQuestionVersionId TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE messages ADD COLUMN answerHistoryJson TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE messages ADD COLUMN activeAnswerIndex INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN parentUserMessageId TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE messages ADD COLUMN generationStatus TEXT NOT NULL DEFAULT 'COMPLETED'")
+            }
+        }
+
+        internal val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `answer_versions_new` (
+                        `answerId` TEXT NOT NULL,
+                        `assistantMessageId` TEXT NOT NULL,
+                        `questionVersionId` TEXT,
+                        `answerIndex` INTEGER NOT NULL,
+                        `questionContentSnapshot` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `reasoningContent` TEXT,
+                        `thoughtDurationSeconds` INTEGER,
+                        `providerType` TEXT,
+                        `modelName` TEXT,
+                        `generationStatus` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`answerId`),
+                        FOREIGN KEY(`assistantMessageId`) REFERENCES `messages`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`questionVersionId`) REFERENCES `question_versions`(`versionId`) ON UPDATE NO ACTION ON DELETE NO ACTION
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `answer_versions_new` (
+                        `answerId`, `assistantMessageId`, `questionVersionId`, `answerIndex`,
+                        `questionContentSnapshot`, `content`, `reasoningContent`,
+                        `thoughtDurationSeconds`, `providerType`, `modelName`,
+                        `generationStatus`, `createdAt`
+                    )
+                    SELECT
+                        `answerId`, `assistantMessageId`, `questionVersionId`, `answerIndex`,
+                        `questionContentSnapshot`, `content`, `reasoningContent`,
+                        `thoughtDurationSeconds`, `providerType`, `modelName`,
+                        `generationStatus`, `createdAt`
+                    FROM `answer_versions`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `answer_versions`")
+                db.execSQL("ALTER TABLE `answer_versions_new` RENAME TO `answer_versions`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_answer_versions_assistantMessageId_answerIndex` ON `answer_versions` (`assistantMessageId`, `answerIndex`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_answer_versions_assistantMessageId_createdAt` ON `answer_versions` (`assistantMessageId`, `createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_answer_versions_questionVersionId` ON `answer_versions` (`questionVersionId`)")
+            }
+        }
+
+        /**
+         * Creates the controlled Room v5 -> v6 migration wired to the Phase 1 physical storage
+         * subsystem for the given [context].
+         */
+        fun createMigration5To6(context: Context): Migration5To6 {
+            val appContext = context.applicationContext
+            val storageManager = LocalAttachmentStorageManager.forApp(appContext)
+            val contentAccess = DefaultAttachmentContentAccess(storageManager)
+            return Migration5To6(
+                storageManager = storageManager,
+                contentAccess = contentAccess,
+                context = appContext
+            )
+        }
+
+        /**
+         * Creates a Room v5 -> v6 migration backed by caller-supplied Phase 1 storage dependencies
+         * (used for dependency injection and isolated migration test harnesses).
+         */
+        fun createMigration5To6(
+            storageManager: AttachmentStorageManager,
+            contentAccess: AttachmentContentAccess,
+            context: Context? = null
+        ): Migration5To6 {
+            return Migration5To6(
+                storageManager = storageManager,
+                contentAccess = contentAccess,
+                context = context
+            )
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "ronova_ai.db"
+                val appContext = context.applicationContext
+                val instance = buildDatabase(
+                    context = appContext,
+                    dbName = DATABASE_NAME,
+                    migration5To6 = createMigration5To6(appContext)
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigration()
-                    .addCallback(object : Callback() {
-                        override fun onCreate(db: SupportSQLiteDatabase) {
-                            super.onCreate(db)
-                            // Initialize default workspace and default settings automatically
-                            CoroutineScope(Dispatchers.IO).launch {
-                                INSTANCE?.workspaceDao()?.insertWorkspace(
-                                    WorkspaceEntity(
-                                        id = DEFAULT_WORKSPACE_ID,
-                                        name = "Default Workspace",
-                                        defaultEndpointProfileId = null,
-                                        createdAt = System.currentTimeMillis()
-                                    )
-                                )
-                                INSTANCE?.settingsDao()?.saveSettings(
-                                    AppSettingsEntity(
-                                        id = 1,
-                                        pasteToFileThreshold = 15,
-                                        defaultThinkingEnabled = true,
-                                        defaultThinkingBudget = 2048
-                                    )
-                                )
-                            }
-                        }
-                    })
-                    .build()
                 INSTANCE = instance
                 instance
             }
+        }
+
+        /**
+         * Builds a configured [AppDatabase] instance with explicit migrations only and NO
+         * destructive fallback.
+         */
+        internal fun buildDatabase(
+            context: Context,
+            dbName: String,
+            migration5To6: Migration5To6,
+            allowMainThreadQueries: Boolean = false
+        ): AppDatabase {
+            val builder = Room.databaseBuilder(
+                context.applicationContext,
+                AppDatabase::class.java,
+                dbName
+            )
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    migration5To6,
+                    MIGRATION_6_7
+                )
+                .addCallback(object : Callback() {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        super.onCreate(db)
+                        val now = System.currentTimeMillis()
+                        db.execSQL(
+                            "INSERT OR IGNORE INTO `workspaces` (`id`, `name`, `defaultEndpointProfileId`, `createdAt`) VALUES (?, ?, NULL, ?)",
+                            arrayOf<Any>(DEFAULT_WORKSPACE_ID, "Default Workspace", now)
+                        )
+                        db.execSQL(
+                            "INSERT OR IGNORE INTO `app_settings` (`id`, `pasteToFileThreshold`, `defaultThinkingEnabled`, `defaultThinkingBudget`, `language`) VALUES (1, 15, 1, 2048, 'system')"
+                        )
+                    }
+
+                    override fun onOpen(db: SupportSQLiteDatabase) {
+                        super.onOpen(db)
+                        // Delete migration journal file ONLY AFTER SQLite has committed v6
+                        // (never delete any referenced physical blobs).
+                        if (db.version >= 6) {
+                            migration5To6.journalFile?.let { file ->
+                                Migration5To6Journal(file).deleteJournalFileOnly()
+                            }
+                        }
+                    }
+                })
+            if (allowMainThreadQueries) {
+                builder.allowMainThreadQueries()
+            }
+            return builder.build()
         }
     }
 }

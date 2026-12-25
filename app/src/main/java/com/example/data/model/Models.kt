@@ -207,19 +207,106 @@ data class Conversation(
 )
 
 /**
+ * Generation status for a message or latest generation attempt
+ */
+object MessageGenerationStatus {
+    const val COMPLETED = "COMPLETED"
+    const val GENERATING = "GENERATING"
+    const val FAILED = "FAILED"
+    const val CANCELLED = "CANCELLED"
+}
+
+/**
+ * Represents a distinct version of a user's question within the same logical user message bubble
+ */
+data class QuestionVersion(
+    val versionId: String = UUID.randomUUID().toString(),
+    val content: String,
+    val attachments: List<Attachment> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * Represents a distinct assistant answer version linked to a specific QuestionVersion
+ */
+data class AnswerVersion(
+    val answerId: String = UUID.randomUUID().toString(),
+    val questionVersionId: String,
+    val questionContent: String = "",
+    val content: String,
+    val reasoningContent: String? = null,
+    val thoughtDurationSeconds: Int? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/**
  * Message domain model
  */
 data class Message(
     val id: String = UUID.randomUUID().toString(),
     val conversationId: String,
     val role: String, // "user" or "assistant"
-    val content: String, // the actual answer, never includes reasoning
+    val content: String, // the currently active question or answer content, never includes reasoning
     val reasoningContent: String? = null, // null when absent, NOT the string "null"
     val thoughtDurationSeconds: Int? = null,
     val isReasoningInProgress: Boolean = false,
     val attachments: List<Attachment> = emptyList(),
-    val createdAt: Long = System.currentTimeMillis()
-)
+    val createdAt: Long = System.currentTimeMillis(),
+    val questionVersions: List<QuestionVersion> = emptyList(),
+    val activeQuestionVersionId: String? = null,
+    val answerHistory: List<AnswerVersion> = emptyList(),
+    val activeAnswerIndex: Int = 0,
+    val parentUserMessageId: String? = null,
+    val generationStatus: String = MessageGenerationStatus.COMPLETED
+) {
+    /**
+     * Returns non-empty question versions, synthesizing a default entry for legacy messages if needed.
+     */
+    val effectiveQuestionVersions: List<QuestionVersion>
+        get() = if (questionVersions.isNotEmpty()) {
+            questionVersions
+        } else if (role == "user") {
+            listOf(
+                QuestionVersion(
+                    versionId = activeQuestionVersionId ?: "${id}_qv_0",
+                    content = content,
+                    attachments = attachments,
+                    createdAt = createdAt
+                )
+            )
+        } else {
+            emptyList()
+        }
+
+    /**
+     * Returns non-empty answer history for assistant messages, synthesizing a default entry for legacy messages if needed.
+     */
+    val effectiveAnswerHistory: List<AnswerVersion>
+        get() = if (answerHistory.isNotEmpty()) {
+            answerHistory
+        } else if (role == "assistant" && (content.isNotEmpty() || !reasoningContent.isNullOrEmpty())) {
+            listOf(
+                AnswerVersion(
+                    answerId = "${id}_av_0",
+                    questionVersionId = parentUserMessageId?.let { "${it}_qv_0" } ?: "${id}_qv_0",
+                    questionContent = "",
+                    content = content,
+                    reasoningContent = reasoningContent,
+                    thoughtDurationSeconds = thoughtDurationSeconds,
+                    createdAt = createdAt
+                )
+            )
+        } else {
+            emptyList()
+        }
+
+    val clampedActiveAnswerIndex: Int
+        get() {
+            val history = effectiveAnswerHistory
+            if (history.isEmpty()) return 0
+            return activeAnswerIndex.coerceIn(0, history.lastIndex)
+        }
+}
 
 /**
  * Message content parsed block hierarchy
@@ -246,10 +333,26 @@ data class ImageItem(
 )
 
 /**
+ * Supported UI languages and layout directions
+ */
+enum class AppLanguage(val code: String, val displayName: String) {
+    SYSTEM("system", "System Default"),
+    ENGLISH("en", "English"),
+    ARABIC("ar", "العربية (Arabic)");
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage {
+            return entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: SYSTEM
+        }
+    }
+}
+
+/**
  * App Settings
  */
 data class AppSettings(
     val pasteToFileThreshold: Int = 15,
     val defaultThinkingEnabled: Boolean = true,
-    val defaultThinkingBudget: Int = 2048
+    val defaultThinkingBudget: Int = 2048,
+    val language: String = AppLanguage.SYSTEM.code
 )

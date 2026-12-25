@@ -13,7 +13,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import com.example.diagnostics.LogCategory
+import com.example.diagnostics.LogLevel
+import com.example.diagnostics.RonovaLogManager
 
 data class HomeUiState(
     val workspaces: List<Workspace> = emptyList(),
@@ -37,8 +41,38 @@ class HomeViewModel(
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    private var conversationsJob: Job? = null
+
     init {
         initializeData()
+    }
+
+    private fun observeConversationsForWorkspace(wsId: String) {
+        conversationsJob?.cancel()
+        conversationsJob = viewModelScope.launch {
+            val startTime = System.currentTimeMillis()
+            RonovaLogManager.getInstance().log(
+                level = LogLevel.INFO,
+                category = LogCategory.CONVERSATION,
+                eventName = "CONVERSATION_LIST_LOAD_STARTED",
+                message = "Loading conversations for workspace $wsId",
+                correlationId = wsId,
+                component = "HomeViewModel"
+            )
+            conversationRepository.getConversations(wsId).collect { convs ->
+                val duration = System.currentTimeMillis() - startTime
+                RonovaLogManager.getInstance().log(
+                    level = LogLevel.INFO,
+                    category = LogCategory.CONVERSATION,
+                    eventName = "CONVERSATION_LIST_LOAD_COMPLETED",
+                    message = "Loaded ${convs.size} conversation(s) for workspace $wsId",
+                    durationMs = duration,
+                    correlationId = wsId,
+                    component = "HomeViewModel"
+                )
+                _uiState.update { it.copy(conversations = convs) }
+            }
+        }
     }
 
     private fun initializeData() {
@@ -46,15 +80,20 @@ class HomeViewModel(
             // Ensure default workspace exists
             val defaultWs = workspaceRepository.ensureDefaultWorkspace()
             _uiState.update { it.copy(currentWorkspace = defaultWs) }
+            defaultWs?.let { observeConversationsForWorkspace(it.id) }
 
             // Observe workspaces
             launch {
                 workspaceRepository.allWorkspaces.collect { list ->
+                    val selected = _uiState.value.currentWorkspace ?: list.firstOrNull()
                     _uiState.update { state ->
                         state.copy(
                             workspaces = list,
-                            currentWorkspace = state.currentWorkspace ?: list.firstOrNull()
+                            currentWorkspace = selected
                         )
+                    }
+                    if (selected != null && _uiState.value.conversations.isEmpty()) {
+                        observeConversationsForWorkspace(selected.id)
                     }
                 }
             }
@@ -72,18 +111,6 @@ class HomeViewModel(
                     _uiState.update { it.copy(activeProfilesByCategory = map) }
                 }
             }
-
-            // Observe conversations for active workspace
-            launch {
-                _uiState.collect { state ->
-                    val wsId = state.currentWorkspace?.id
-                    if (wsId != null) {
-                        conversationRepository.getConversations(wsId).collect { convs ->
-                            _uiState.update { it.copy(conversations = convs) }
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -93,11 +120,7 @@ class HomeViewModel(
 
     fun selectWorkspace(workspace: Workspace) {
         _uiState.update { it.copy(currentWorkspace = workspace) }
-        viewModelScope.launch {
-            conversationRepository.getConversations(workspace.id).collect { convs ->
-                _uiState.update { it.copy(conversations = convs) }
-            }
-        }
+        observeConversationsForWorkspace(workspace.id)
     }
 
     fun openCreateWorkspaceDialog(open: Boolean) {
@@ -123,21 +146,39 @@ class HomeViewModel(
     }
 
     fun createNewChat(onConversationCreated: (Conversation) -> Unit) {
-        val wsId = _uiState.value.currentWorkspace?.id ?: return
-        val profiles = _uiState.value.profiles
-        val activeMap = _uiState.value.activeProfilesByCategory
-        // Find default profile or first available
-        val defaultProfile = profiles.firstOrNull { it.id == activeMap[ProfileCategory.ASTRA] }
-            ?: profiles.firstOrNull { it.id == activeMap[ProfileCategory.FLASH] }
-            ?: profiles.firstOrNull()
-
+        RonovaLogManager.getInstance().log(
+            level = LogLevel.INFO,
+            category = LogCategory.CONVERSATION,
+            eventName = "CHAT_OPEN_ACTION_RECEIVED",
+            message = "New chat requested by user",
+            component = "HomeViewModel"
+        )
         viewModelScope.launch {
-            val conv = conversationRepository.createConversation(
-                workspaceId = wsId,
-                title = "New Chat",
-                profileId = defaultProfile?.id ?: ""
-            )
-            onConversationCreated(conv)
+            try {
+                val ws = _uiState.value.currentWorkspace ?: workspaceRepository.ensureDefaultWorkspace()
+                val wsId = ws.id
+                val profiles = _uiState.value.profiles
+                val activeMap = _uiState.value.activeProfilesByCategory
+                // Find default profile or first available
+                val defaultProfile = profiles.firstOrNull { it.id == activeMap[ProfileCategory.ASTRA] }
+                    ?: profiles.firstOrNull { it.id == activeMap[ProfileCategory.FLASH] }
+                    ?: profiles.firstOrNull()
+
+                val conv = conversationRepository.createConversation(
+                    workspaceId = wsId,
+                    title = "New Chat",
+                    profileId = defaultProfile?.id ?: ""
+                )
+                onConversationCreated(conv)
+            } catch (e: Exception) {
+                RonovaLogManager.getInstance().log(
+                    level = LogLevel.ERROR,
+                    category = LogCategory.CONVERSATION,
+                    eventName = "CONVERSATION_CREATE_FAILED",
+                    message = "Failed to create new chat: ${e.message}",
+                    component = "HomeViewModel"
+                )
+            }
         }
     }
 

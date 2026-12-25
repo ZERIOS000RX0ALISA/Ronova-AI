@@ -460,33 +460,10 @@ class GeminiAdapter(
     }
 
     private fun mapHttpError(code: Int, baseUrl: String, path: String, responseBody: String?): String {
-        val detail = try {
-            if (!responseBody.isNullOrBlank()) {
-                val json = JSONObject(responseBody)
-                val errorObj = json.optJSONObject("error")
-                errorObj?.optString("message") ?: responseBody.take(150)
-            } else ""
-        } catch (_: Exception) {
-            responseBody?.take(150) ?: ""
-        }
-
-        return when (code) {
-            400 -> "Bad Request (400): $detail"
-            401, 403 -> "Gemini Authentication Failed ($code): Invalid API key or permission denied. $detail"
-            404 -> "Model or endpoint not found (404) at $baseUrl$path. $detail"
-            429 -> "Gemini Rate Limit Exceeded (429): Quota exhausted for this API key. $detail"
-            500, 503 -> "Google Gemini server error ($code). Please try again shortly."
-            else -> "Gemini API error ($code): $detail"
-        }
+        return com.example.domain.error.NetworkErrorMapper.mapHttpError(code, baseUrl, path, responseBody)
     }
 
     private fun mapException(e: Exception, baseUrl: String): Exception {
-        return when (e) {
-            is UnknownHostException -> IOException("DNS failure: Unable to reach Gemini endpoint '$baseUrl'. Check internet connection.", e)
-            is ConnectException -> IOException("Connection refused while connecting to Gemini ($baseUrl).", e)
-            is SocketTimeoutException -> IOException("Connection timed out waiting for Gemini response.", e)
-            is IOException -> e
-            else -> IOException("Gemini error: ${e.localizedMessage ?: "Unknown failure"}", e)
-        }
+        return com.example.domain.error.NetworkErrorMapper.mapException(e, baseUrl)
     }
 }

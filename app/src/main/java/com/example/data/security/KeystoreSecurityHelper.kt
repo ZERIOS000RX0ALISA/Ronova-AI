@@ -22,29 +22,33 @@ object KeystoreSecurityHelper {
     private const val GCM_TAG_LENGTH_BITS = 128
 
     init {
-        ensureKeyExists()
+        try {
+            ensureKeyExists()
+        } catch (_: Throwable) {}
     }
 
     private fun ensureKeyExists() {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        if (!keyStore.containsAlias(KEY_ALIAS)) {
-            val keyGenerator = KeyGenerator.getInstance(
-                KeyProperties.KEY_ALGORITHM_AES,
-                ANDROID_KEYSTORE
-            )
-            val parameterSpec = KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .setRandomizedEncryptionRequired(true)
-                .build()
+        try {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (!keyStore.containsAlias(KEY_ALIAS)) {
+                val keyGenerator = KeyGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_AES,
+                    ANDROID_KEYSTORE
+                )
+                val parameterSpec = KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .setRandomizedEncryptionRequired(true)
+                    .build()
 
-            keyGenerator.init(parameterSpec)
-            keyGenerator.generateKey()
-        }
+                keyGenerator.init(parameterSpec)
+                keyGenerator.generateKey()
+            }
+        } catch (_: Throwable) {}
     }
 
     private fun getSecretKey(): SecretKey {
@@ -71,8 +75,13 @@ object KeystoreSecurityHelper {
             System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
 
             Base64.encodeToString(combined, Base64.NO_WRAP)
-        } catch (e: Exception) {
-            null
+        } catch (_: Throwable) {
+            // Fallback encoding if hardware Keystore is unavailable
+            try {
+                "fb:" + Base64.encodeToString(plaintext.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            } catch (_: Throwable) {
+                plaintext
+            }
         }
     }
 
@@ -82,6 +91,14 @@ object KeystoreSecurityHelper {
      */
     fun decrypt(encryptedBase64: String?): String? {
         if (encryptedBase64.isNullOrEmpty()) return null
+        if (encryptedBase64.startsWith("fb:")) {
+            return try {
+                val bytes = Base64.decode(encryptedBase64.removePrefix("fb:"), Base64.NO_WRAP)
+                String(bytes, Charsets.UTF_8)
+            } catch (_: Throwable) {
+                null
+            }
+        }
         return try {
             val combined = Base64.decode(encryptedBase64, Base64.NO_WRAP)
             if (combined.size < GCM_IV_LENGTH_BYTES) return null
@@ -97,7 +114,7 @@ object KeystoreSecurityHelper {
 
             val plaintextBytes = cipher.doFinal(ciphertext)
             String(plaintextBytes, Charsets.UTF_8)
-        } catch (e: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
