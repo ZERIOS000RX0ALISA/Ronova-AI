@@ -2,7 +2,6 @@ package com.example.ui.theme
 
 import android.app.Activity
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -13,36 +12,47 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val RonovaDarkColorScheme = darkColorScheme(
-    primary = RonovaPurpleLight,
-    onPrimary = DarkBackground,
-    primaryContainer = RonovaDeepPurple,
-    onPrimaryContainer = DarkOnBackground,
-    secondary = RonovaRed,
-    onSecondary = DarkBackground,
-    secondaryContainer = DarkSurfaceElevated,
-    onSecondaryContainer = RonovaGlow,
-    tertiary = RonovaCrimson,
-    onTertiary = DarkBackground,
-    background = DarkBackground,
-    onBackground = DarkOnBackground,
-    surface = DarkSurface,
-    onSurface = DarkOnSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    outline = DarkOutline,
-    outlineVariant = DarkOutlineSubtle,
+    primary = RonovaCrimson,
+    onPrimary = PaleSilverIvory,
+    primaryContainer = RonovaCrimsonMuted,
+    onPrimaryContainer = PaleSilverIvory,
+    secondary = GazeGold,
+    onSecondary = AbyssObsidian,
+    secondaryContainer = ElevatedCrimsonSlate,
+    onSecondaryContainer = GazeGold,
+    tertiary = HorizonFlare,
+    onTertiary = PaleSilverIvory,
+    tertiaryContainer = RonovaCrimsonMuted,
+    onTertiaryContainer = PaleSilverIvory,
+    background = AbyssObsidian,
+    onBackground = PaleSilverIvory,
+    surface = SmokedCrimsonSlate,
+    onSurface = PaleSilverIvory,
+    surfaceVariant = ElevatedCrimsonSlate,
+    onSurfaceVariant = MutedAsh,
+    surfaceContainerLowest = AbyssObsidian,
+    surfaceContainerLow = SmokedCrimsonSlate,
+    surfaceContainer = SmokedCrimsonSlate,
+    surfaceContainerHigh = ElevatedCrimsonSlate,
+    surfaceContainerHighest = ElevatedCrimsonSlate,
+    outline = CrimsonBorderSubtle,
+    outlineVariant = CrimsonBorderSubtle,
+    error = StatusErrorCrimson,
+    onError = PaleSilverIvory,
+    errorContainer = RonovaCrimsonMuted,
+    onErrorContainer = PaleSilverIvory,
 )
 
 private val RonovaLightColorScheme = lightColorScheme(
-    primary = RonovaPurple,
+    primary = RonovaCrimson,
     onPrimary = LightSurface,
     primaryContainer = LightSurfaceElevated,
-    onPrimaryContainer = RonovaDeepPurple,
-    secondary = RonovaCrimson,
-    onSecondary = LightSurface,
+    onPrimaryContainer = RonovaCrimsonMuted,
+    secondary = GazeGold,
+    onSecondary = LightOnBackground,
     secondaryContainer = LightSurfaceVariant,
     onSecondaryContainer = RonovaCrimson,
-    tertiary = RonovaRed,
+    tertiary = HorizonFlare,
     onTertiary = LightSurface,
     background = LightBackground,
     onBackground = LightOnBackground,
@@ -52,11 +62,13 @@ private val RonovaLightColorScheme = lightColorScheme(
     onSurfaceVariant = LightOnSurfaceVariant,
     outline = LightOutline,
     outlineVariant = LightOutlineSubtle,
+    error = StatusErrorCrimson,
+    onError = LightSurface,
 )
 
 @Composable
 fun RonovaTheme(
-    darkTheme: Boolean = true, // Dark-first experience per specs
+    darkTheme: Boolean = true, // Abyss-first dark aesthetic per Ronova design system
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (darkTheme) RonovaDarkColorScheme else RonovaLightColorScheme
@@ -66,8 +78,13 @@ fun RonovaTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
+                @Suppress("DEPRECATION")
                 window.statusBarColor = colorScheme.background.toArgb()
+                @Suppress("DEPRECATION")
                 window.navigationBarColor = colorScheme.background.toArgb()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                }
                 val insetsController = WindowCompat.getInsetsController(window, view)
                 insetsController.isAppearanceLightStatusBars = !darkTheme
                 insetsController.isAppearanceLightNavigationBars = !darkTheme

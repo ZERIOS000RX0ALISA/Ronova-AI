@@ -62,7 +62,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.MessageBlock
-import com.example.ui.theme.RonovaPurple
+import com.example.ui.theme.CrimsonBorderSubtle
+import com.example.ui.theme.ElevatedCrimsonSlate
+import com.example.ui.theme.HorizonFlare
+import com.example.ui.theme.PaleSilverIvory
+import com.example.ui.theme.RonovaCrimson
+import com.example.ui.theme.RonovaCrimsonMuted
+import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.StatusSuccessEmerald
 import kotlinx.coroutines.delay
 
 /**
@@ -154,10 +161,10 @@ fun CodeBlockView(block: MessageBlock.Code) {
                 .padding(vertical = 4.dp),
             shape = RoundedCornerShape(8.dp),
             colors = CardDefaults.cardColors(
-                containerColor = Color(0xFF13111C)
+                containerColor = SmokedCrimsonSlate
             ),
             border = CardDefaults.outlinedCardBorder().copy(
-                brush = SolidColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                brush = SolidColor(CrimsonBorderSubtle),
                 width = 1.dp
             )
         ) {
@@ -166,7 +173,7 @@ fun CodeBlockView(block: MessageBlock.Code) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF1C1929))
+                        .background(ElevatedCrimsonSlate)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -174,7 +181,7 @@ fun CodeBlockView(block: MessageBlock.Code) {
                     Text(
                         text = (block.language ?: "code").uppercase(),
                         style = MaterialTheme.typography.labelSmall,
-                        color = RonovaPurple,
+                        color = RonovaCrimson,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp
                     )
@@ -193,19 +200,19 @@ fun CodeBlockView(block: MessageBlock.Code) {
                         Icon(
                             imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
                             contentDescription = "Copy code",
-                            tint = if (isCopied) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = if (isCopied) "Copied!" else "Copy",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isCopied) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp
                         )
                     }
                 }
 
-                HorizontalDivider(color = Color(0xFF2D2942), thickness = 0.5.dp)
+                HorizontalDivider(color = CrimsonBorderSubtle, thickness = 0.5.dp)
 
                 // Scrollable Code Content
                 Box(
@@ -220,7 +227,7 @@ fun CodeBlockView(block: MessageBlock.Code) {
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp,
                             lineHeight = 19.sp,
-                            color = Color(0xFFE2E8F0),
+                            color = PaleSilverIvory,
                             style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr)
                         )
                     }
@@ -256,10 +263,10 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
                 .padding(vertical = 4.dp),
             shape = RoundedCornerShape(10.dp),
             colors = CardDefaults.cardColors(
-                containerColor = Color(0xFF1E1035).copy(alpha = 0.7f)
+                containerColor = SmokedCrimsonSlate.copy(alpha = 0.92f)
             ),
             border = CardDefaults.outlinedCardBorder().copy(
-                brush = SolidColor(RonovaPurple.copy(alpha = 0.6f)),
+                brush = SolidColor(RonovaCrimson.copy(alpha = 0.55f)),
                 width = 1.dp
             )
         ) {
@@ -281,13 +288,13 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
                         Icon(
                             imageVector = Icons.Default.Functions,
                             contentDescription = "Math Formula",
-                            tint = RonovaPurple,
+                            tint = RonovaCrimson,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "EQUATION",
                             style = MaterialTheme.typography.labelSmall,
-                            color = RonovaPurple,
+                            color = RonovaCrimson,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
@@ -307,13 +314,13 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
                         Icon(
                             imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
                             contentDescription = "Copy LaTeX",
-                            tint = if (isCopied) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = if (isCopied) "Copied!" else "Copy",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isCopied) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp
                         )
                     }
@@ -334,7 +341,7 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
                             fontSize = 17.sp,
                             lineHeight = 26.sp
                         ),
-                        color = Color(0xFFF3E8FF),
+                        color = PaleSilverIvory,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
@@ -473,7 +480,7 @@ fun MarkdownBlockView(
                                 modifier = Modifier
                                     .width(4.dp)
                                     .height(22.dp)
-                                    .background(RonovaPurple, RoundedCornerShape(2.dp))
+                                    .background(RonovaCrimson, RoundedCornerShape(2.dp))
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
@@ -494,7 +501,7 @@ fun MarkdownBlockView(
                                 modifier = Modifier
                                     .width(4.dp)
                                     .height(22.dp)
-                                    .background(RonovaPurple, RoundedCornerShape(2.dp))
+                                    .background(RonovaCrimson, RoundedCornerShape(2.dp))
                             )
                         }
                     }
@@ -512,7 +519,7 @@ fun MarkdownBlockView(
                             Text(
                                 text = "•",
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = RonovaPurple,
+                                color = RonovaCrimson,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -531,7 +538,7 @@ fun MarkdownBlockView(
                             Text(
                                 text = "•",
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = RonovaPurple,
+                                color = RonovaCrimson,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -553,7 +560,7 @@ fun MarkdownBlockView(
                                 text = num,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
-                                color = RonovaPurple
+                                color = RonovaCrimson
                             )
                         }
                         Text(
@@ -572,7 +579,7 @@ fun MarkdownBlockView(
                                 text = num,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
-                                color = RonovaPurple
+                                color = RonovaCrimson
                             )
                         }
                     }
@@ -994,7 +1001,7 @@ fun parseInlineMarkdown(text: String): AnnotatedString {
                         withStyle(
                             SpanStyle(
                                 fontFamily = FontFamily.Monospace,
-                                background = Color(0x256B11B0),
+                                background = RonovaCrimsonMuted.copy(alpha = 0.35f),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -1030,7 +1037,7 @@ fun parseInlineMarkdown(text: String): AnnotatedString {
                             SpanStyle(
                                 fontFamily = FontFamily.Serif,
                                 fontStyle = FontStyle.Italic,
-                                color = Color(0xFFC084FC)
+                                color = HorizonFlare
                             )
                         ) {
                             append(rendered)
@@ -1060,7 +1067,7 @@ fun parseInlineMarkdown(text: String): AnnotatedString {
                                 SpanStyle(
                                     fontFamily = FontFamily.Serif,
                                     fontStyle = FontStyle.Italic,
-                                    color = Color(0xFFC084FC)
+                                    color = HorizonFlare
                                 )
                             ) {
                                 append(rendered)
@@ -1187,7 +1194,7 @@ fun buildCollapsedUserMessagePreview(blocks: List<MessageBlock>): AnnotatedStrin
                             SpanStyle(
                                 fontFamily = FontFamily.Serif,
                                 fontStyle = FontStyle.Italic,
-                                color = Color(0xFFC084FC)
+                                color = HorizonFlare
                             )
                         ) {
                             append(mLine)
@@ -1200,7 +1207,7 @@ fun buildCollapsedUserMessagePreview(blocks: List<MessageBlock>): AnnotatedStrin
                         withStyle(
                             SpanStyle(
                                 fontFamily = FontFamily.Monospace,
-                                background = Color(0x256B11B0),
+                                background = RonovaCrimsonMuted.copy(alpha = 0.35f),
                                 fontSize = 13.sp
                             )
                         ) {
@@ -1250,7 +1257,7 @@ fun TableBlockView(block: MessageBlock.Table) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // Header Row
                 Row(
-                    modifier = Modifier.background(RonovaPurple.copy(alpha = 0.15f), RoundedCornerShape(4.dp)),
+                    modifier = Modifier.background(RonovaCrimson.copy(alpha = 0.15f), RoundedCornerShape(4.dp)),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     block.columns.forEach { col ->
@@ -1262,7 +1269,7 @@ fun TableBlockView(block: MessageBlock.Table) {
                                 textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
                                 textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
                             ),
-                            color = RonovaPurple,
+                            color = RonovaCrimson,
                             modifier = Modifier
                                 .widthIn(min = 90.dp)
                                 .padding(horizontal = 8.dp, vertical = 6.dp)

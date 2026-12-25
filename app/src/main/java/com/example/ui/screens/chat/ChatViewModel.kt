@@ -24,6 +24,9 @@ import com.example.data.repository.EndpointRepository
 import com.example.data.storage.AttachmentImportRequest
 import com.example.domain.adapter.ModelAdapter
 import com.example.domain.adapter.ModelAdapterFactory
+import com.example.domain.ronova.RonovaServerClient
+import com.example.domain.ronova.RonovaServerState
+import com.example.domain.ronova.RonovaServerStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,7 +66,9 @@ data class ChatUiState(
     val errorMessage: String? = null,
     val pasteNotice: String? = null,
     val isModelPickerOpen: Boolean = false,
-    val isAttachmentMenuOpen: Boolean = false
+    val isAttachmentMenuOpen: Boolean = false,
+    val ronovaServerState: RonovaServerState = RonovaServerState(),
+    val isRonovaServerActive: Boolean = false
 )
 
 class ChatViewModel(
@@ -71,7 +76,8 @@ class ChatViewModel(
     private val conversationRepository: ConversationRepository,
     private val endpointRepository: EndpointRepository,
     private val adapterFactory: (EndpointProfile) -> ModelAdapter = { ModelAdapterFactory.create(it) },
-    private val attachmentRepository: AttachmentRepository? = null
+    private val attachmentRepository: AttachmentRepository? = null,
+    private val ronovaServerStore: RonovaServerStore? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
@@ -94,8 +100,59 @@ class ChatViewModel(
     private val transientSessionAttachments = ConcurrentHashMap<String, Attachment>()
 
     init {
+        observeRonovaServerState()
         loadConversationAndProfiles()
         observeMessages()
+    }
+
+    private fun observeRonovaServerState() {
+        val store = ronovaServerStore ?: return
+        viewModelScope.launch {
+            store.state.collect { serverState ->
+                _uiState.update { state ->
+                    val current = state.currentProfile
+                    val isRonova = current != null && store.isRonovaServerProfile(current)
+                    val refreshedProfile = if (isRonova && serverState.serverBaseUrl.isNotBlank()) {
+                        val resolvedModel = RonovaServerClient.resolveModelForCategory(
+                            category = state.activeCategory,
+                            selection = serverState.selection,
+                            catalog = serverState.catalog
+                        )
+                        current!!.copy(
+                            category = state.activeCategory,
+                            baseUrl = RonovaServerClient.buildOpenAiBaseUrl(serverState.serverBaseUrl),
+                            selectedModel = resolvedModel
+                        )
+                    } else {
+                        current
+                    }
+                    state.copy(
+                        ronovaServerState = serverState,
+                        currentProfile = refreshedProfile,
+                        isRonovaServerActive = isRonova
+                    )
+                }
+            }
+        }
+    }
+
+    private fun resolveEffectiveProfile(
+        profile: EndpointProfile,
+        state: ChatUiState = _uiState.value
+    ): EndpointProfile {
+        val isRonova = ronovaServerStore?.isRonovaServerProfile(profile) == true
+        val serverRoot = state.ronovaServerState.serverBaseUrl
+        if (!isRonova || serverRoot.isBlank()) return profile
+        val resolvedModel = RonovaServerClient.resolveModelForCategory(
+            category = state.activeCategory,
+            selection = state.ronovaServerState.selection,
+            catalog = state.ronovaServerState.catalog
+        )
+        return profile.copy(
+            category = state.activeCategory,
+            baseUrl = RonovaServerClient.buildOpenAiBaseUrl(serverRoot),
+            selectedModel = resolvedModel
+        )
     }
 
     /**
@@ -182,12 +239,32 @@ class ChatViewModel(
             // Observe all saved profiles
             endpointRepository.allProfiles.collect { profiles ->
                 _uiState.update { state ->
-                    val profileToUse = profiles.firstOrNull { it.id == state.conversation?.endpointProfileId }
+                    val rawProfile = profiles.firstOrNull { it.id == state.conversation?.endpointProfileId }
                         ?: profiles.firstOrNull()
+                    val isRonova = ronovaServerStore?.isRonovaServerProfile(rawProfile) == true
+                    val targetCategory = if (isRonova && state.isRonovaServerActive) {
+                        state.activeCategory
+                    } else {
+                        rawProfile?.category ?: ProfileCategory.ASTRA
+                    }
+                    val resolvedProfile = if (rawProfile != null && isRonova && state.ronovaServerState.serverBaseUrl.isNotBlank()) {
+                        rawProfile.copy(
+                            category = targetCategory,
+                            baseUrl = RonovaServerClient.buildOpenAiBaseUrl(state.ronovaServerState.serverBaseUrl),
+                            selectedModel = RonovaServerClient.resolveModelForCategory(
+                                category = targetCategory,
+                                selection = state.ronovaServerState.selection,
+                                catalog = state.ronovaServerState.catalog
+                            )
+                        )
+                    } else {
+                        rawProfile
+                    }
                     state.copy(
                         allProfiles = profiles,
-                        currentProfile = profileToUse,
-                        activeCategory = profileToUse?.category ?: ProfileCategory.ASTRA
+                        currentProfile = resolvedProfile,
+                        activeCategory = targetCategory,
+                        isRonovaServerActive = isRonova
                     )
                 }
             }
@@ -477,10 +554,27 @@ class ChatViewModel(
         viewModelScope.launch {
             conversationRepository.updateProfile(conversationId, profile.id)
             endpointRepository.setActiveProfileForCategory(profile.category, profile.id)
+            val isRonova = ronovaServerStore?.isRonovaServerProfile(profile) == true
+            val state = _uiState.value
+            val nextCategory = if (isRonova) state.activeCategory else profile.category
+            val effective = if (isRonova && state.ronovaServerState.serverBaseUrl.isNotBlank()) {
+                profile.copy(
+                    category = nextCategory,
+                    baseUrl = RonovaServerClient.buildOpenAiBaseUrl(state.ronovaServerState.serverBaseUrl),
+                    selectedModel = RonovaServerClient.resolveModelForCategory(
+                        category = nextCategory,
+                        selection = state.ronovaServerState.selection,
+                        catalog = state.ronovaServerState.catalog
+                    )
+                )
+            } else {
+                profile
+            }
             _uiState.update {
                 it.copy(
-                    currentProfile = profile,
-                    activeCategory = profile.category,
+                    currentProfile = effective,
+                    activeCategory = nextCategory,
+                    isRonovaServerActive = isRonova,
                     isModelPickerOpen = false
                 )
             }
@@ -489,12 +583,70 @@ class ChatViewModel(
 
     fun switchCategory(category: String) {
         viewModelScope.launch {
+            val state = _uiState.value
+            val store = ronovaServerStore
+            val ronovaState = state.ronovaServerState
+
+            if (state.isRonovaServerActive && state.currentProfile != null) {
+                val resolvedModel = RonovaServerClient.resolveModelForCategory(
+                    category = category,
+                    selection = ronovaState.selection,
+                    catalog = ronovaState.catalog
+                )
+                val resolvedBaseUrl = if (ronovaState.serverBaseUrl.isNotBlank()) {
+                    RonovaServerClient.buildOpenAiBaseUrl(ronovaState.serverBaseUrl)
+                } else {
+                    state.currentProfile.baseUrl
+                }
+                _uiState.update {
+                    it.copy(
+                        activeCategory = category,
+                        currentProfile = state.currentProfile.copy(
+                            category = category,
+                            baseUrl = resolvedBaseUrl,
+                            selectedModel = resolvedModel
+                        ),
+                        isModelPickerOpen = false
+                    )
+                }
+                return@launch
+            }
+
             val activeId = endpointRepository.getActiveProfileForCategory(category)
-            val profile = _uiState.value.allProfiles.firstOrNull { it.id == activeId }
-                ?: _uiState.value.allProfiles.firstOrNull { it.category == category }
+            val profile = state.allProfiles.firstOrNull { it.id == activeId }
+                ?: state.allProfiles.firstOrNull { it.category == category }
+                ?: if (ronovaState.isConnected && store != null) {
+                    state.allProfiles.firstOrNull { store.isRonovaServerProfile(it) }
+                } else null
 
             if (profile != null) {
-                selectProfile(profile)
+                if (store?.isRonovaServerProfile(profile) == true) {
+                    conversationRepository.updateProfile(conversationId, profile.id)
+                    val resolvedModel = RonovaServerClient.resolveModelForCategory(
+                        category = category,
+                        selection = ronovaState.selection,
+                        catalog = ronovaState.catalog
+                    )
+                    val resolvedBaseUrl = if (ronovaState.serverBaseUrl.isNotBlank()) {
+                        RonovaServerClient.buildOpenAiBaseUrl(ronovaState.serverBaseUrl)
+                    } else {
+                        profile.baseUrl
+                    }
+                    _uiState.update {
+                        it.copy(
+                            activeCategory = category,
+                            currentProfile = profile.copy(
+                                category = category,
+                                baseUrl = resolvedBaseUrl,
+                                selectedModel = resolvedModel
+                            ),
+                            isRonovaServerActive = true,
+                            isModelPickerOpen = false
+                        )
+                    }
+                } else {
+                    selectProfile(profile)
+                }
             }
         }
     }
@@ -898,15 +1050,17 @@ class ChatViewModel(
             }
             val hydratedActiveAttachments = hydrateAttachmentsForSend(questionVersion.attachments)
 
+            val effectiveProfile = resolveEffectiveProfile(profile)
+
             val request = UnifiedChatRequest(
                 messages = unifiedMsgs,
-                model = profile.selectedModel,
+                model = effectiveProfile.selectedModel,
                 thinkingEnabled = _uiState.value.isReasoningEnabled,
-                thinkingBudget = profile.thinkingBudget ?: 2048,
+                thinkingBudget = effectiveProfile.thinkingBudget ?: 2048,
                 attachments = hydratedActiveAttachments
             )
 
-            val adapter = adapterFactory(profile)
+            val adapter = adapterFactory(effectiveProfile)
             activeAdapter = adapter
 
             val streamCorrelationId = UUID.randomUUID().toString()
@@ -915,7 +1069,7 @@ class ChatViewModel(
                 level = LogLevel.INFO,
                 category = LogCategory.STREAMING,
                 eventName = "STREAM_STARTED",
-                message = "Started stream for model '${profile.selectedModel}' (prompt chars: ${questionVersion.content.length}, attachments: ${questionVersion.attachments.size}, thread: ${Thread.currentThread().name})",
+                message = "Started stream for model '${effectiveProfile.selectedModel}' (prompt chars: ${questionVersion.content.length}, attachments: ${questionVersion.attachments.size}, thread: ${Thread.currentThread().name})",
                 correlationId = streamCorrelationId,
                 component = "ChatViewModel"
             )

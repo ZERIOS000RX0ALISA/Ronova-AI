@@ -9,11 +9,16 @@ import com.example.data.model.ProfileCapabilities
 import com.example.data.model.ProfileCategory
 import com.example.data.model.ProviderType
 import com.example.data.repository.EndpointRepository
-import com.example.domain.tester.ConnectionTester
 import com.example.diagnostics.LogCategory
 import com.example.diagnostics.LogLevel
 import com.example.diagnostics.RonovaLogManager
 import com.example.diagnostics.RonovaLogSanitizer
+import com.example.domain.ronova.RonovaServerCatalog
+import com.example.domain.ronova.RonovaServerClient
+import com.example.domain.ronova.RonovaServerState
+import com.example.domain.ronova.RonovaServerStore
+import com.example.domain.ronova.RonovaUserSelection
+import com.example.domain.tester.ConnectionTester
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,8 +33,8 @@ enum class ConnectionType {
 data class AddModelUiState(
     val connectionType: ConnectionType = ConnectionType.LOCAL_CLOUD,
     val providerType: String = ProviderType.OPENAI_COMPATIBLE,
-    val name: String = "Local Ollama",
-    val baseUrl: String = "http://10.0.2.2:11434/v1",
+    val name: String = "Ronova Server",
+    val baseUrl: String = "https://api.openai.com/v1",
     val apiKey: String = "",
     val isApiKeyVisible: Boolean = false,
     val isTesting: Boolean = false,
@@ -41,17 +46,286 @@ data class AddModelUiState(
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
     val saveError: String? = null,
-    val hasTestedSuccessfully: Boolean = false
+    val hasTestedSuccessfully: Boolean = false,
+    // Ronova Server (Local Cloud) Controller Panel state
+    val ronovaServerUrl: String = "http://192.168.1.10:1234",
+    val isRonovaSyncing: Boolean = false,
+    val isRonovaConnected: Boolean = false,
+    val ronovaCatalog: RonovaServerCatalog? = null,
+    val ronovaSelection: RonovaUserSelection = RonovaUserSelection(),
+    val ronovaError: String? = null,
+    val isPushingSelection: Boolean = false,
+    val ronovaSyncStatusMessage: String? = null,
+    val ronovaPushError: String? = null
 )
 
 class AddModelViewModel(
-    private val endpointRepository: EndpointRepository
+    private val endpointRepository: EndpointRepository,
+    private val ronovaServerStore: RonovaServerStore? = null,
+    private val ronovaServerClient: RonovaServerClient = RonovaServerClient(),
+    initialConnectionType: ConnectionType? = null
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(AddModelUiState())
+    private val initialRonovaState = ronovaServerStore?.state?.value
+    private val initialType = initialConnectionType ?: ConnectionType.LOCAL_CLOUD
+
+    private val _uiState = MutableStateFlow(
+        AddModelUiState(
+            connectionType = initialType,
+            providerType = ProviderType.OPENAI_COMPATIBLE,
+            name = if (initialType == ConnectionType.LOCAL_CLOUD) "Ronova Server" else "OpenAI Cloud",
+            baseUrl = if (initialType == ConnectionType.LOCAL_CLOUD) {
+                initialRonovaState?.serverBaseUrl?.let { RonovaServerClient.buildOpenAiBaseUrl(it) }
+                    ?.ifBlank { "http://192.168.1.10:1234/v1" }
+                    ?: "http://192.168.1.10:1234/v1"
+            } else {
+                "https://api.openai.com/v1"
+            },
+            category = if (initialType == ConnectionType.LOCAL_CLOUD) ProfileCategory.ASTRA else ProfileCategory.FLASH,
+            ronovaServerUrl = initialRonovaState?.serverBaseUrl?.ifBlank { "http://192.168.1.10:1234" }
+                ?: "http://192.168.1.10:1234",
+            isRonovaConnected = initialRonovaState?.isConnected ?: false,
+            ronovaCatalog = initialRonovaState?.catalog,
+            ronovaSelection = initialRonovaState?.selection ?: RonovaUserSelection()
+        )
+    )
     val uiState: StateFlow<AddModelUiState> = _uiState.asStateFlow()
 
     private val connectionTester = ConnectionTester()
+
+    // --- Ronova Server (Local Cloud) Controller Panel actions ---
+
+    fun updateRonovaServerUrl(url: String) {
+        _uiState.update { current ->
+            current.copy(
+                ronovaServerUrl = url,
+                ronovaError = null,
+                ronovaPushError = null,
+                ronovaSyncStatusMessage = null
+            )
+        }
+    }
+
+    fun applyRonovaServerPreset(url: String) {
+        _uiState.update {
+            it.copy(
+                ronovaServerUrl = url,
+                ronovaError = null,
+                ronovaPushError = null,
+                ronovaSyncStatusMessage = null
+            )
+        }
+    }
+
+    fun connectAndSyncRonovaServer() {
+        val rawUrl = _uiState.value.ronovaServerUrl.trim()
+        if (rawUrl.isEmpty()) {
+            _uiState.update {
+                it.copy(ronovaError = "Please enter your Ronova Server URL (e.g. http://192.168.1.10:1234).")
+            }
+            return
+        }
+
+        val normalizedUrl = RonovaServerClient.normalizeServerBaseUrl(rawUrl)
+        RonovaLogManager.getInstance().log(
+            level = LogLevel.INFO,
+            category = LogCategory.NETWORK,
+            eventName = "RONOVA_SERVER_SYNC_STARTED",
+            message = "Connecting to Ronova Server at ${RonovaLogSanitizer.maskUrl(normalizedUrl)}",
+            component = "AddModelViewModel"
+        )
+
+        val startTime = System.currentTimeMillis()
+        _uiState.update {
+            it.copy(
+                isRonovaSyncing = true,
+                ronovaError = null,
+                ronovaPushError = null,
+                ronovaSyncStatusMessage = null
+            )
+        }
+
+        viewModelScope.launch {
+            val result = ronovaServerClient.fetchSettingTxt(normalizedUrl)
+            val duration = System.currentTimeMillis() - startTime
+            result.fold(
+                onSuccess = { catalog ->
+                    ronovaServerStore?.saveConnection(
+                        serverBaseUrl = normalizedUrl,
+                        isConnected = true,
+                        catalog = catalog
+                    )
+                    val currentSelection = ronovaServerStore?.state?.value?.selection
+                        ?: _uiState.value.ronovaSelection
+                    val savedProfile = upsertRonovaEndpointProfile(
+                        normalizedServerUrl = normalizedUrl,
+                        selection = currentSelection,
+                        catalog = catalog
+                    )
+                    RonovaLogManager.getInstance().log(
+                        level = LogLevel.INFO,
+                        category = LogCategory.NETWORK,
+                        eventName = "RONOVA_SERVER_SYNC_SUCCEEDED",
+                        message = "Synced Ronova Server catalog (portModel=${catalog.portModel}, llmModels=${catalog.llmModels.size})",
+                        durationMs = duration,
+                        component = "AddModelViewModel"
+                    )
+                    _uiState.update {
+                        it.copy(
+                            ronovaServerUrl = normalizedUrl,
+                            isRonovaSyncing = false,
+                            isRonovaConnected = true,
+                            ronovaCatalog = catalog,
+                            ronovaSelection = currentSelection,
+                            ronovaError = null,
+                            baseUrl = savedProfile.baseUrl,
+                            selectedModel = savedProfile.selectedModel
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    val errMsg = error.localizedMessage ?: "Failed to connect to Ronova Server."
+                    ronovaServerStore?.markDisconnected(normalizedUrl)
+                    RonovaLogManager.getInstance().log(
+                        level = LogLevel.ERROR,
+                        category = LogCategory.NETWORK,
+                        eventName = "RONOVA_SERVER_SYNC_FAILED",
+                        message = errMsg,
+                        durationMs = duration,
+                        component = "AddModelViewModel"
+                    )
+                    _uiState.update {
+                        it.copy(
+                            isRonovaSyncing = false,
+                            isRonovaConnected = false,
+                            ronovaError = errMsg
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun updateRonovaSelection(transform: (RonovaUserSelection) -> RonovaUserSelection) {
+        val currentState = _uiState.value
+        val updatedSelection = transform(currentState.ronovaSelection)
+        ronovaServerStore?.saveSelection(updatedSelection)
+
+        _uiState.update {
+            it.copy(
+                ronovaSelection = updatedSelection,
+                isPushingSelection = true,
+                ronovaPushError = null,
+                ronovaSyncStatusMessage = null
+            )
+        }
+
+        val targetBaseUrl = RonovaServerClient.normalizeServerBaseUrl(
+            currentState.ronovaServerUrl.ifBlank {
+                ronovaServerStore?.state?.value?.serverBaseUrl ?: ""
+            }
+        )
+
+        viewModelScope.launch {
+            if (targetBaseUrl.isNotBlank() && currentState.ronovaCatalog != null) {
+                upsertRonovaEndpointProfile(
+                    normalizedServerUrl = targetBaseUrl,
+                    selection = updatedSelection,
+                    catalog = currentState.ronovaCatalog
+                )
+            }
+
+            if (targetBaseUrl.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        isPushingSelection = false,
+                        ronovaPushError = "Server URL is missing. Connect & Sync first."
+                    )
+                }
+                return@launch
+            }
+
+            val pushResult = ronovaServerClient.pushSettingUsTxt(targetBaseUrl, updatedSelection)
+            pushResult.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isPushingSelection = false,
+                            ronovaPushError = null,
+                            ronovaSyncStatusMessage = "Synced to Ronova Server"
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isPushingSelection = false,
+                            ronovaSyncStatusMessage = null,
+                            ronovaPushError = error.localizedMessage
+                                ?: "Offline: failed to push settingus.txt to Ronova Server."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun retryPushRonovaSelection() {
+        updateRonovaSelection { it }
+    }
+
+    fun useRonovaServerInChat(onProfileReady: (EndpointProfile) -> Unit) {
+        val state = _uiState.value
+        val normalizedUrl = RonovaServerClient.normalizeServerBaseUrl(
+            state.ronovaServerUrl.ifBlank { ronovaServerStore?.state?.value?.serverBaseUrl ?: "" }
+        )
+        if (normalizedUrl.isBlank()) {
+            _uiState.update {
+                it.copy(ronovaError = "Please connect to your Ronova Server first.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            val profile = upsertRonovaEndpointProfile(
+                normalizedServerUrl = normalizedUrl,
+                selection = state.ronovaSelection,
+                catalog = state.ronovaCatalog
+            )
+            onProfileReady(profile)
+        }
+    }
+
+    private suspend fun upsertRonovaEndpointProfile(
+        normalizedServerUrl: String,
+        selection: RonovaUserSelection,
+        catalog: RonovaServerCatalog?
+    ): EndpointProfile {
+        val resolvedModel = RonovaServerClient.resolveModelForCategory(
+            category = ProfileCategory.ASTRA,
+            selection = selection,
+            catalog = catalog
+        )
+        val profile = EndpointProfile(
+            id = RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID,
+            name = "Ronova Server",
+            category = ProfileCategory.ASTRA,
+            providerType = ProviderType.OPENAI_COMPATIBLE,
+            baseUrl = RonovaServerClient.buildOpenAiBaseUrl(normalizedServerUrl),
+            apiKey = null,
+            selectedModel = resolvedModel,
+            capabilities = ProfileCapabilities(
+                chat = true,
+                vision = true,
+                tools = true,
+                streaming = true,
+                thinking = true
+            )
+        )
+        endpointRepository.saveProfile(profile)
+        return profile
+    }
+
+    // --- Cloud API / Direct Endpoint actions ---
 
     fun setProviderType(provider: String) {
         _uiState.update { current ->
@@ -83,8 +357,12 @@ class AddModelViewModel(
                 else -> current.copy(
                     providerType = ProviderType.OPENAI_COMPATIBLE,
                     connectionType = current.connectionType,
-                    name = if (current.connectionType == ConnectionType.LOCAL_CLOUD) "Local Ollama" else "OpenAI Cloud",
-                    baseUrl = if (current.connectionType == ConnectionType.LOCAL_CLOUD) "http://10.0.2.2:11434/v1" else "https://api.openai.com/v1",
+                    name = if (current.connectionType == ConnectionType.LOCAL_CLOUD) "Ronova Server" else "OpenAI Cloud",
+                    baseUrl = if (current.connectionType == ConnectionType.LOCAL_CLOUD) {
+                        RonovaServerClient.buildOpenAiBaseUrl(current.ronovaServerUrl).ifBlank { "http://192.168.1.10:1234/v1" }
+                    } else {
+                        "https://api.openai.com/v1"
+                    },
                     category = if (current.connectionType == ConnectionType.LOCAL_CLOUD) ProfileCategory.ASTRA else ProfileCategory.FLASH,
                     hasTestedSuccessfully = false,
                     testSuccess = null,
@@ -101,9 +379,9 @@ class AddModelViewModel(
             when (type) {
                 ConnectionType.CLOUD_API -> current.copy(
                     connectionType = type,
-                    providerType = if (current.providerType == ProviderType.OPENAI_COMPATIBLE) ProviderType.OPENAI_COMPATIBLE else current.providerType,
-                    name = if (current.name == "Local Ollama") "OpenAI Cloud" else current.name,
-                    baseUrl = if (current.baseUrl.contains("11434")) "https://api.openai.com/v1" else current.baseUrl,
+                    providerType = ProviderType.OPENAI_COMPATIBLE,
+                    name = if (current.name == "Local Ollama" || current.name == "Ronova Server") "OpenAI Cloud" else current.name,
+                    baseUrl = if (current.baseUrl.contains("11434") || current.baseUrl.contains("1234")) "https://api.openai.com/v1" else current.baseUrl,
                     category = if (current.category == ProfileCategory.ASTRA) ProfileCategory.FLASH else current.category,
                     hasTestedSuccessfully = false,
                     testSuccess = null,
@@ -113,8 +391,7 @@ class AddModelViewModel(
                 ConnectionType.LOCAL_CLOUD -> current.copy(
                     connectionType = type,
                     providerType = ProviderType.OPENAI_COMPATIBLE,
-                    name = if (current.name == "OpenAI Cloud" || current.name.contains("Gemini") || current.name.contains("Claude")) "Local Ollama" else current.name,
-                    baseUrl = if (current.baseUrl.contains("openai.com") || current.baseUrl.contains("googleapis.com") || current.baseUrl.contains("anthropic.com")) "http://10.0.2.2:11434/v1" else current.baseUrl,
+                    name = "Ronova Server",
                     category = ProfileCategory.ASTRA,
                     hasTestedSuccessfully = false,
                     testSuccess = null,
