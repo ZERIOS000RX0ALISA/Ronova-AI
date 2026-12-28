@@ -14,19 +14,39 @@ import com.example.data.model.Message
 import com.example.data.model.MessageGenerationStatus
 import com.example.data.model.ProfileCategory
 import com.example.data.model.QuestionVersion
+import com.example.data.model.ReasoningMode
 import com.example.data.model.StreamChunk
+import com.example.data.model.StreamUsageMetrics
 import com.example.data.model.UnifiedChatRequest
 import com.example.data.model.UnifiedMessage
 import com.example.data.repository.AttachmentRepository
 import com.example.data.repository.AttachmentRepositoryResult
 import com.example.data.repository.ConversationRepository
 import com.example.data.repository.EndpointRepository
+import com.example.data.repository.WorkspaceRepository
 import com.example.data.storage.AttachmentImportRequest
 import com.example.domain.adapter.ModelAdapter
 import com.example.domain.adapter.ModelAdapterFactory
+import com.example.domain.collam.CollamClient
+import com.example.domain.collam.CollamExecutionManager
+import com.example.domain.collam.CollamJobState
+import com.example.domain.collam.CollamProposal
+import com.example.domain.collam.CollamUploadResult
+import com.example.domain.collam.CollamUrlHelper
+import com.example.domain.collam.StudioImageItem
+import com.example.domain.export.ConversationExporter
+import com.example.domain.export.ExportFormat
+import com.example.domain.export.ExportTraceData
+import com.example.domain.export.ExportedConversationFile
+import com.example.domain.generation.RonovaGenerationManager
+import com.example.domain.ronova.MessagePerformanceMetrics
+import com.example.domain.ronova.RonovaContextWindowBuilder
 import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerState
 import com.example.domain.ronova.RonovaServerStore
+import com.example.domain.ronova.RonovaToolEvent
+import com.example.domain.safety.SafetyEvent
+import com.example.domain.safety.SafetyMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,10 +60,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.UUID
 import com.example.diagnostics.LogCategory
 import com.example.diagnostics.LogLevel
 import com.example.diagnostics.RonovaLogManager
+
+enum class ConnectionHealthStatus {
+    CONNECTED_STRONG,
+    WEAK_OR_CONNECTING,
+    DISCONNECTED
+}
 
 data class ChatUiState(
     val conversation: Conversation? = null,
@@ -58,6 +85,8 @@ data class ChatUiState(
     val isGenerating: Boolean = false,
     val isWaitingForFirstToken: Boolean = false,
     val isReasoningEnabled: Boolean = true,
+    val selectedReasoningMode: ReasoningMode = ReasoningMode.AUTO,
+    val effectiveReasoningMode: ReasoningMode = ReasoningMode.HIGH,
     val isReasoningActive: Boolean = false,
     val streamingReasoningContent: String = "",
     val streamingAnswerContent: String = "",
@@ -68,23 +97,79 @@ data class ChatUiState(
     val isModelPickerOpen: Boolean = false,
     val isAttachmentMenuOpen: Boolean = false,
     val ronovaServerState: RonovaServerState = RonovaServerState(),
-    val isRonovaServerActive: Boolean = false
+    val isRonovaServerActive: Boolean = false,
+    val connectionHealth: ConnectionHealthStatus = ConnectionHealthStatus.DISCONNECTED,
+    val liveStatusMessage: String? = null,
+    val activeToolEvent: RonovaToolEvent? = null,
+    val streamingToolEventHistory: List<RonovaToolEvent> = emptyList(),
+    val messageToolEvents: Map<String, List<RonovaToolEvent>> = emptyMap(),
+    val messagePerformanceMetrics: Map<String, MessagePerformanceMetrics> = emptyMap(),
+    val workspaceName: String = "Default Workspace",
+    val excludeFromMemory: Boolean = false,
+    val pinnedChatNote: String = "",
+    val streamingCollamProposal: CollamProposal? = null,
+    val messageCollamProposals: Map<String, CollamProposal> = emptyMap(),
+    val collamJobsByMessageId: Map<String, CollamJobState> = emptyMap(),
+    val activeCollamJobIdsByMessageId: Map<String, String> = emptyMap(),
+    val messageCollamResults: Map<String, List<StudioImageItem>> = emptyMap(),
+    val uploadedRefIdsByAttachmentId: Map<String, String> = emptyMap(),
+    val isRefreshingServerStatus: Boolean = false,
+    val serverStatusCheckMessage: String? = null,
+    val activeSafetyEvent: SafetyEvent? = null,
+    val isSafetyUnlocking: Boolean = false,
+    val safetyUnlockError: String? = null
 )
 
 class ChatViewModel(
     private val conversationId: String,
     private val conversationRepository: ConversationRepository,
     private val endpointRepository: EndpointRepository,
-    private val adapterFactory: (EndpointProfile) -> ModelAdapter = { ModelAdapterFactory.create(it) },
+    private val adapterFactory: ((EndpointProfile) -> ModelAdapter)? = null,
     private val attachmentRepository: AttachmentRepository? = null,
-    private val ronovaServerStore: RonovaServerStore? = null
+    private val ronovaServerStore: RonovaServerStore? = null,
+    private val generationManager: RonovaGenerationManager = RonovaGenerationManager(),
+    private val workspaceRepository: WorkspaceRepository? = null,
+    private val ronovaServerClient: RonovaServerClient = RonovaServerClient(),
+    private val collamClient: CollamClient = CollamClient(),
+    private val collamExecutionManager: CollamExecutionManager? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
-    private var activeAdapter: ModelAdapter? = null
-    private var streamJob: Job? = null
+    private var hasManualReasoningOverride: Boolean = false
+    private var initialTierReasoningApplied: Boolean = false
+    private var selectedRonovaModelOverride: String? = null
+    private var waitingFirstTokenStartedAtMs: Long? = null
+    private var lastResponseLatencyMs: Long? = null
+
+    companion object {
+        private const val HIGH_LATENCY_THRESHOLD_MS = 4_000L
+
+        fun defaultReasoningForCategory(category: String): Boolean {
+            return !category.equals(ProfileCategory.FLASH, ignoreCase = true)
+        }
+    }
+
+    private fun computeConnectionHealth(
+        currentProfile: EndpointProfile?,
+        isRonovaServerActive: Boolean,
+        ronovaServerState: RonovaServerState,
+        isWaitingForFirstToken: Boolean,
+        errorMessage: String?
+    ): ConnectionHealthStatus {
+        if (currentProfile == null) return ConnectionHealthStatus.DISCONNECTED
+        if (isRonovaServerActive && !ronovaServerState.isConnected) {
+            return ConnectionHealthStatus.DISCONNECTED
+        }
+        if (errorMessage != null) return ConnectionHealthStatus.DISCONNECTED
+        if (isWaitingForFirstToken) return ConnectionHealthStatus.WEAK_OR_CONNECTING
+        val latency = lastResponseLatencyMs
+        if (latency != null && latency > HIGH_LATENCY_THRESHOLD_MS) {
+            return ConnectionHealthStatus.WEAK_OR_CONNECTING
+        }
+        return ConnectionHealthStatus.CONNECTED_STRONG
+    }
 
     /**
      * Tracks attachment IDs currently persisted in `draft_attachments` for [conversationId]
@@ -98,11 +183,184 @@ class ChatViewModel(
      * and never copied into permanent document storage.
      */
     private val transientSessionAttachments = ConcurrentHashMap<String, Attachment>()
+    private val uploadedRefIdsByAttachment = ConcurrentHashMap<String, String>()
 
     init {
+        observeGenerationState()
+        observePersistedToolEvents()
+        observeCollamState()
         observeRonovaServerState()
         loadConversationAndProfiles()
         observeMessages()
+    }
+
+    private fun mergeToolEventsMap(
+        storeEvents: Map<String, List<RonovaToolEvent>>,
+        managerEvents: Map<String, List<RonovaToolEvent>>
+    ): Map<String, List<RonovaToolEvent>> {
+        if (storeEvents.isEmpty()) return managerEvents
+        if (managerEvents.isEmpty()) return storeEvents
+        return storeEvents + managerEvents
+    }
+
+    private fun mergeCollamProposalsMap(
+        storeProposals: Map<String, CollamProposal>,
+        managerProposals: Map<String, CollamProposal>
+    ): Map<String, CollamProposal> {
+        if (storeProposals.isEmpty()) return managerProposals
+        if (managerProposals.isEmpty()) return storeProposals
+        return storeProposals + managerProposals
+    }
+
+    private fun mergeCollamResultsMap(
+        storeResults: Map<String, List<StudioImageItem>>,
+        managerResults: Map<String, List<StudioImageItem>>
+    ): Map<String, List<StudioImageItem>> {
+        if (storeResults.isEmpty()) return managerResults
+        if (managerResults.isEmpty()) return storeResults
+        val keys = storeResults.keys + managerResults.keys
+        return keys.associateWith { key ->
+            (storeResults[key].orEmpty() + managerResults[key].orEmpty()).distinctBy { it.id }
+        }
+    }
+
+    private fun mergePerformanceMetricsMap(
+        storeMetrics: Map<String, MessagePerformanceMetrics>,
+        managerMetrics: Map<String, MessagePerformanceMetrics>
+    ): Map<String, MessagePerformanceMetrics> {
+        if (storeMetrics.isEmpty()) return managerMetrics
+        if (managerMetrics.isEmpty()) return storeMetrics
+        return storeMetrics + managerMetrics
+    }
+
+    private fun observePersistedToolEvents() {
+        viewModelScope.launch {
+            generationManager.persistedToolEventsByMessageId.collect { managerMap ->
+                _uiState.update { state ->
+                    state.copy(
+                        messageToolEvents = mergeToolEventsMap(
+                            storeEvents = state.ronovaServerState.messageToolEvents,
+                            managerEvents = managerMap
+                        )
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            generationManager.persistedPerformanceMetricsByMessageId.collect { managerMetrics ->
+                _uiState.update { state ->
+                    state.copy(
+                        messagePerformanceMetrics = mergePerformanceMetricsMap(
+                            storeMetrics = state.ronovaServerState.messagePerformanceMetrics,
+                            managerMetrics = managerMetrics
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun observeCollamState() {
+        viewModelScope.launch {
+            generationManager.persistedCollamProposalsByMessageId.collect { managerProposals ->
+                _uiState.update { state ->
+                    state.copy(
+                        messageCollamProposals = mergeCollamProposalsMap(
+                            storeProposals = state.ronovaServerState.messageCollamProposals,
+                            managerProposals = managerProposals
+                        )
+                    )
+                }
+            }
+        }
+        val execManager = collamExecutionManager ?: return
+        viewModelScope.launch {
+            execManager.activeJobsByMessageId.collect { jobsMap ->
+                _uiState.update { state ->
+                    state.copy(
+                        collamJobsByMessageId = jobsMap,
+                        activeCollamJobIdsByMessageId = jobsMap.mapNotNull { (messageId, jobState) ->
+                            val serverJobId = jobState.serverJobId?.takeIf { it.isNotBlank() }
+                            if (serverJobId != null && !jobState.isCancelled && jobState.results.isEmpty()) {
+                                messageId to serverJobId
+                            } else {
+                                null
+                            }
+                        }.toMap()
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            execManager.persistedResultsByMessageId.collect { managerResults ->
+                _uiState.update { state ->
+                    state.copy(
+                        messageCollamResults = mergeCollamResultsMap(
+                            storeResults = state.ronovaServerState.messageCollamResults,
+                            managerResults = managerResults
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun observeGenerationState() {
+        viewModelScope.launch {
+            generationManager.state.collect { genState ->
+                val isForThisConv = genState.activeConversationId == conversationId && genState.isGenerating
+                val convError = if (genState.errorConversationId == conversationId) {
+                    genState.errorMessage
+                } else {
+                    null
+                }
+                _uiState.update { state ->
+                    val latestUser = state.messages.lastOrNull { it.role == "user" }
+                    val canRetryFromMessages = latestUser != null && (
+                        latestUser.generationStatus == MessageGenerationStatus.FAILED ||
+                            latestUser.generationStatus == MessageGenerationStatus.CANCELLED
+                        )
+                    val isWaiting = if (isForThisConv) genState.isWaitingForFirstToken else false
+                    if (isWaiting && waitingFirstTokenStartedAtMs == null) {
+                        waitingFirstTokenStartedAtMs = System.currentTimeMillis()
+                    } else if (!isWaiting && waitingFirstTokenStartedAtMs != null) {
+                        if (isForThisConv) {
+                            lastResponseLatencyMs = System.currentTimeMillis() - waitingFirstTokenStartedAtMs!!
+                        }
+                        waitingFirstTokenStartedAtMs = null
+                    }
+                    val nextError = convError ?: state.errorMessage
+                    val convSafetyEvent = if (genState.safetyConversationId == conversationId) {
+                        genState.activeSafetyEvent
+                    } else {
+                        null
+                    }
+                    state.copy(
+                        generatingForUserMessageId = if (isForThisConv) genState.generatingForUserMessageId else null,
+                        isGenerating = isForThisConv,
+                        isWaitingForFirstToken = isWaiting,
+                        isReasoningActive = if (isForThisConv) genState.isReasoningActive else false,
+                        streamingReasoningContent = if (isForThisConv) genState.streamingReasoningContent else "",
+                        streamingAnswerContent = if (isForThisConv) genState.streamingAnswerContent else "",
+                        streamingThoughtDurationSeconds = if (isForThisConv) genState.streamingThoughtDurationSeconds else null,
+                        liveStatusMessage = if (isForThisConv) genState.liveStatusMessage else null,
+                        activeToolEvent = if (isForThisConv) genState.activeToolEvent else null,
+                        streamingToolEventHistory = if (isForThisConv) genState.toolEventHistory else emptyList(),
+                        streamingCollamProposal = if (isForThisConv) genState.streamingCollamProposal else null,
+                        canRetryLastMessage = if (isForThisConv) false else canRetryFromMessages,
+                        errorMessage = nextError,
+                        activeSafetyEvent = convSafetyEvent,
+                        connectionHealth = computeConnectionHealth(
+                            currentProfile = state.currentProfile,
+                            isRonovaServerActive = state.isRonovaServerActive,
+                            ronovaServerState = state.ronovaServerState,
+                            isWaitingForFirstToken = isWaiting,
+                            errorMessage = nextError
+                        )
+                    )
+                }
+            }
+        }
     }
 
     private fun observeRonovaServerState() {
@@ -113,11 +371,13 @@ class ChatViewModel(
                     val current = state.currentProfile
                     val isRonova = current != null && store.isRonovaServerProfile(current)
                     val refreshedProfile = if (isRonova && serverState.serverBaseUrl.isNotBlank()) {
-                        val resolvedModel = RonovaServerClient.resolveModelForCategory(
-                            category = state.activeCategory,
-                            selection = serverState.selection,
-                            catalog = serverState.catalog
-                        )
+                        val resolvedModel = selectedRonovaModelOverride
+                            ?.takeIf { it.isNotBlank() }
+                            ?: RonovaServerClient.resolveModelForCategory(
+                                category = state.activeCategory,
+                                selection = serverState.selection,
+                                catalog = serverState.catalog
+                            )
                         current!!.copy(
                             category = state.activeCategory,
                             baseUrl = RonovaServerClient.buildOpenAiBaseUrl(serverState.serverBaseUrl),
@@ -126,10 +386,48 @@ class ChatViewModel(
                     } else {
                         current
                     }
+                    val nextSelectedMode = if (!hasManualReasoningOverride) {
+                        serverState.defaultReasoningMode
+                    } else {
+                        state.selectedReasoningMode
+                    }
+                    val nextEffectiveMode = ReasoningMode.resolveEffectiveForTier(
+                        nextSelectedMode,
+                        state.activeCategory
+                    )
+                    val memSettings = serverState.memorySettingsForChat(conversationId)
                     state.copy(
                         ronovaServerState = serverState,
                         currentProfile = refreshedProfile,
-                        isRonovaServerActive = isRonova
+                        isRonovaServerActive = isRonova,
+                        selectedReasoningMode = nextSelectedMode,
+                        effectiveReasoningMode = nextEffectiveMode,
+                        isReasoningEnabled = nextEffectiveMode.enableThinking,
+                        excludeFromMemory = memSettings.excludeFromMemory,
+                        pinnedChatNote = memSettings.pinnedNote,
+                        messageToolEvents = mergeToolEventsMap(
+                            storeEvents = serverState.messageToolEvents,
+                            managerEvents = generationManager.persistedToolEventsByMessageId.value
+                        ),
+                        messagePerformanceMetrics = mergePerformanceMetricsMap(
+                            storeMetrics = serverState.messagePerformanceMetrics,
+                            managerMetrics = generationManager.persistedPerformanceMetricsByMessageId.value
+                        ),
+                        messageCollamProposals = mergeCollamProposalsMap(
+                            storeProposals = serverState.messageCollamProposals,
+                            managerProposals = generationManager.persistedCollamProposalsByMessageId.value
+                        ),
+                        messageCollamResults = mergeCollamResultsMap(
+                            storeResults = serverState.messageCollamResults,
+                            managerResults = collamExecutionManager?.persistedResultsByMessageId?.value.orEmpty()
+                        ),
+                        connectionHealth = computeConnectionHealth(
+                            currentProfile = refreshedProfile,
+                            isRonovaServerActive = isRonova,
+                            ronovaServerState = serverState,
+                            isWaitingForFirstToken = state.isWaitingForFirstToken,
+                            errorMessage = state.errorMessage
+                        )
                     )
                 }
             }
@@ -143,11 +441,13 @@ class ChatViewModel(
         val isRonova = ronovaServerStore?.isRonovaServerProfile(profile) == true
         val serverRoot = state.ronovaServerState.serverBaseUrl
         if (!isRonova || serverRoot.isBlank()) return profile
-        val resolvedModel = RonovaServerClient.resolveModelForCategory(
-            category = state.activeCategory,
-            selection = state.ronovaServerState.selection,
-            catalog = state.ronovaServerState.catalog
-        )
+        val resolvedModel = selectedRonovaModelOverride
+            ?.takeIf { it.isNotBlank() }
+            ?: RonovaServerClient.resolveModelForCategory(
+                category = state.activeCategory,
+                selection = state.ronovaServerState.selection,
+                catalog = state.ronovaServerState.catalog
+            )
         return profile.copy(
             category = state.activeCategory,
             baseUrl = RonovaServerClient.buildOpenAiBaseUrl(serverRoot),
@@ -174,12 +474,16 @@ class ChatViewModel(
             component = "ChatViewModel"
         )
         viewModelScope.launch {
-            // Recover any messages left stuck in GENERATING after an interrupted process/stream
-            runCatching {
-                conversationRepository.recoverInterruptedGeneratingMessages(
-                    conversationId = conversationId,
-                    targetStatus = MessageGenerationStatus.FAILED
-                )
+            // Recover any messages left stuck in GENERATING only if this chat is NOT actively streaming in RonovaGenerationManager
+            val activeGen = generationManager.state.value
+            val isActivelyStreamingHere = activeGen.isGenerating && activeGen.activeConversationId == conversationId
+            if (!isActivelyStreamingHere) {
+                runCatching {
+                    conversationRepository.recoverInterruptedGeneratingMessages(
+                        conversationId = conversationId,
+                        targetStatus = MessageGenerationStatus.FAILED
+                    )
+                }
             }
 
             val conv = conversationRepository.getConversation(conversationId)
@@ -202,7 +506,18 @@ class ChatViewModel(
                 correlationId = conversationId,
                 component = "ChatViewModel"
             )
-            _uiState.update { it.copy(conversation = conv) }
+            val wsName = conv?.workspaceId?.let { wsId ->
+                workspaceRepository?.getWorkspace(wsId)?.name
+            } ?: _uiState.value.workspaceName
+            val initialMem = ronovaServerStore?.memorySettingsForChat(conversationId)
+            _uiState.update {
+                it.copy(
+                    conversation = conv,
+                    workspaceName = wsName,
+                    excludeFromMemory = initialMem?.excludeFromMemory ?: it.excludeFromMemory,
+                    pinnedChatNote = initialMem?.pinnedNote ?: it.pinnedChatNote
+                )
+            }
 
             // Restore any persisted draft image attachments for this conversation
             if (attachmentRepository != null && _uiState.value.editingMessageId == null) {
@@ -251,20 +566,39 @@ class ChatViewModel(
                         rawProfile.copy(
                             category = targetCategory,
                             baseUrl = RonovaServerClient.buildOpenAiBaseUrl(state.ronovaServerState.serverBaseUrl),
-                            selectedModel = RonovaServerClient.resolveModelForCategory(
-                                category = targetCategory,
-                                selection = state.ronovaServerState.selection,
-                                catalog = state.ronovaServerState.catalog
-                            )
+                            selectedModel = selectedRonovaModelOverride
+                                ?.takeIf { it.isNotBlank() }
+                                ?: RonovaServerClient.resolveModelForCategory(
+                                    category = targetCategory,
+                                    selection = state.ronovaServerState.selection,
+                                    catalog = state.ronovaServerState.catalog
+                                )
                         )
                     } else {
                         rawProfile
                     }
+                    val nextSelectedMode = if (!hasManualReasoningOverride && !initialTierReasoningApplied && rawProfile != null) {
+                        initialTierReasoningApplied = true
+                        state.ronovaServerState.defaultReasoningMode
+                    } else {
+                        state.selectedReasoningMode
+                    }
+                    val nextEffectiveMode = ReasoningMode.resolveEffectiveForTier(nextSelectedMode, targetCategory)
                     state.copy(
                         allProfiles = profiles,
                         currentProfile = resolvedProfile,
                         activeCategory = targetCategory,
-                        isRonovaServerActive = isRonova
+                        selectedReasoningMode = nextSelectedMode,
+                        effectiveReasoningMode = nextEffectiveMode,
+                        isReasoningEnabled = nextEffectiveMode.enableThinking,
+                        isRonovaServerActive = isRonova,
+                        connectionHealth = computeConnectionHealth(
+                            currentProfile = resolvedProfile,
+                            isRonovaServerActive = isRonova,
+                            ronovaServerState = state.ronovaServerState,
+                            isWaitingForFirstToken = state.isWaitingForFirstToken,
+                            errorMessage = state.errorMessage
+                        )
                     )
                 }
             }
@@ -275,7 +609,9 @@ class ChatViewModel(
         viewModelScope.launch {
             conversationRepository.getMessages(conversationId).collect { msgs ->
                 val latestUser = msgs.lastOrNull { it.role == "user" }
-                val canRetry = latestUser != null && (
+                val genState = generationManager.state.value
+                val isStreamingHere = genState.isGenerating && genState.activeConversationId == conversationId
+                val canRetry = !isStreamingHere && latestUser != null && (
                     latestUser.generationStatus == MessageGenerationStatus.FAILED ||
                         latestUser.generationStatus == MessageGenerationStatus.CANCELLED
                     )
@@ -424,6 +760,11 @@ class ChatViewModel(
             }
             if (newAttachments.isNotEmpty()) {
                 _uiState.update { it.copy(attachments = it.attachments + newAttachments, isAttachmentMenuOpen = false) }
+                newAttachments.forEach { att ->
+                    launch {
+                        uploadAttachmentIfConnected(att)
+                    }
+                }
             } else {
                 _uiState.update { it.copy(isAttachmentMenuOpen = false) }
             }
@@ -520,6 +861,11 @@ class ChatViewModel(
             }
             if (newAttachments.isNotEmpty()) {
                 _uiState.update { it.copy(attachments = it.attachments + newAttachments, isAttachmentMenuOpen = false) }
+                newAttachments.filter { it.isImage }.forEach { att ->
+                    launch {
+                        uploadAttachmentIfConnected(att)
+                    }
+                }
             } else {
                 _uiState.update { it.copy(isAttachmentMenuOpen = false) }
             }
@@ -542,8 +888,21 @@ class ChatViewModel(
         return name ?: uri.lastPathSegment
     }
 
+    fun setReasoningMode(mode: ReasoningMode) {
+        hasManualReasoningOverride = mode != ReasoningMode.AUTO
+        _uiState.update { state ->
+            val effective = ReasoningMode.resolveEffectiveForTier(mode, state.activeCategory)
+            state.copy(
+                selectedReasoningMode = mode,
+                effectiveReasoningMode = effective,
+                isReasoningEnabled = effective.enableThinking
+            )
+        }
+    }
+
     fun toggleReasoningEnabled() {
-        _uiState.update { it.copy(isReasoningEnabled = !it.isReasoningEnabled) }
+        val currentlyEnabled = _uiState.value.isReasoningEnabled
+        setReasoningMode(if (currentlyEnabled) ReasoningMode.OFF else ReasoningMode.MEDIUM)
     }
 
     fun toggleModelPicker(isOpen: Boolean) {
@@ -557,6 +916,12 @@ class ChatViewModel(
             val isRonova = ronovaServerStore?.isRonovaServerProfile(profile) == true
             val state = _uiState.value
             val nextCategory = if (isRonova) state.activeCategory else profile.category
+            selectedRonovaModelOverride = null
+            if (!isRonova) {
+                hasManualReasoningOverride = false
+            }
+            val nextSelected = if (!isRonova) state.ronovaServerState.defaultReasoningMode else state.selectedReasoningMode
+            val nextEffective = ReasoningMode.resolveEffectiveForTier(nextSelected, nextCategory)
             val effective = if (isRonova && state.ronovaServerState.serverBaseUrl.isNotBlank()) {
                 profile.copy(
                     category = nextCategory,
@@ -570,13 +935,71 @@ class ChatViewModel(
             } else {
                 profile
             }
+            lastResponseLatencyMs = null
             _uiState.update {
                 it.copy(
                     currentProfile = effective,
                     activeCategory = nextCategory,
+                    selectedReasoningMode = nextSelected,
+                    effectiveReasoningMode = nextEffective,
+                    isReasoningEnabled = nextEffective.enableThinking,
                     isRonovaServerActive = isRonova,
-                    isModelPickerOpen = false
+                    isModelPickerOpen = false,
+                    connectionHealth = computeConnectionHealth(
+                        currentProfile = effective,
+                        isRonovaServerActive = isRonova,
+                        ronovaServerState = it.ronovaServerState,
+                        isWaitingForFirstToken = it.isWaitingForFirstToken,
+                        errorMessage = it.errorMessage
+                    )
                 )
+            }
+        }
+    }
+
+    fun selectRonovaModel(modelName: String) {
+        val cleanModel = modelName.trim()
+        if (cleanModel.isEmpty()) return
+        val state = _uiState.value
+        val store = ronovaServerStore
+        val ronovaProfile = state.allProfiles.firstOrNull { store?.isRonovaServerProfile(it) == true }
+            ?: state.currentProfile?.takeIf { store?.isRonovaServerProfile(it) == true }
+            ?: EndpointProfile(
+                id = RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID,
+                name = "Ronova Server",
+                category = state.activeCategory,
+                baseUrl = RonovaServerClient.buildOpenAiBaseUrl(state.ronovaServerState.serverBaseUrl),
+                selectedModel = cleanModel
+            )
+        selectedRonovaModelOverride = cleanModel
+        val resolvedBaseUrl = if (state.ronovaServerState.serverBaseUrl.isNotBlank()) {
+            RonovaServerClient.buildOpenAiBaseUrl(state.ronovaServerState.serverBaseUrl)
+        } else {
+            ronovaProfile.baseUrl
+        }
+        val effective = ronovaProfile.copy(
+            category = state.activeCategory,
+            baseUrl = resolvedBaseUrl,
+            selectedModel = cleanModel
+        )
+        lastResponseLatencyMs = null
+        _uiState.update {
+            it.copy(
+                currentProfile = effective,
+                isRonovaServerActive = true,
+                isModelPickerOpen = false,
+                connectionHealth = computeConnectionHealth(
+                    currentProfile = effective,
+                    isRonovaServerActive = true,
+                    ronovaServerState = it.ronovaServerState,
+                    isWaitingForFirstToken = it.isWaitingForFirstToken,
+                    errorMessage = it.errorMessage
+                )
+            )
+        }
+        if (state.allProfiles.any { it.id == ronovaProfile.id }) {
+            viewModelScope.launch {
+                conversationRepository.updateProfile(conversationId, ronovaProfile.id)
             }
         }
     }
@@ -586,6 +1009,10 @@ class ChatViewModel(
             val state = _uiState.value
             val store = ronovaServerStore
             val ronovaState = state.ronovaServerState
+            hasManualReasoningOverride = false
+            selectedRonovaModelOverride = null
+            val nextSelected = ronovaState.defaultReasoningMode
+            val nextEffective = ReasoningMode.resolveEffectiveForTier(nextSelected, category)
 
             if (state.isRonovaServerActive && state.currentProfile != null) {
                 val resolvedModel = RonovaServerClient.resolveModelForCategory(
@@ -601,6 +1028,9 @@ class ChatViewModel(
                 _uiState.update {
                     it.copy(
                         activeCategory = category,
+                        selectedReasoningMode = nextSelected,
+                        effectiveReasoningMode = nextEffective,
+                        isReasoningEnabled = nextEffective.enableThinking,
                         currentProfile = state.currentProfile.copy(
                             category = category,
                             baseUrl = resolvedBaseUrl,
@@ -635,6 +1065,9 @@ class ChatViewModel(
                     _uiState.update {
                         it.copy(
                             activeCategory = category,
+                            selectedReasoningMode = nextSelected,
+                            effectiveReasoningMode = nextEffective,
+                            isReasoningEnabled = nextEffective.enableThinking,
                             currentProfile = profile.copy(
                                 category = category,
                                 baseUrl = resolvedBaseUrl,
@@ -647,15 +1080,81 @@ class ChatViewModel(
                 } else {
                     selectProfile(profile)
                 }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        activeCategory = category,
+                        selectedReasoningMode = nextSelected,
+                        effectiveReasoningMode = nextEffective,
+                        isReasoningEnabled = nextEffective.enableThinking,
+                        isModelPickerOpen = false
+                    )
+                }
             }
+        }
+    }
+
+    fun setWorkspaceName(name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty() && _uiState.value.workspaceName != clean) {
+            _uiState.update { it.copy(workspaceName = clean) }
         }
     }
 
     fun updateTitle(newTitle: String) {
         viewModelScope.launch {
-            conversationRepository.updateTitle(conversationId, newTitle)
+            val resolvedTitle = conversationRepository.updateTitle(conversationId, newTitle)
             _uiState.update { state ->
-                state.copy(conversation = state.conversation?.copy(title = newTitle))
+                state.copy(conversation = state.conversation?.copy(title = resolvedTitle))
+            }
+            syncChatMetaNonBlocking(titleOverride = resolvedTitle)
+        }
+    }
+
+    fun updateChatMemorySettings(excludeFromMemory: Boolean, pinnedNote: String) {
+        val cleanNote = pinnedNote.trim()
+        ronovaServerStore?.saveChatMemorySettings(
+            conversationId = conversationId,
+            excludeFromMemory = excludeFromMemory,
+            pinnedNote = cleanNote
+        )
+        _uiState.update {
+            it.copy(
+                excludeFromMemory = excludeFromMemory,
+                pinnedChatNote = cleanNote
+            )
+        }
+        syncChatMetaNonBlocking(
+            excludeOverride = excludeFromMemory,
+            pinnedNoteOverride = cleanNote
+        )
+    }
+
+    private fun syncChatMetaNonBlocking(
+        titleOverride: String? = null,
+        excludeOverride: Boolean? = null,
+        pinnedNoteOverride: String? = null
+    ) {
+        val store = ronovaServerStore ?: return
+        val serverState = store.state.value
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return
+        val memSettings = serverState.memorySettingsForChat(conversationId)
+        val title = titleOverride ?: _uiState.value.conversation?.title ?: "Chat"
+        val workspace = _uiState.value.workspaceName.ifBlank { "Default Workspace" }
+        val exclude = excludeOverride ?: memSettings.excludeFromMemory
+        val pinned = pinnedNoteOverride ?: memSettings.pinnedNote
+        viewModelScope.launch {
+            runCatching {
+                ronovaServerClient.postChatMeta(
+                    baseUrl = serverState.serverBaseUrl,
+                    chatId = conversationId,
+                    title = title,
+                    workspace = workspace,
+                    excludeFromMemory = exclude,
+                    pinnedNote = pinned,
+                    username = serverState.username,
+                    pin = serverState.pin
+                )
             }
         }
     }
@@ -748,6 +1247,7 @@ class ChatViewModel(
             _uiState.update { it.copy(errorMessage = "No model endpoint configured. Please add or select a model first.") }
             return
         }
+        generationManager.clearSafetyEvent(conversationId)
 
         viewModelScope.launch {
             val currentMessages = conversationRepository.getMessagesList(conversationId)
@@ -799,6 +1299,7 @@ class ChatViewModel(
             _uiState.update { it.copy(errorMessage = "No model endpoint configured. Please add or select a model first.") }
             return
         }
+        generationManager.clearSafetyEvent(conversationId)
 
         viewModelScope.launch {
             val currentMessages = conversationRepository.getMessagesList(conversationId)
@@ -866,7 +1367,12 @@ class ChatViewModel(
                             )
                         )
                         if (importRes is AttachmentRepositoryResult.Success) {
-                            persistedDraftImageIds.add(importRes.value.metadata.attachmentId)
+                            val newAttId = importRes.value.metadata.attachmentId
+                            persistedDraftImageIds.add(newAttId)
+                            val existingRef = att.serverRefId ?: uploadedRefIdsByAttachment[att.id]
+                            if (!existingRef.isNullOrBlank()) {
+                                uploadedRefIdsByAttachment[newAttId] = existingRef
+                            }
                             hasDraftsToPromote = true
                             continue
                         }
@@ -891,6 +1397,7 @@ class ChatViewModel(
             _uiState.update { it.copy(errorMessage = "No model endpoint configured. Please add or select a model first.") }
             return
         }
+        generationManager.clearSafetyEvent(conversationId)
 
         val finalPrompt = if (prompt.isEmpty() && currentAttachments.isNotEmpty()) {
             "Please analyze the attached ${if (currentAttachments.size == 1) "file" else "files"}."
@@ -984,29 +1491,46 @@ class ChatViewModel(
      * - Active-session non-image documents look up transient in-memory text without being copied
      *   to permanent storage.
      */
-    private suspend fun hydrateAttachmentsForSend(attachments: List<Attachment>): List<Attachment> {
+    private suspend fun hydrateAttachmentsForSend(
+        attachments: List<Attachment>,
+        shouldUploadToRonova: Boolean = false
+    ): List<Attachment> {
         if (attachments.isEmpty()) return attachments
         return withContext(Dispatchers.IO) {
             attachments.map { att ->
                 val transient = transientSessionAttachments[att.id]
-                when {
+                val cachedRefId = att.serverRefId
+                    ?: transient?.serverRefId
+                    ?: uploadedRefIdsByAttachment[att.id]
+                val hydrated = when {
                     att.isImage && att.base64Data.isNullOrBlank() -> {
                         val hydratedBase64 = attachmentRepository?.readImageBase64ForSend(att.id)
                             ?: transient?.base64Data
                         if (!hydratedBase64.isNullOrBlank()) {
-                            att.copy(base64Data = hydratedBase64)
+                            att.copy(base64Data = hydratedBase64, serverRefId = cachedRefId)
                         } else {
-                            att
+                            att.copy(serverRefId = cachedRefId)
                         }
                     }
                     !att.isImage && att.extractedText == null && att.base64Data == null && transient != null -> {
                         att.copy(
                             uriString = transient.uriString,
                             base64Data = transient.base64Data,
-                            extractedText = transient.extractedText
+                            extractedText = transient.extractedText,
+                            serverRefId = cachedRefId
                         )
                     }
-                    else -> att
+                    else -> att.copy(serverRefId = cachedRefId)
+                }
+                if (shouldUploadToRonova && hydrated.isImage && hydrated.serverRefId.isNullOrBlank()) {
+                    val uploadedRef = uploadAttachmentIfConnected(hydrated)
+                    if (!uploadedRef.isNullOrBlank()) {
+                        hydrated.copy(serverRefId = uploadedRef)
+                    } else {
+                        hydrated
+                    }
+                } else {
+                    hydrated
                 }
             }
         }
@@ -1015,388 +1539,734 @@ class ChatViewModel(
     private fun executeStreamForUserMessage(
         userMessage: Message,
         questionVersion: QuestionVersion,
-        profile: EndpointProfile
+        profile: EndpointProfile,
+        extraRefIds: List<String> = emptyList()
     ) {
-        _uiState.update {
-            it.copy(
-                generatingForUserMessageId = userMessage.id,
-                canRetryLastMessage = false,
-                isGenerating = true,
-                isWaitingForFirstToken = true,
-                isReasoningActive = false,
-                streamingReasoningContent = "",
-                streamingAnswerContent = "",
-                streamingThoughtDurationSeconds = null,
-                errorMessage = null
-            )
-        }
-
         viewModelScope.launch {
             val currentMsgs = conversationRepository.getMessagesList(conversationId)
             val userMsgIndex = currentMsgs.indexOfFirst { it.id == userMessage.id }
-            val contextSlice = if (userMsgIndex != -1) {
-                currentMsgs.subList(0, userMsgIndex + 1)
-            } else {
+            val priorHistory = if (userMsgIndex > 0) {
+                currentMsgs.subList(0, userMsgIndex)
+            } else if (userMsgIndex == -1) {
                 currentMsgs
+            } else {
+                emptyList()
             }
 
-            // Prepare context history: send ONLY active content, hydrating persisted images on-demand
-            val unifiedMsgs = contextSlice.map { msg ->
-                UnifiedMessage(
-                    role = msg.role,
-                    content = msg.content,
-                    attachments = hydrateAttachmentsForSend(msg.attachments)
-                )
-            }
-            val hydratedActiveAttachments = hydrateAttachmentsForSend(questionVersion.attachments)
-
+            val uiSnapshot = _uiState.value
+            val ronovaState = uiSnapshot.ronovaServerState
+            val memSettings = ronovaState.memorySettingsForChat(conversationId)
             val effectiveProfile = resolveEffectiveProfile(profile)
+            val isRonovaTarget = ronovaServerStore?.isRonovaServerProfile(effectiveProfile) == true ||
+                uiSnapshot.isRonovaServerActive
+
+            val hydratedActiveAttachments = hydrateAttachmentsForSend(
+                attachments = questionVersion.attachments,
+                shouldUploadToRonova = isRonovaTarget && ronovaState.isConnected
+            )
+
+            val activeConversation = uiSnapshot.conversation ?: conversationRepository.getConversation(conversationId)
+            val convWorkspaceId = activeConversation?.workspaceId
+            val wsMetadata = convWorkspaceId?.let { ronovaState.metadataForWorkspace(it) }
+            val resolvedWorkspaceIdForServer = wsMetadata?.serverWorkspaceId?.takeIf { it.isNotBlank() }
+                ?: convWorkspaceId?.takeIf { it.isNotBlank() && it != com.example.data.local.AppDatabase.DEFAULT_WORKSPACE_ID }
+            val workspaceSystemPrompt = wsMetadata?.systemPrompt?.takeIf { it.isNotBlank() }
+            val strictIsolation = wsMetadata?.strictMemoryIsolation ?: true
+
+            val unifiedMsgs = RonovaContextWindowBuilder.buildOutgoingMessages(
+                historyBeforeCurrent = priorHistory,
+                currentUserPrompt = questionVersion.content,
+                currentTurnAttachments = hydratedActiveAttachments,
+                contextWindowTurns = ronovaState.contextWindowTurns,
+                personaTraits = ronovaState.personaTraits,
+                pinnedNote = memSettings.pinnedNote,
+                workspaceSystemPrompt = workspaceSystemPrompt
+            )
+
+            val resolvedReasoning = ReasoningMode.resolveEffectiveForTier(
+                uiSnapshot.selectedReasoningMode,
+                uiSnapshot.activeCategory
+            )
+            val refIds = (hydratedActiveAttachments.mapNotNull { it.serverRefId?.takeIf { ref -> ref.isNotBlank() } } + extraRefIds)
+                .distinct()
 
             val request = UnifiedChatRequest(
                 messages = unifiedMsgs,
                 model = effectiveProfile.selectedModel,
-                thinkingEnabled = _uiState.value.isReasoningEnabled,
-                thinkingBudget = effectiveProfile.thinkingBudget ?: 2048,
-                attachments = hydratedActiveAttachments
+                temperature = ronovaState.generationTemperature.toDouble(),
+                thinkingEnabled = resolvedReasoning.enableThinking,
+                thinkingBudget = resolvedReasoning.budgetTokens ?: effectiveProfile.thinkingBudget ?: 2048,
+                attachments = hydratedActiveAttachments,
+                isRonovaServer = isRonovaTarget,
+                reasoningMode = resolvedReasoning,
+                ronovaChatId = if (isRonovaTarget) conversationId else null,
+                ronovaChatTitle = if (isRonovaTarget) (activeConversation?.title ?: "Chat") else null,
+                ronovaWorkspace = if (isRonovaTarget) uiSnapshot.workspaceName.ifBlank { "Default Workspace" } else null,
+                ronovaWorkspaceId = if (isRonovaTarget) resolvedWorkspaceIdForServer else null,
+                ronovaWorkspaceSystemPrompt = if (isRonovaTarget) workspaceSystemPrompt else null,
+                ronovaStrictMemoryIsolation = if (isRonovaTarget) strictIsolation else null,
+                ronovaMaxTurns = if (isRonovaTarget) ronovaState.contextWindowTurns else null,
+                ronovaMiyoEnabled = if (isRonovaTarget) ronovaState.miyoEnabled else null,
+                ronovaExcludeMemory = if (isRonovaTarget) memSettings.excludeFromMemory else null,
+                ronovaPinnedNote = if (isRonovaTarget) memSettings.pinnedNote.takeIf { it.isNotBlank() } else null,
+                ronovaCollamRefIds = if (isRonovaTarget) refIds else emptyList()
             )
 
-            val adapter = adapterFactory(effectiveProfile)
-            activeAdapter = adapter
+            val adapter = adapterFactory?.invoke(effectiveProfile)
+                ?: ModelAdapterFactory.create(effectiveProfile, ronovaServerStore)
 
-            val streamCorrelationId = UUID.randomUUID().toString()
-            val streamStartTime = System.currentTimeMillis()
-            RonovaLogManager.getInstance().log(
-                level = LogLevel.INFO,
-                category = LogCategory.STREAMING,
-                eventName = "STREAM_STARTED",
-                message = "Started stream for model '${effectiveProfile.selectedModel}' (prompt chars: ${questionVersion.content.length}, attachments: ${questionVersion.attachments.size}, thread: ${Thread.currentThread().name})",
-                correlationId = streamCorrelationId,
-                component = "ChatViewModel"
+            generationManager.startGeneration(
+                conversationId = conversationId,
+                userMessageId = userMessage.id,
+                questionVersion = questionVersion,
+                profile = effectiveProfile,
+                request = request,
+                adapter = adapter,
+                conversationRepository = conversationRepository,
+                ronovaServerStore = ronovaServerStore,
+                acceptReasoningChunks = resolvedReasoning.enableThinking
             )
-
-            val reasoningBuffer = StringBuilder()
-            val contentBuffer = StringBuilder()
-            var reasoningStartTime: Long? = null
-            var thoughtDurationSeconds: Int? = null
-            var chunkCount = 0
-            var firstChunkLogged = false
-            var streamFailed = false
-            var answerPersisted = false
-
-            suspend fun persistCompletedAnswer(): Boolean {
-                if (answerPersisted) return true
-                val completeAnswer = contentBuffer.toString()
-                val completeReasoning = reasoningBuffer.toString().takeIf { it.isNotEmpty() }
-                if (completeAnswer.isEmpty() && completeReasoning == null) {
-                    // Never silently persist an empty response as COMPLETED
-                    return false
-                }
-                answerPersisted = true
-
-                val rStart = reasoningStartTime
-                if (rStart != null && thoughtDurationSeconds == null) {
-                    thoughtDurationSeconds = ((System.currentTimeMillis() - rStart) / 1000).toInt().coerceAtLeast(1)
-                }
-
-                val allMessages = conversationRepository.getMessagesList(conversationId)
-                val uIdx = allMessages.indexOfFirst { it.id == userMessage.id }
-                val existingAssistant = allMessages.firstOrNull {
-                    it.role == "assistant" && it.parentUserMessageId == userMessage.id
-                } ?: if (uIdx != -1 && uIdx + 1 < allMessages.size && allMessages[uIdx + 1].role == "assistant") {
-                    allMessages[uIdx + 1]
-                } else {
-                    null
-                }
-
-                val validQvId = questionVersion.versionId.takeIf { it.isNotBlank() }
-                if (existingAssistant != null) {
-                    conversationRepository.addAnswerVersion(
-                        conversationId = conversationId,
-                        assistantMessageId = existingAssistant.id,
-                        content = completeAnswer,
-                        questionVersionId = validQvId,
-                        questionContentSnapshot = questionVersion.content,
-                        reasoningContent = completeReasoning,
-                        thoughtDurationSeconds = thoughtDurationSeconds,
-                        providerType = profile.providerType,
-                        modelName = profile.selectedModel,
-                        generationStatus = MessageGenerationStatus.COMPLETED
-                    )
-                } else {
-                    conversationRepository.createAssistantMessage(
-                        conversationId = conversationId,
-                        parentUserMessageId = userMessage.id,
-                        content = completeAnswer,
-                        reasoningContent = completeReasoning,
-                        thoughtDurationSeconds = thoughtDurationSeconds,
-                        questionVersionId = validQvId,
-                        questionContentSnapshot = questionVersion.content,
-                        providerType = profile.providerType,
-                        modelName = profile.selectedModel,
-                        generationStatus = MessageGenerationStatus.COMPLETED,
-                        messageId = streamCorrelationId
-                    )
-                }
-
-                // Atomically mark ONLY the user message generationStatus as COMPLETED
-                conversationRepository.updateMessageGenerationStatus(
-                    conversationId = conversationId,
-                    messageId = userMessage.id,
-                    newStatus = MessageGenerationStatus.COMPLETED
-                )
-                return true
-            }
-
-            streamJob = launch {
-                try {
-                    adapter.streamMessage(request)
-                        .catch { e ->
-                            streamFailed = true
-                            val errorDuration = System.currentTimeMillis() - streamStartTime
-                            RonovaLogManager.getInstance().log(
-                                level = LogLevel.ERROR,
-                                category = LogCategory.NETWORK,
-                                eventName = "NETWORK_REQUEST_FAILED",
-                                message = "Stream connection failed: ${e.message}",
-                                durationMs = errorDuration,
-                                correlationId = streamCorrelationId,
-                                component = "ChatViewModel"
-                            )
-                            conversationRepository.updateMessageGenerationStatus(
-                                conversationId = conversationId,
-                                messageId = userMessage.id,
-                                newStatus = MessageGenerationStatus.FAILED
-                            )
-                            _uiState.update {
-                                it.copy(
-                                    generatingForUserMessageId = null,
-                                    canRetryLastMessage = true,
-                                    isGenerating = false,
-                                    isWaitingForFirstToken = false,
-                                    isReasoningActive = false,
-                                    streamingReasoningContent = "",
-                                    streamingAnswerContent = "",
-                                    streamingThoughtDurationSeconds = null,
-                                    errorMessage = e.localizedMessage ?: "Stream connection error."
-                                )
-                            }
-                        }
-                        .collect { chunk ->
-                            chunkCount++
-                            if (!firstChunkLogged && (!chunk.reasoningContent.isNullOrEmpty() || chunk.text.isNotEmpty())) {
-                                firstChunkLogged = true
-                                val ttfb = System.currentTimeMillis() - streamStartTime
-                                RonovaLogManager.getInstance().log(
-                                    level = LogLevel.INFO,
-                                    category = LogCategory.STREAMING,
-                                    eventName = "STREAM_FIRST_CHUNK_RECEIVED",
-                                    message = "First token received (type: ${if (!chunk.reasoningContent.isNullOrEmpty()) "reasoning" else "answer"}, thread: ${Thread.currentThread().name})",
-                                    durationMs = ttfb,
-                                    correlationId = streamCorrelationId,
-                                    component = "ChatViewModel"
-                                )
-                            }
-
-                            val reasoningChunk = chunk.reasoningContent
-                            if (_uiState.value.isReasoningEnabled && !reasoningChunk.isNullOrEmpty() && reasoningChunk != "null") {
-                                if (reasoningStartTime == null) {
-                                    reasoningStartTime = System.currentTimeMillis()
-                                }
-                                reasoningBuffer.append(reasoningChunk)
-                                _uiState.update {
-                                    it.copy(
-                                        isWaitingForFirstToken = false,
-                                        isReasoningActive = true,
-                                        streamingReasoningContent = reasoningBuffer.toString()
-                                    )
-                                }
-                            }
-
-                            val contentChunk = chunk.text
-                            if (contentChunk.isNotEmpty() && contentChunk != "null") {
-                                if (reasoningStartTime != null && thoughtDurationSeconds == null) {
-                                    thoughtDurationSeconds = ((System.currentTimeMillis() - reasoningStartTime) / 1000).toInt().coerceAtLeast(1)
-                                }
-                                contentBuffer.append(contentChunk)
-                                _uiState.update {
-                                    it.copy(
-                                        isWaitingForFirstToken = false,
-                                        isReasoningActive = false,
-                                        streamingAnswerContent = contentBuffer.toString(),
-                                        streamingThoughtDurationSeconds = thoughtDurationSeconds
-                                    )
-                                }
-                            }
-
-                            if (chunkCount % 25 == 0) {
-                                val elapsed = System.currentTimeMillis() - streamStartTime
-                                RonovaLogManager.getInstance().log(
-                                    level = LogLevel.DEBUG,
-                                    category = LogCategory.STREAMING,
-                                    eventName = "STREAM_PROGRESS",
-                                    message = "Stream progress (chunks: $chunkCount, answerChars: ${contentBuffer.length}, reasoningChars: ${reasoningBuffer.length}, thread: ${Thread.currentThread().name})",
-                                    durationMs = elapsed,
-                                    correlationId = streamCorrelationId,
-                                    component = "ChatViewModel"
-                                )
-                            }
-
-                            if (chunk.isFinished) {
-                                val streamDuration = System.currentTimeMillis() - streamStartTime
-                                RonovaLogManager.getInstance().log(
-                                    level = LogLevel.INFO,
-                                    category = LogCategory.STREAMING,
-                                    eventName = "STREAM_COMPLETED",
-                                    message = "Stream completed (chunks: $chunkCount, answer chars: ${contentBuffer.length}, reasoning chars: ${reasoningBuffer.length}, thread: ${Thread.currentThread().name})",
-                                    durationMs = streamDuration,
-                                    correlationId = streamCorrelationId,
-                                    component = "ChatViewModel"
-                                )
-                                val persisted = persistCompletedAnswer()
-                                if (!persisted) {
-                                    conversationRepository.updateMessageGenerationStatus(
-                                        conversationId = conversationId,
-                                        messageId = userMessage.id,
-                                        newStatus = MessageGenerationStatus.FAILED
-                                    )
-                                }
-                                _uiState.update {
-                                    it.copy(
-                                        generatingForUserMessageId = null,
-                                        canRetryLastMessage = !persisted,
-                                        isGenerating = false,
-                                        isWaitingForFirstToken = false,
-                                        isReasoningActive = false,
-                                        streamingReasoningContent = "",
-                                        streamingAnswerContent = "",
-                                        streamingThoughtDurationSeconds = null
-                                    )
-                                }
-                            }
-                        }
-
-                    if (!streamFailed && !answerPersisted) {
-                        val persisted = persistCompletedAnswer()
-                        if (!persisted) {
-                            conversationRepository.updateMessageGenerationStatus(
-                                conversationId = conversationId,
-                                messageId = userMessage.id,
-                                newStatus = MessageGenerationStatus.FAILED
-                            )
-                        }
-                        _uiState.update {
-                            it.copy(
-                                generatingForUserMessageId = null,
-                                canRetryLastMessage = !persisted,
-                                isGenerating = false,
-                                isWaitingForFirstToken = false,
-                                isReasoningActive = false,
-                                streamingReasoningContent = "",
-                                streamingAnswerContent = "",
-                                streamingThoughtDurationSeconds = null
-                            )
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    val cancelDuration = System.currentTimeMillis() - streamStartTime
-                    RonovaLogManager.getInstance().log(
-                        level = LogLevel.WARN,
-                        category = LogCategory.STREAMING,
-                        eventName = "STREAM_CANCELLED",
-                        message = "Stream cancelled by user after ${cancelDuration}ms",
-                        durationMs = cancelDuration,
-                        correlationId = streamCorrelationId,
-                        component = "ChatViewModel"
-                    )
-                    // Retain existing completed answer history cleanly without polluting it with a cancelled entry
-                    withContext(NonCancellable) {
-                        conversationRepository.updateMessageGenerationStatus(
-                            conversationId = conversationId,
-                            messageId = userMessage.id,
-                            newStatus = MessageGenerationStatus.CANCELLED,
-                            expectedCurrentStatus = MessageGenerationStatus.GENERATING
-                        )
-                    }
-                    _uiState.update {
-                        it.copy(
-                            generatingForUserMessageId = null,
-                            canRetryLastMessage = true,
-                            isGenerating = false,
-                            isWaitingForFirstToken = false,
-                            isReasoningActive = false,
-                            streamingReasoningContent = "",
-                            streamingAnswerContent = "",
-                            streamingThoughtDurationSeconds = null
-                        )
-                    }
-                } catch (e: Exception) {
-                    val errorDuration = System.currentTimeMillis() - streamStartTime
-                    RonovaLogManager.getInstance().log(
-                        level = LogLevel.ERROR,
-                        category = LogCategory.NETWORK,
-                        eventName = "NETWORK_REQUEST_FAILED",
-                        message = "Stream execution error: ${e.message}",
-                        durationMs = errorDuration,
-                        correlationId = streamCorrelationId,
-                        component = "ChatViewModel"
-                    )
-                    conversationRepository.updateMessageGenerationStatus(
-                        conversationId = conversationId,
-                        messageId = userMessage.id,
-                        newStatus = MessageGenerationStatus.FAILED
-                    )
-                    _uiState.update {
-                        it.copy(
-                            generatingForUserMessageId = null,
-                            canRetryLastMessage = true,
-                            isGenerating = false,
-                            isWaitingForFirstToken = false,
-                            isReasoningActive = false,
-                            streamingReasoningContent = "",
-                            streamingAnswerContent = "",
-                            streamingThoughtDurationSeconds = null,
-                            errorMessage = e.localizedMessage ?: "Failed to generate response."
-                        )
-                    }
-                } finally {
-                    activeAdapter = null
-                    streamJob = null
-                }
-            }
         }
     }
 
     fun cancelGeneration() {
-        val targetUserId = _uiState.value.generatingForUserMessageId
-        activeAdapter?.cancel()
-        streamJob?.cancel()
-        activeAdapter = null
-        streamJob = null
-        if (targetUserId != null) {
-            viewModelScope.launch {
-                conversationRepository.updateMessageGenerationStatus(
-                    conversationId = conversationId,
-                    messageId = targetUserId,
-                    newStatus = MessageGenerationStatus.CANCELLED,
-                    expectedCurrentStatus = MessageGenerationStatus.GENERATING
-                )
-            }
-        }
-        _uiState.update {
-            it.copy(
-                generatingForUserMessageId = null,
-                canRetryLastMessage = targetUserId != null,
-                isGenerating = false,
-                isWaitingForFirstToken = false,
-                isReasoningActive = false,
-                streamingReasoningContent = "",
-                streamingAnswerContent = "",
-                streamingThoughtDurationSeconds = null
-            )
+        val genState = generationManager.state.value
+        if (genState.activeConversationId == conversationId || genState.activeConversationId == null) {
+            generationManager.cancelGeneration()
         }
     }
 
     fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
+        generationManager.clearError(conversationId)
+        _uiState.update { state ->
+            state.copy(
+                errorMessage = null,
+                connectionHealth = computeConnectionHealth(
+                    currentProfile = state.currentProfile,
+                    isRonovaServerActive = state.isRonovaServerActive,
+                    ronovaServerState = state.ronovaServerState,
+                    isWaitingForFirstToken = state.isWaitingForFirstToken,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
+    fun refreshRonovaServerConnection() {
+        val snapshot = _uiState.value
+        if (snapshot.isRefreshingServerStatus) return
+        val profile = snapshot.currentProfile
+        val serverState = ronovaServerStore?.state?.value ?: snapshot.ronovaServerState
+        val isRonova = snapshot.isRonovaServerActive ||
+            (profile != null && ronovaServerStore?.isRonovaServerProfile(profile) == true)
+
+        _uiState.update {
+            it.copy(
+                isRefreshingServerStatus = true,
+                serverStatusCheckMessage = "Checking connection..."
+            )
+        }
+
+        viewModelScope.launch {
+            if (isRonova || serverState.serverBaseUrl.isNotBlank()) {
+                val rawUrl = serverState.serverBaseUrl.ifBlank {
+                    profile?.baseUrl?.removeSuffix("/v1").orEmpty()
+                }
+                val normalizedUrl = RonovaServerClient.normalizeServerBaseUrl(rawUrl)
+                if (normalizedUrl.isBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            isRefreshingServerStatus = false,
+                            connectionHealth = ConnectionHealthStatus.DISCONNECTED,
+                            serverStatusCheckMessage = "No Ronova Server URL configured."
+                        )
+                    }
+                    return@launch
+                }
+
+                val result = ronovaServerClient.fetchSettingTxt(
+                    baseUrl = normalizedUrl,
+                    username = serverState.username,
+                    pin = serverState.pin
+                )
+                result.fold(
+                    onSuccess = { catalog ->
+                        ronovaServerStore?.saveConnection(
+                            serverBaseUrl = normalizedUrl,
+                            isConnected = true,
+                            catalog = catalog
+                        )
+                        ronovaServerClient.fetchSafetyStatus(
+                            baseUrl = normalizedUrl,
+                            username = serverState.username,
+                            pin = serverState.pin
+                        ).onSuccess { safetyStatus ->
+                            ronovaServerStore?.saveSafetyStatus(safetyStatus)
+                        }
+                        val updatedServerState = ronovaServerStore?.state?.value
+                            ?: serverState.copy(
+                                serverBaseUrl = normalizedUrl,
+                                isConnected = true,
+                                catalog = catalog
+                            )
+                        _uiState.update { state ->
+                            state.copy(
+                                ronovaServerState = updatedServerState,
+                                isRefreshingServerStatus = false,
+                                serverStatusCheckMessage = "Connected • ${catalog.llmModels.size} models synced",
+                                connectionHealth = computeConnectionHealth(
+                                    currentProfile = state.currentProfile,
+                                    isRonovaServerActive = state.isRonovaServerActive,
+                                    ronovaServerState = updatedServerState,
+                                    isWaitingForFirstToken = state.isWaitingForFirstToken,
+                                    errorMessage = state.errorMessage
+                                )
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        ronovaServerStore?.markDisconnected(normalizedUrl)
+                        val updatedServerState = ronovaServerStore?.state?.value
+                            ?: serverState.copy(serverBaseUrl = normalizedUrl, isConnected = false)
+                        _uiState.update { state ->
+                            state.copy(
+                                ronovaServerState = updatedServerState,
+                                isRefreshingServerStatus = false,
+                                serverStatusCheckMessage = error.localizedMessage ?: "Unable to reach Ronova Server.",
+                                connectionHealth = ConnectionHealthStatus.DISCONNECTED
+                            )
+                        }
+                    }
+                )
+            } else if (profile != null) {
+                val adapter = adapterFactory?.invoke(profile)
+                    ?: ModelAdapterFactory.create(profile, ronovaServerStore)
+                val res = runCatching { adapter.testConnection() }.getOrElse { Result.failure(it) }
+                res.fold(
+                    onSuccess = { status ->
+                        _uiState.update { state ->
+                            state.copy(
+                                isRefreshingServerStatus = false,
+                                serverStatusCheckMessage = status.message.ifBlank { "Endpoint reachable (${status.latencyMs}ms)" },
+                                connectionHealth = ConnectionHealthStatus.CONNECTED_STRONG
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        _uiState.update { state ->
+                            state.copy(
+                                isRefreshingServerStatus = false,
+                                serverStatusCheckMessage = err.localizedMessage ?: "Endpoint connection failed.",
+                                connectionHealth = ConnectionHealthStatus.DISCONNECTED
+                            )
+                        }
+                    }
+                )
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isRefreshingServerStatus = false,
+                        serverStatusCheckMessage = "No endpoint configured.",
+                        connectionHealth = ConnectionHealthStatus.DISCONNECTED
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun buildExportFile(
+        conversation: Conversation,
+        format: ExportFormat
+    ): ExportedConversationFile {
+        val state = _uiState.value
+        val persistedMessages = conversationRepository.getMessagesList(conversation.id)
+        val messages = if (persistedMessages.isNotEmpty()) {
+            persistedMessages
+        } else if (conversation.id == conversationId) {
+            state.messages
+        } else {
+            emptyList()
+        }
+
+        val targetProfile = if (conversation.id == conversationId && state.currentProfile != null) {
+            state.currentProfile
+        } else {
+            state.allProfiles.firstOrNull { it.id == conversation.endpointProfileId }
+                ?: endpointRepository.getProfile(conversation.endpointProfileId)
+        }
+        val modelLabel = if (targetProfile != null) {
+            if (ronovaServerStore?.isRonovaServerProfile(targetProfile) == true) {
+                if (conversation.id == conversationId && !selectedRonovaModelOverride.isNullOrBlank()) {
+                    selectedRonovaModelOverride
+                } else {
+                    RonovaServerClient.resolveModelForCategory(
+                        category = targetProfile.category,
+                        selection = state.ronovaServerState.selection,
+                        catalog = state.ronovaServerState.catalog
+                    ).ifBlank { targetProfile.selectedModel }
+                }
+            } else {
+                targetProfile.selectedModel.ifBlank { targetProfile.name }
+            }
+        } else {
+            null
+        }
+        val wsName = workspaceRepository?.getWorkspace(conversation.workspaceId)?.name
+            ?: if (conversation.id == conversationId) state.workspaceName else null
+
+        val combinedToolEvents = mergeToolEventsMap(
+            storeEvents = ronovaServerStore?.state?.value?.messageToolEvents ?: state.ronovaServerState.messageToolEvents,
+            managerEvents = generationManager.persistedToolEventsByMessageId.value
+        )
+
+        return ConversationExporter.export(
+            data = ExportTraceData(
+                conversation = conversation,
+                messages = messages,
+                modelName = modelLabel,
+                workspaceName = wsName,
+                toolEventsByMessageId = combinedToolEvents
+            ),
+            format = format
+        )
+    }
+
+    private suspend fun uploadAttachmentIfConnected(attachment: Attachment): String? {
+        if (!attachment.isImage) return null
+        val serverState = ronovaServerStore?.state?.value ?: return null
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return null
+
+        val bytes = withContext(Dispatchers.IO) {
+            attachmentRepository?.readImageBytes(attachment.id)
+                ?: attachment.base64Data?.takeIf { it.isNotBlank() }?.let { raw ->
+                    runCatching {
+                        Base64.decode(raw.substringAfter("base64,", raw), Base64.DEFAULT)
+                    }.getOrNull()
+                }
+        } ?: return null
+
+        val uploadRes = collamClient.uploadImage(
+            baseUrl = serverState.serverBaseUrl,
+            bytes = bytes,
+            fileName = attachment.name,
+            mimeType = resolveAttachmentMimeType(attachment),
+            username = serverState.username,
+            pin = serverState.pin
+        )
+        val refId = uploadRes.getOrNull()?.refId?.takeIf { it.isNotBlank() } ?: return null
+        uploadedRefIdsByAttachment[attachment.id] = refId
+        transientSessionAttachments[attachment.id]?.let { existing ->
+            transientSessionAttachments[attachment.id] = existing.copy(serverRefId = refId)
+        }
+        _uiState.update { state ->
+            state.copy(
+                uploadedRefIdsByAttachmentId = uploadedRefIdsByAttachment.toMap(),
+                attachments = state.attachments.map { att ->
+                    if (att.id == attachment.id) att.copy(serverRefId = refId) else att
+                }
+            )
+        }
+        return refId
+    }
+
+    fun executeCollamProposal(
+        anchorMessageId: String,
+        proposal: CollamProposal,
+        count: Int = 1
+    ) {
+        val manager = collamExecutionManager ?: return
+        ronovaServerStore?.saveMessageCollamProposal(anchorMessageId, proposal)
+        manager.executeProposal(
+            conversationId = conversationId,
+            anchorMessageId = anchorMessageId,
+            proposal = proposal,
+            count = count,
+            serverStore = ronovaServerStore
+        )
+    }
+
+    fun retryCollamJob(
+        anchorMessageId: String,
+        proposal: CollamProposal,
+        count: Int = 1
+    ) {
+        val manager = collamExecutionManager ?: return
+        ronovaServerStore?.saveMessageCollamProposal(anchorMessageId, proposal)
+        manager.retryOrExecuteProposal(
+            conversationId = conversationId,
+            anchorMessageId = anchorMessageId,
+            proposal = proposal,
+            count = count,
+            serverStore = ronovaServerStore
+        )
+    }
+
+    fun cancelCollamJob(anchorMessageId: String) {
+        collamExecutionManager?.cancelJob(
+            anchorMessageId = anchorMessageId,
+            serverStore = ronovaServerStore
+        )
+    }
+
+    fun onAppResumed() {
+        collamExecutionManager?.reattachActiveJobsIfNeeded(ronovaServerStore)
+        syncSafetyStatusNonBlocking()
+    }
+
+    fun syncSafetyStatusNonBlocking() {
+        val store = ronovaServerStore ?: return
+        val serverState = store.state.value
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return
+        viewModelScope.launch {
+            ronovaServerClient.fetchSafetyStatus(
+                baseUrl = serverState.serverBaseUrl,
+                username = serverState.username,
+                pin = serverState.pin
+            ).onSuccess { status ->
+                store.saveSafetyStatus(status)
+            }
+        }
+    }
+
+    fun clearSafetyEvent() {
+        generationManager.clearSafetyEvent(conversationId)
+        _uiState.update {
+            it.copy(activeSafetyEvent = null, safetyUnlockError = null)
+        }
+    }
+
+    fun clearSafetyUnlockError() {
+        _uiState.update { it.copy(safetyUnlockError = null) }
+    }
+
+    fun clearCollamSafetyEvent(anchorMessageId: String) {
+        collamExecutionManager?.clearJobSafetyEvent(anchorMessageId)
+    }
+
+    fun unlockSafetyModeWithPin(
+        targetMode: SafetyMode = SafetyMode.NSFW,
+        safetyPin: String,
+        onUnlocked: () -> Unit = {}
+    ) {
+        val store = ronovaServerStore
+        val serverState = store?.state?.value ?: _uiState.value.ronovaServerState
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+            _uiState.update {
+                it.copy(safetyUnlockError = "Ronova Server is not connected.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSafetyUnlocking = true, safetyUnlockError = null) }
+            ronovaServerClient.setSafetyMode(
+                baseUrl = serverState.serverBaseUrl,
+                mode = targetMode,
+                safetyPin = safetyPin,
+                username = serverState.username,
+                pin = serverState.pin
+            ).onSuccess { updatedStatus ->
+                store?.saveSafetyStatus(updatedStatus)
+                generationManager.clearSafetyEvent(conversationId)
+                _uiState.update {
+                    it.copy(
+                        isSafetyUnlocking = false,
+                        safetyUnlockError = null,
+                        activeSafetyEvent = null
+                    )
+                }
+                onUnlocked()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSafetyUnlocking = false,
+                        safetyUnlockError = err.localizedMessage ?: "Incorrect Safety PIN."
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun unlockAdultModeDirect(safetyPin: String): Result<Unit> {
+        val store = ronovaServerStore
+        val serverState = store?.state?.value ?: _uiState.value.ronovaServerState
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+            return Result.failure(IllegalStateException("Ronova Server is not connected."))
+        }
+        return ronovaServerClient.setSafetyMode(
+            baseUrl = serverState.serverBaseUrl,
+            mode = SafetyMode.NSFW,
+            safetyPin = safetyPin,
+            username = serverState.username,
+            pin = serverState.pin
+        ).map { status ->
+            store?.saveSafetyStatus(status)
+        }
+    }
+
+    fun sendCollamQuickTweak(
+        tweakInstruction: String,
+        proposal: CollamProposal
+    ) {
+        val clean = tweakInstruction.trim()
+        if (clean.isEmpty()) return
+        val state = _uiState.value
+        if (state.isGenerating) return
+        val profile = state.currentProfile
+        if (profile == null) {
+            _uiState.update { it.copy(errorMessage = "No model endpoint configured. Please add or select a model first.") }
+            return
+        }
+        viewModelScope.launch {
+            val userMsg = conversationRepository.createUserMessageWithAttachments(
+                conversationId = conversationId,
+                content = clean,
+                explicitAttachmentIds = emptyList(),
+                promoteDraftAttachments = false,
+                generationStatus = MessageGenerationStatus.GENERATING,
+                metadataOnlyAttachments = emptyList()
+            )
+            val initialQv = userMsg.effectiveQuestionVersions.last()
+            val refIds = listOfNotNull(proposal.refImageId?.takeIf { it.isNotBlank() })
+            executeStreamForUserMessage(
+                userMessage = userMsg,
+                questionVersion = initialQv,
+                profile = profile,
+                extraRefIds = refIds
+            )
+        }
+    }
+
+    fun sendCollamEditRequest(
+        sourceImage: StudioImageItem,
+        instruction: String,
+        strength: Float,
+        explicitRefId: String? = null,
+        markedImageBytes: ByteArray? = null
+    ) {
+        val cleanInstruction = instruction.trim()
+        if (cleanInstruction.isEmpty()) return
+        val state = _uiState.value
+        if (state.isGenerating) return
+        val profile = state.currentProfile
+        if (profile == null) {
+            _uiState.update { it.copy(errorMessage = "No model endpoint configured. Please add or select a model first.") }
+            return
+        }
+        val serverState = ronovaServerStore?.state?.value ?: state.ronovaServerState
+        val baseUrl = serverState.serverBaseUrl
+
+        viewModelScope.launch {
+            val imageBytes = markedImageBytes ?: run {
+                val url = CollamUrlHelper.resolveStudioImageUrl(baseUrl, sourceImage)
+                collamClient.downloadImageBytes(
+                    imageUrl = url,
+                    username = serverState.username,
+                    pin = serverState.pin
+                ).getOrNull()
+            }
+
+            val resolvedRefId = explicitRefId?.takeIf { it.isNotBlank() } ?: run {
+                if (imageBytes != null && serverState.isConnected && baseUrl.isNotBlank()) {
+                    collamClient.uploadImage(
+                        baseUrl = baseUrl,
+                        bytes = imageBytes,
+                        fileName = "edit_${sourceImage.id}.png",
+                        mimeType = "image/png",
+                        username = serverState.username,
+                        pin = serverState.pin
+                    ).getOrNull()?.refId
+                } else {
+                    sourceImage.refImageId
+                }
+            }
+
+            val composerAttachments = if (imageBytes != null) {
+                val b64 = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
+                val att = Attachment(
+                    name = if (markedImageBytes != null) "markup_${sourceImage.id}.png" else "ref_${sourceImage.id}.png",
+                    mimeType = "image/png",
+                    sizeBytes = imageBytes.size.toLong(),
+                    base64Data = b64,
+                    isImage = true,
+                    serverRefId = resolvedRefId
+                )
+                transientSessionAttachments[att.id] = att
+                if (!resolvedRefId.isNullOrBlank()) {
+                    uploadedRefIdsByAttachment[att.id] = resolvedRefId
+                }
+                listOf(att)
+            } else {
+                emptyList()
+            }
+
+            val clampedStrength = strength.coerceIn(0.20f, 0.95f)
+            val promptText = buildString {
+                append(cleanInstruction)
+                append(" (I2I edit, strength: ")
+                append(String.format(Locale.US, "%.2f", clampedStrength))
+                if (!resolvedRefId.isNullOrBlank()) {
+                    append(", ref_id: ")
+                    append(resolvedRefId)
+                }
+                append(")")
+            }
+
+            val (explicitIds, promoteDrafts, metadataOnlyDocs) = prepareComposerAttachmentsForCommit(composerAttachments)
+            val userMsg = conversationRepository.createUserMessageWithAttachments(
+                conversationId = conversationId,
+                content = promptText,
+                explicitAttachmentIds = explicitIds,
+                promoteDraftAttachments = promoteDrafts,
+                generationStatus = MessageGenerationStatus.GENERATING,
+                metadataOnlyAttachments = metadataOnlyDocs
+            )
+            persistedDraftImageIds.clear()
+            val initialQv = userMsg.effectiveQuestionVersions.last()
+            executeStreamForUserMessage(
+                userMessage = userMsg,
+                questionVersion = initialQv,
+                profile = profile,
+                extraRefIds = listOfNotNull(resolvedRefId)
+            )
+        }
+    }
+
+    fun sendCollamCompareWithOriginal(resultImage: StudioImageItem) {
+        val state = _uiState.value
+        if (state.isGenerating) return
+        val profile = state.currentProfile
+        if (profile == null) {
+            _uiState.update { it.copy(errorMessage = "No model endpoint configured. Please add or select a model first.") }
+            return
+        }
+        val serverState = ronovaServerStore?.state?.value ?: state.ronovaServerState
+        val baseUrl = serverState.serverBaseUrl
+
+        viewModelScope.launch {
+            val origUrl = CollamUrlHelper.resolveSourceRefUrl(baseUrl, resultImage)
+            val resultUrl = CollamUrlHelper.resolveStudioImageUrl(baseUrl, resultImage)
+
+            val origBytes = origUrl?.let { url ->
+                collamClient.downloadImageBytes(url, serverState.username, serverState.pin).getOrNull()
+            }
+            val resultBytes = collamClient.downloadImageBytes(resultUrl, serverState.username, serverState.pin).getOrNull()
+
+            val compareAttachments = buildList {
+                if (origBytes != null) {
+                    val att = Attachment(
+                        name = "original_${resultImage.refImageId ?: resultImage.sourceImageId ?: "ref"}.png",
+                        mimeType = "image/png",
+                        sizeBytes = origBytes.size.toLong(),
+                        base64Data = Base64.encodeToString(origBytes, Base64.NO_WRAP),
+                        isImage = true,
+                        serverRefId = resultImage.refImageId
+                    )
+                    transientSessionAttachments[att.id] = att
+                    resultImage.refImageId?.let { uploadedRefIdsByAttachment[att.id] = it }
+                    add(att)
+                }
+                if (resultBytes != null) {
+                    val att = Attachment(
+                        name = "result_${resultImage.id}.png",
+                        mimeType = "image/png",
+                        sizeBytes = resultBytes.size.toLong(),
+                        base64Data = Base64.encodeToString(resultBytes, Base64.NO_WRAP),
+                        isImage = true
+                    )
+                    transientSessionAttachments[att.id] = att
+                    add(att)
+                }
+            }
+
+            if (compareAttachments.isEmpty()) {
+                _uiState.update {
+                    it.copy(errorMessage = "Unable to load both images for comparison.")
+                }
+                return@launch
+            }
+
+            val (explicitIds, promoteDrafts, metadataOnlyDocs) = prepareComposerAttachmentsForCommit(compareAttachments)
+            val userMsg = conversationRepository.createUserMessageWithAttachments(
+                conversationId = conversationId,
+                content = "Compare the new I2I result against the original image and summarize key differences and edit accuracy.",
+                explicitAttachmentIds = explicitIds,
+                promoteDraftAttachments = promoteDrafts,
+                generationStatus = MessageGenerationStatus.GENERATING,
+                metadataOnlyAttachments = metadataOnlyDocs
+            )
+            persistedDraftImageIds.clear()
+            val initialQv = userMsg.effectiveQuestionVersions.last()
+            executeStreamForUserMessage(
+                userMessage = userMsg,
+                questionVersion = initialQv,
+                profile = profile,
+                extraRefIds = listOfNotNull(resultImage.refImageId)
+            )
+        }
+    }
+
+    suspend fun uploadMarkupImage(
+        bytes: ByteArray,
+        fileName: String = "markup_${System.currentTimeMillis()}.png"
+    ): Result<CollamUploadResult> {
+        val serverState = ronovaServerStore?.state?.value ?: _uiState.value.ronovaServerState
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+            return Result.failure(IllegalStateException("Ronova Server is not connected."))
+        }
+        return collamClient.uploadImage(
+            baseUrl = serverState.serverBaseUrl,
+            bytes = bytes,
+            fileName = fileName,
+            mimeType = "image/png",
+            username = serverState.username,
+            pin = serverState.pin
+        )
+    }
+
+    suspend fun downloadStudioImageBytes(image: StudioImageItem): Result<ByteArray> {
+        val serverState = ronovaServerStore?.state?.value ?: _uiState.value.ronovaServerState
+        val url = CollamUrlHelper.resolveStudioImageUrl(serverState.serverBaseUrl, image)
+        return collamClient.downloadImageBytes(
+            imageUrl = url,
+            username = serverState.username,
+            pin = serverState.pin
+        )
+    }
+
+    suspend fun deleteStudioImageFromChat(imageId: String): Result<Unit> {
+        val manager = collamExecutionManager
+            ?: return Result.failure(IllegalStateException("Studio manager unavailable."))
+        return manager.deleteStudioImage(imageId, ronovaServerStore)
+    }
+
+    fun startViewerUpscale(
+        sourceImage: StudioImageItem,
+        scale: String = "4x AnimeSharp",
+        targetSize: Int? = null,
+        onCompleted: (StudioImageItem) -> Unit = {}
+    ) {
+        collamExecutionManager?.startViewerUpscale(
+            sourceImage = sourceImage,
+            scale = scale,
+            targetSize = targetSize,
+            conversationId = conversationId,
+            serverStore = ronovaServerStore,
+            onCompleted = onCompleted
+        )
+    }
+
+    fun consumePendingStudioEditIfAny() {
+        val pending = collamExecutionManager?.consumePendingChatEdit() ?: return
+        if (pending.comparisonResultImage != null) {
+            sendCollamCompareWithOriginal(pending.comparisonResultImage)
+        } else {
+            sendCollamEditRequest(
+                sourceImage = pending.sourceImage,
+                instruction = pending.instruction,
+                strength = pending.strength,
+                explicitRefId = pending.refImageId,
+                markedImageBytes = pending.markedImageBytes
+            )
+        }
     }
 }

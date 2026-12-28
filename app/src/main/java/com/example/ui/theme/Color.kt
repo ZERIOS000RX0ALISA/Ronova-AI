@@ -4,24 +4,31 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
 // =============================================================================
-// Official Ronova Palette (Crimson & Obsidian Design System)
+// Official Ronova Palette (Matte Dark + Subtle Crimson Signature)
 // =============================================================================
-val AbyssObsidian = Color(0xFF070609)         // Primary app background
-val SmokedCrimsonSlate = Color(0xFF120E14)    // Cards, elevated surfaces, composer, sheets
-val ElevatedCrimsonSlate = Color(0xFF1A141D)  // Higher-elevation surfaces / selected containers
-val CrimsonBorderSubtle = Color(0xFF2D161D)   // Crisp 1.dp borders on cards and inputs
+val AbyssObsidian = Color(0xFF0B0B0D)         // Primary matte dark background
+val SmokedCrimsonSlate = Color(0xFF141417)    // Matte cards, drawer, composer, sheets
+val ElevatedCrimsonSlate = Color(0xFF1C1C21)  // Elevated matte pills, inputs, active containers
+val CrimsonBorderSubtle = Color(0xFF26262C)   // Muted gray 1.dp borders on cards and inputs
 
-val RonovaCrimson = Color(0xFFC81D35)         // Primary accent, active buttons, selected highlights
-val RonovaCrimsonMuted = Color(0xFF6E1423)    // Subtle tinted containers / pressed states
-val HorizonFlare = Color(0xFFFF3B56)          // Sparse high-energy glow (active dot, flare, progress)
+val MatteObsidian = AbyssObsidian
+val MatteCard = SmokedCrimsonSlate
+val MatteElevated = ElevatedCrimsonSlate
+val MatteBorder = CrimsonBorderSubtle
 
-val PaleSilverIvory = Color(0xFFEAE4E6)       // Primary readable text
-val MutedAsh = Color(0xFF8E848A)              // Secondary text, captions, placeholders
+val RonovaCrimson = Color(0xFFDC2626)         // Crisp crimson signature (selection/focus/press borders & accents)
+val RonovaCrimsonMuted = Color(0xFF241618)    // Muted dark crimson tint for sparse error/subtle containers
+val HorizonFlare = Color(0xFFEF4444)          // Clean crimson-red highlight icon/indicator tint
 
-val GazeGold = Color(0xFFE5B84B)              // Reserved strictly for Thinking/Reasoning & active tier highlights
+val PaleSilverIvory = Color(0xFFEAECEF)       // Primary readable text
+val MutedAsh = Color(0xFF8E9099)              // Secondary text, captions, placeholders
+val PerformanceMetricGray = Color(0xFF8A8A93) // Subtle muted gray for message timing/speed metrics
 
-val StatusErrorCrimson = Color(0xFFFF5263)    // Error / destructive state
-val StatusSuccessEmerald = Color(0xFF2ECC71)  // Muted, clean success state
+val GazeGold = Color(0xFFE5B84B)              // Reserved strictly for Thinking/Reasoning & pinned highlights
+
+val StatusErrorCrimson = Color(0xFFEF4444)    // Error / destructive / disconnected state
+val StatusWarningOrange = Color(0xFFF59E0B)   // Weak / high-latency / connecting state
+val StatusSuccessEmerald = Color(0xFF2ECC71)  // Muted, clean strong connection state
 
 // =============================================================================
 // Backward-Compatible Aliases (Remapped cleanly to the Ronova Palette)

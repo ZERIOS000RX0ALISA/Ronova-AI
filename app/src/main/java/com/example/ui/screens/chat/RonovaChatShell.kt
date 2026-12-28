@@ -1,10 +1,16 @@
 package com.example.ui.screens.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +29,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,29 +38,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,8 +71,12 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import com.example.domain.safety.SafetyMode
+import com.example.ui.safety.KidsModeTopStatusPill
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,16 +86,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,14 +109,13 @@ import com.example.data.model.Conversation
 import com.example.data.model.EndpointProfile
 import com.example.data.model.ProfileCategory
 import com.example.data.model.ProviderType
+import com.example.data.model.ReasoningMode
 import com.example.data.model.Workspace
 import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerState
 import com.example.ui.components.RonovaHorizonDivider
+import com.example.ui.components.RonovaPresetAvatar
 import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CategoryAstra
-import com.example.ui.theme.CategoryFlash
-import com.example.ui.theme.CategorySystem
 import com.example.ui.theme.CrimsonBorderSubtle
 import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
@@ -113,9 +127,46 @@ import com.example.ui.theme.RonovaMonospaceStyle
 import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.example.ui.theme.StatusWarningOrange
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+internal val HairlineDividerColor = Color.White.copy(alpha = 0.08f)
+internal val SubtleTonalFill = Color(0xFF18181C)
+
+internal fun resolveActiveTierLabel(
+    currentProfile: EndpointProfile?,
+    activeCategory: String,
+    ronovaServerState: RonovaServerState,
+    isRonovaServerActive: Boolean
+): String {
+    val selectedModel = currentProfile?.selectedModel?.trim().orEmpty()
+    if ((isRonovaServerActive || ronovaServerState.isConnected) && selectedModel.isNotEmpty()) {
+        val sel = ronovaServerState.selection
+        when {
+            sel.flash.equals(selectedModel, ignoreCase = true) -> return "Flash"
+            sel.think.equals(selectedModel, ignoreCase = true) -> return "Think"
+            sel.astra.equals(selectedModel, ignoreCase = true) -> return "Astra"
+        }
+    }
+    val category = activeCategory.ifBlank { currentProfile?.category.orEmpty() }
+    return when {
+        category.equals(ProfileCategory.FLASH, ignoreCase = true) -> "Flash"
+        category.equals(ProfileCategory.SYSTEM, ignoreCase = true) -> "Think"
+        category.equals(ProfileCategory.ASTRA, ignoreCase = true) -> "Astra"
+        currentProfile != null -> currentProfile.name.ifBlank { "Model" }
+        else -> "Model"
+    }
+}
+
+internal fun resolveServerPort(
+    ronovaServerState: RonovaServerState,
+    currentProfile: EndpointProfile?
+): Int? {
+    return runCatching { ronovaServerState.serverBaseUrl.toHttpUrlOrNull()?.port }.getOrNull()
+        ?: runCatching { currentProfile?.baseUrl?.toHttpUrlOrNull()?.port }.getOrNull()
+        ?: ronovaServerState.catalog?.controllerPort?.takeIf { it > 0 }
+        ?: ronovaServerState.catalog?.portModel?.takeIf { it > 0 }
+}
 
 @Composable
 internal fun RonovaTopBar(
@@ -124,41 +175,59 @@ internal fun RonovaTopBar(
     isTransparentBackground: Boolean,
     ronovaServerState: RonovaServerState = RonovaServerState(),
     isRonovaServerActive: Boolean = false,
+    connectionHealth: ConnectionHealthStatus = ConnectionHealthStatus.DISCONNECTED,
     onOpenDrawer: () -> Unit,
-    onOpenModelPicker: () -> Unit,
+    onOpenServerStatus: () -> Unit = {},
+    onOpenModelPicker: () -> Unit = onOpenServerStatus,
+    onOpenChatOptions: () -> Unit = {},
     onNewChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val tierDisplay = if ((isRonovaServerActive || ronovaServerState.isConnected) &&
-        activeCategory.equals(ProfileCategory.SYSTEM, ignoreCase = true)
-    ) {
-        "Think"
-    } else {
-        ProfileCategory.getDisplayName(activeCategory)
+    val controllerLabel = when {
+        isRonovaServerActive -> "Ronova Server"
+        currentProfile != null -> currentProfile.name.ifBlank { "Endpoint" }
+        ronovaServerState.isConnected -> "Ronova Server"
+        else -> "No endpoint"
     }
-    val modelLabel = currentProfile?.name ?: "No model selected"
-    val subtitle = if (currentProfile != null) {
-        if (isRonovaServerActive) {
-            val portSuffix = ronovaServerState.catalog?.takeIf { it.portModel > 0 }?.let { " • Port ${it.portModel}" } ?: ""
-            val statusWord = if (ronovaServerState.isConnected) "Connected" else "Saved"
-            "${currentProfile.selectedModel}$portSuffix • $statusWord"
+    val parsedPort = remember(ronovaServerState, currentProfile) {
+        resolveServerPort(ronovaServerState, currentProfile)
+    }
+    val tierLabel = remember(currentProfile, activeCategory, ronovaServerState, isRonovaServerActive) {
+        if (currentProfile == null && !isRonovaServerActive && !ronovaServerState.isConnected) {
+            null
         } else {
-            val providerLabel = when (currentProfile.providerType.lowercase()) {
-                ProviderType.GEMINI -> "Gemini Cloud"
-                ProviderType.ANTHROPIC -> "Anthropic Cloud"
-                else -> if (currentProfile.baseUrl.contains("10.0.2.2") ||
-                    currentProfile.baseUrl.contains("127.0.0.1") ||
-                    currentProfile.baseUrl.contains("192.168.")
-                ) {
-                    "Ronova Server"
-                } else {
-                    "Cloud Endpoint"
-                }
-            }
-            "$providerLabel • Connected"
+            resolveActiveTierLabel(
+                currentProfile = currentProfile,
+                activeCategory = activeCategory,
+                ronovaServerState = ronovaServerState,
+                isRonovaServerActive = isRonovaServerActive
+            )
         }
+    }
+
+    val (dotColor, statusDescription) = when (connectionHealth) {
+        ConnectionHealthStatus.CONNECTED_STRONG -> StatusSuccessEmerald to "Connected"
+        ConnectionHealthStatus.WEAK_OR_CONNECTING -> StatusWarningOrange to "Connecting or weak connection"
+        ConnectionHealthStatus.DISCONNECTED -> StatusErrorCrimson to "Disconnected"
+    }
+
+    val statusCompactText = buildString {
+        append(
+            when (connectionHealth) {
+                ConnectionHealthStatus.CONNECTED_STRONG -> "Connected"
+                ConnectionHealthStatus.WEAK_OR_CONNECTING -> "Connecting"
+                ConnectionHealthStatus.DISCONNECTED -> "Offline"
+            }
+        )
+        if ((isRonovaServerActive || ronovaServerState.isConnected || ronovaServerState.serverBaseUrl.isNotBlank()) && parsedPort != null) {
+            append(" • :$parsedPort")
+        }
+    }
+
+    val handleCenterClick = if (onOpenServerStatus != onOpenModelPicker) {
+        onOpenServerStatus
     } else {
-        "Tap to configure endpoint"
+        onOpenModelPicker
     }
 
     Row(
@@ -166,133 +235,123 @@ internal fun RonovaTopBar(
             .fillMaxWidth()
             .background(
                 if (isTransparentBackground) Color.Transparent
-                else AbyssObsidian.copy(alpha = 0.94f)
+                else AbyssObsidian.copy(alpha = 0.96f)
             )
             .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Start: Sleek rounded-square Hamburger button (48.dp touch target)
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(onClick = onOpenDrawer)
-                .testTag("drawer_menu_button"),
-            contentAlignment = Alignment.Center
+        // Start: Borderless Hamburger IconButton (48.dp touch target)
+        IconButton(
+            onClick = onOpenDrawer,
+            modifier = Modifier.testTag("drawer_menu_button")
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(SmokedCrimsonSlate.copy(alpha = 0.88f))
-                    .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Menu,
-                    contentDescription = "Open Navigation Drawer",
-                    tint = PaleSilverIvory,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            Icon(
+                imageVector = Icons.Default.Menu,
+                contentDescription = "Open Navigation Drawer",
+                tint = PaleSilverIvory,
+                modifier = Modifier.size(22.dp)
+            )
         }
 
-        // Center: Unified Model & Server Pill
+        // Center: Borderless Server Status Header -> Opens Server Status & Connection Sheet
         Box(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 4.dp),
             contentAlignment = Alignment.Center
         ) {
-            Row(
+            Column(
                 modifier = Modifier
-                    .widthIn(max = 276.dp)
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(SmokedCrimsonSlate.copy(alpha = 0.90f))
-                    .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenModelPicker)
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                    .testTag("open_model_picker"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = handleCenterClick)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("open_server_status_header"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                val dotColor = if (currentProfile != null) HorizonFlare else MutedAsh
-                Box(
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .background(dotColor.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
                             .background(dotColor)
+                            .semantics { contentDescription = statusDescription }
+                            .testTag("topbar_connection_dot")
                     )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = if (currentProfile != null) "$modelLabel • $tierDisplay" else "No model selected",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Switch Model and Tier",
-                            tint = MutedAsh,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        color = MutedAsh,
+                        text = controllerLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PaleSilverIvory,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = statusCompactText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 11.sp,
+                        color = MutedAsh,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!tierLabel.isNullOrBlank()) {
+                        Text(
+                            text = tierLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = PaleSilverIvory.copy(alpha = 0.78f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                .testTag("topbar_tier_tag")
+                        )
+                    }
+                }
+                if (ronovaServerState.isConnected && ronovaServerState.safetyMode == SafetyMode.KIDS) {
+                    KidsModeTopStatusPill(modifier = Modifier.padding(top = 3.dp))
+                }
             }
         }
 
-        // End: Compact New Chat rounded-square button (48.dp touch target)
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(onClick = onNewChat)
-                .testTag("top_bar_new_chat_button"),
-            contentAlignment = Alignment.Center
+        // End: Borderless Chat Options + New Chat IconButtons (48.dp touch targets)
+        Row(
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(SmokedCrimsonSlate.copy(alpha = 0.88f))
-                    .border(1.dp, RonovaCrimson.copy(alpha = 0.50f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
+            IconButton(
+                onClick = onOpenChatOptions,
+                modifier = Modifier.testTag("chat_options_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Chat Options and Miyo Memory",
+                    tint = PaleSilverIvory.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onNewChat,
+                modifier = Modifier.testTag("top_bar_new_chat_button")
             ) {
                 Icon(
                     imageVector = Icons.Default.EditNote,
                     contentDescription = "New Chat",
                     tint = HorizonFlare,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(23.dp)
                 )
             }
         }
@@ -362,6 +421,13 @@ internal fun RonovaEmptyChatBackdrop(
     }
 }
 
+private val ENGLISH_WELCOME_PHRASES = listOf(
+    "A new day's idea.",
+    "Lunch suggestions?",
+    "Discuss a project?",
+    "Good afternoon, let's begin."
+)
+
 @Composable
 internal fun RonovaEmptyChatHero(
     profile: EndpointProfile?,
@@ -372,6 +438,8 @@ internal fun RonovaEmptyChatHero(
     onNavigateToAddModel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val greetingPhrase = remember { ENGLISH_WELCOME_PHRASES.random() }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -386,26 +454,13 @@ internal fun RonovaEmptyChatHero(
                 .widthIn(max = 520.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(72.dp))
+            Spacer(modifier = Modifier.height(32.dp))
 
-            // Winged crimson eye emblem seamlessly feathered into the faded backdrop
+            // Winged emblem cleanly feathered into the matte obsidian backdrop
             Box(
                 modifier = Modifier.size(124.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(124.dp)
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    HorizonFlare.copy(alpha = 0.24f),
-                                    RonovaCrimson.copy(alpha = 0.10f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                )
                 Image(
                     painter = painterResource(id = R.drawable.ic_ronova_emblem),
                     contentDescription = "Ronova AI Emblem",
@@ -436,21 +491,6 @@ internal fun RonovaEmptyChatHero(
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = if (profile != null) {
-                    "Ready with ${profile.name} • ${profile.selectedModel}"
-                } else {
-                    "No model endpoint connected yet"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MutedAsh,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
             Spacer(modifier = Modifier.height(14.dp))
 
             RonovaHorizonDivider(
@@ -459,189 +499,51 @@ internal fun RonovaEmptyChatHero(
                     .height(16.dp)
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Text(
+                text = greetingPhrase,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Normal,
+                color = PaleSilverIvory.copy(alpha = 0.78f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .testTag("empty_hero_greeting")
+            )
 
             if (profile == null) {
-                Card(
+                Spacer(modifier = Modifier.height(20.dp))
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(14.dp))
+                        .background(ElevatedCrimsonSlate)
+                        .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(14.dp))
                         .clickable(onClick = onNavigateToAddModel)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
                         .testTag("hero_add_model_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = RonovaCrimson.copy(alpha = 0.16f)),
-                    border = BorderStroke(1.dp, RonovaCrimson.copy(alpha = 0.55f))
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            tint = HorizonFlare,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Connect Model Endpoint",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        tint = HorizonFlare,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Connect Model Endpoint",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PaleSilverIvory
+                    )
                 }
-                Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // 3 Quick-Access Tier Cards
-            val showRonovaModels = isRonovaServerActive || ronovaServerState.isConnected
-            val thinkSubtitle = if (showRonovaModels) {
-                val m = RonovaServerClient.resolveModelForCategory(
-                    ProfileCategory.SYSTEM,
-                    ronovaServerState.selection,
-                    ronovaServerState.catalog
-                )
-                "Think tier • $m"
-            } else {
-                "System tier • Complex analysis"
-            }
-            val astraSubtitle = if (showRonovaModels) {
-                val m = RonovaServerClient.resolveModelForCategory(
-                    ProfileCategory.ASTRA,
-                    ronovaServerState.selection,
-                    ronovaServerState.catalog
-                )
-                "Astra tier • $m"
-            } else {
-                "Astra tier • Private & self-hosted"
-            }
-            val flashSubtitle = if (showRonovaModels) {
-                val m = RonovaServerClient.resolveModelForCategory(
-                    ProfileCategory.FLASH,
-                    ronovaServerState.selection,
-                    ronovaServerState.catalog
-                )
-                "Flash tier • $m"
-            } else {
-                "Flash tier • Rapid answers"
-            }
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                HeroTierCard(
-                    title = if (showRonovaModels) "Deep Reasoning (Think)" else "Deep Reasoning",
-                    subtitle = thinkSubtitle,
-                    icon = Icons.Default.Psychology,
-                    accentColor = CategorySystem,
-                    isSelected = activeCategory.equals(ProfileCategory.SYSTEM, ignoreCase = true) && profile != null,
-                    onClick = { onSelectTier(ProfileCategory.SYSTEM) },
-                    testTag = "hero_tier_system"
-                )
-                HeroTierCard(
-                    title = "Astra Local Engine",
-                    subtitle = astraSubtitle,
-                    icon = Icons.Default.AutoAwesome,
-                    accentColor = CategoryAstra,
-                    isSelected = activeCategory.equals(ProfileCategory.ASTRA, ignoreCase = true) && profile != null,
-                    onClick = { onSelectTier(ProfileCategory.ASTRA) },
-                    testTag = "hero_tier_astra"
-                )
-                HeroTierCard(
-                    title = "Fast Flash Response",
-                    subtitle = flashSubtitle,
-                    icon = Icons.Default.Bolt,
-                    accentColor = CategoryFlash,
-                    isSelected = activeCategory.equals(ProfileCategory.FLASH, ignoreCase = true) && profile != null,
-                    onClick = { onSelectTier(ProfileCategory.FLASH) },
-                    testTag = "hero_tier_flash"
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-    }
-}
-
-@Composable
-private fun HeroTierCard(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    accentColor: Color,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) ElevatedCrimsonSlate else SmokedCrimsonSlate
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isSelected) RonovaCrimson.copy(alpha = 0.72f) else CrimsonBorderSubtle
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(accentColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 11.sp,
-                    color = MutedAsh,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (isSelected) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(HorizonFlare)
-                )
-            }
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
@@ -655,29 +557,50 @@ internal fun RonovaNavigationDrawerSheet(
     currentWorkspace: Workspace?,
     conversations: List<Conversation>,
     ronovaServerState: RonovaServerState = RonovaServerState(),
+    pinnedConversationIds: Set<String> = emptySet(),
     onCloseDrawer: () -> Unit,
     onNewChat: () -> Unit,
+    onOpenStudio: () -> Unit = {},
+    onOpenWorkspaces: () -> Unit = {},
+    onOpenLibrary: () -> Unit = onOpenStudio,
     onSelectConversation: (String) -> Unit,
     onRenameConversation: (Conversation) -> Unit,
     onDeleteConversation: (Conversation) -> Unit,
+    onExportConversation: (Conversation) -> Unit = {},
+    onTogglePinConversation: (String) -> Unit = {},
     onSelectWorkspace: (Workspace) -> Unit,
     onOpenCreateWorkspace: () -> Unit,
     onNavigateToAddModel: () -> Unit,
     onOpenRonovaServerPanel: () -> Unit = onNavigateToAddModel,
+    onOpenLocalProfile: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
-    var skillNotice by remember { mutableStateOf<String?>(null) }
+    var isSearchVisible by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var isPinnedExpanded by remember { mutableStateOf(true) }
+
+    val sortedConversations = remember(conversations) {
+        conversations.sortedByDescending { it.updatedAt }
+    }
+    val filteredConversations = remember(sortedConversations, searchQuery) {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) {
+            sortedConversations
+        } else {
+            sortedConversations.filter { it.title.contains(query, ignoreCase = true) }
+        }
+    }
+    val pinnedConversations = remember(filteredConversations, pinnedConversationIds) {
+        filteredConversations.filter { it.id in pinnedConversationIds }
+    }
+    val unpinnedConversations = remember(filteredConversations, pinnedConversationIds) {
+        filteredConversations.filterNot { it.id in pinnedConversationIds }
+    }
 
     ModalDrawerSheet(
         drawerContainerColor = AbyssObsidian,
         drawerContentColor = PaleSilverIvory,
-        modifier = Modifier
-            .widthIn(max = 312.dp)
-            .border(
-                width = 1.dp,
-                color = CrimsonBorderSubtle,
-                shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
-            )
+        modifier = Modifier.widthIn(max = 312.dp)
     ) {
         Column(
             modifier = Modifier
@@ -685,15 +608,16 @@ internal fun RonovaNavigationDrawerSheet(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Drawer Header
+            // Clean Header: RONOVA AI + compact Search icon on the right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -702,392 +626,424 @@ internal fun RonovaNavigationDrawerSheet(
                         contentDescription = "Ronova Emblem",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .border(1.dp, CrimsonBorderSubtle, CircleShape)
                     )
-                    Column {
-                        Text(
-                            text = "RONOVA AI",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = PaleSilverIvory
-                        )
-                        Text(
-                            text = "Sovereign Workspace",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MutedAsh
-                        )
-                    }
+                    Text(
+                        text = "RONOVA AI",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PaleSilverIvory,
+                        maxLines = 1
+                    )
                 }
-                IconButton(onClick = onCloseDrawer) {
+
+                IconButton(
+                    onClick = {
+                        if (isSearchVisible) {
+                            isSearchVisible = false
+                            searchQuery = ""
+                        } else {
+                            isSearchVisible = true
+                        }
+                    },
+                    modifier = Modifier.testTag("drawer_search_toggle_button")
+                ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close Drawer",
-                        tint = MutedAsh
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search Chats",
+                        tint = if (isSearchVisible) HorizonFlare else MutedAsh,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
-            HorizontalDivider(color = CrimsonBorderSubtle)
+            // Inline Search Input
+            AnimatedVisibility(visible = isSearchVisible) {
+                TextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            text = "Search chats...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedAsh
+                        )
+                    },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MutedAsh,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear Search",
+                                    tint = MutedAsh,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    } else null,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedContainerColor = ElevatedCrimsonSlate,
+                        unfocusedContainerColor = SmokedCrimsonSlate,
+                        focusedTextColor = PaleSilverIvory,
+                        unfocusedTextColor = PaleSilverIvory,
+                        cursorColor = HorizonFlare
+                    ),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                        textDirection = TextDirection.Content
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .testTag("drawer_search_input")
+                )
+            }
 
-            // Scrollable Drawer Body
+            // Top Navigation Items: Studio, Workspaces, Library (collapsed while searching chats)
+            AnimatedVisibility(visible = !isSearchVisible) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        DrawerNavRow(
+                            icon = Icons.Default.Collections,
+                            label = "Studio",
+                            testTag = "drawer_studio_button",
+                            onClick = {
+                                onCloseDrawer()
+                                onOpenStudio()
+                            }
+                        )
+                        DrawerNavRow(
+                            icon = Icons.Default.Folder,
+                            label = "Workspaces",
+                            trailingBadge = currentWorkspace?.name?.takeIf {
+                                it.isNotBlank() && it != "Default Workspace"
+                            },
+                            testTag = "drawer_workspaces_button",
+                            onClick = {
+                                onCloseDrawer()
+                                onOpenWorkspaces()
+                            }
+                        )
+                        DrawerNavRow(
+                            icon = Icons.Default.PhotoLibrary,
+                            label = "Library",
+                            testTag = "drawer_library_button",
+                            onClick = {
+                                onCloseDrawer()
+                                onOpenLibrary()
+                            }
+                        )
+                    }
+
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = HairlineDividerColor,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Scrollable Chats List with Collapsible Pinned Dropdown
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxWidth()
+                    .testTag("drawer_lazy_list"),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                // Section: CHAT + New Chat CTA
-                item(key = "section_chat_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DrawerSectionLabel(title = "CHAT")
+                if (pinnedConversations.isNotEmpty()) {
+                    item(key = "pinned_chats_dropdown_header") {
+                        val chevronRotation by animateFloatAsState(
+                            targetValue = if (isPinnedExpanded) 0f else -90f,
+                            label = "pinned_chevron_rotation"
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(RonovaCrimson.copy(alpha = 0.16f))
-                                .border(1.dp, RonovaCrimson.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onCloseDrawer()
-                                    onNewChat()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 11.dp)
-                                .testTag("drawer_new_chat_button"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = null,
-                                tint = HorizonFlare,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "New Chat",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PaleSilverIvory
-                            )
-                        }
-                    }
-                }
-
-                if (conversations.isEmpty()) {
-                    item(key = "empty_conversations") {
-                        Text(
-                            text = "No conversations in this workspace yet.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                        )
-                    }
-                } else {
-                    items(conversations, key = { it.id }) { conv ->
-                        val isActive = conv.id == currentConversationId
-                        DrawerConversationRow(
-                            conversation = conv,
-                            isActive = isActive,
-                            onClick = {
-                                onCloseDrawer()
-                                onSelectConversation(conv.id)
-                            },
-                            onRename = { onRenameConversation(conv) },
-                            onDelete = { onDeleteConversation(conv) }
-                        )
-                    }
-                }
-
-                // Section: WORKSPACE
-                item(key = "section_workspace") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HorizontalDivider(color = CrimsonBorderSubtle.copy(alpha = 0.7f))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            DrawerSectionLabel(title = "WORKSPACE")
-                            Row(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onOpenCreateWorkspace)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    .testTag("drawer_new_workspace_button"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "New Workspace",
-                                    tint = HorizonFlare,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "New",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = HorizonFlare
-                                )
-                            }
-                        }
-
-                        if (workspaces.isEmpty()) {
-                            Text(
-                                text = "Default Workspace",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MutedAsh
-                            )
-                        } else {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(horizontal = 2.dp)
-                            ) {
-                                items(workspaces, key = { it.id }) { ws ->
-                                    val isSelected = ws.id == currentWorkspace?.id
-                                    FilterChip(
-                                        selected = isSelected,
-                                        onClick = { onSelectWorkspace(ws) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Default.Folder,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = ws.name,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1
-                                            )
-                                        },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = RonovaCrimson.copy(alpha = 0.2f),
-                                            selectedLabelColor = PaleSilverIvory,
-                                            selectedLeadingIconColor = HorizonFlare,
-                                            containerColor = SmokedCrimsonSlate,
-                                            labelColor = MutedAsh,
-                                            iconColor = MutedAsh
-                                        ),
-                                        border = FilterChipDefaults.filterChipBorder(
-                                            enabled = true,
-                                            selected = isSelected,
-                                            borderColor = if (isSelected) RonovaCrimson else CrimsonBorderSubtle
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Section: SKILLS (Phone Agent tools & Ronova Server plugins)
-                item(key = "section_skills") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HorizontalDivider(color = CrimsonBorderSubtle.copy(alpha = 0.7f))
-                        DrawerSectionLabel(title = "SKILLS")
-                        DrawerSkillRow(
-                            name = "Collam",
-                            description = "Phone Agent tools & device actions",
-                            icon = Icons.Default.SmartToy,
-                            badge = "Soon",
-                            onClick = {
-                                skillNotice = "Collam phone Agent tools are scheduled for an upcoming release."
-                            }
-                        )
-                        DrawerSkillRow(
-                            name = "Miyo",
-                            description = "Ronova Server plugin orchestrator",
-                            icon = Icons.Default.Extension,
-                            badge = "Plugin",
-                            onClick = {
-                                skillNotice = "Miyo Ronova Server plugins will connect automatically once configured on your server."
-                            }
-                        )
-                        skillNotice?.let { notice ->
-                            Text(
-                                text = notice,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.sp,
-                                color = GazeGold,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(GazeGold.copy(alpha = 0.10f))
-                                    .border(1.dp, GazeGold.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Section: ENDPOINTS
-                item(key = "section_endpoints") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HorizontalDivider(color = CrimsonBorderSubtle.copy(alpha = 0.7f))
-                        DrawerSectionLabel(title = "ENDPOINTS")
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(SmokedCrimsonSlate)
-                                .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onCloseDrawer()
-                                    onNavigateToAddModel()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("drawer_endpoints_button"),
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { isPinnedExpanded = !isPinnedExpanded }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("drawer_pinned_dropdown_toggle"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Dns,
+                                    imageVector = Icons.Default.PushPin,
                                     contentDescription = null,
-                                    tint = RonovaCrimson,
-                                    modifier = Modifier.size(18.dp)
+                                    tint = MutedAsh,
+                                    modifier = Modifier.size(14.dp)
                                 )
-                                Column {
-                                    Text(
-                                        text = "Add / Manage Endpoints",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = PaleSilverIvory
-                                    )
-                                    Text(
-                                        text = "$totalEndpointsCount configured model(s)",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontSize = 11.sp,
-                                        color = MutedAsh
-                                    )
-                                }
+                                Text(
+                                    text = "Pinned (${pinnedConversations.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MutedAsh
+                                )
                             }
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = if (isPinnedExpanded) "Collapse pinned chats" else "Expand pinned chats",
                                 tint = MutedAsh,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(chevronRotation)
+                            )
+                        }
+                    }
+                    if (isPinnedExpanded) {
+                        items(pinnedConversations, key = { "pinned_${it.id}" }) { conv ->
+                            DrawerConversationRow(
+                                conversation = conv,
+                                isActive = conv.id == currentConversationId,
+                                isPinned = true,
+                                onClick = {
+                                    onCloseDrawer()
+                                    onSelectConversation(conv.id)
+                                },
+                                onTogglePin = { onTogglePinConversation(conv.id) },
+                                onRename = { onRenameConversation(conv) },
+                                onExport = {
+                                    onCloseDrawer()
+                                    onExportConversation(conv)
+                                },
+                                onDelete = { onDeleteConversation(conv) }
                             )
                         }
                     }
                 }
+
+                if (filteredConversations.isEmpty()) {
+                    item(key = "empty_conversations") {
+                        Text(
+                            text = if (searchQuery.isNotBlank()) {
+                                "No chats match \"${searchQuery.trim()}\"."
+                            } else {
+                                "No conversations yet."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedAsh,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+                } else if (unpinnedConversations.isNotEmpty()) {
+                    if (pinnedConversations.isNotEmpty()) {
+                        item(key = "recent_chats_group_label") {
+                            Text(
+                                text = "Chats",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MutedAsh,
+                                modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 2.dp)
+                            )
+                        }
+                    }
+                    items(unpinnedConversations, key = { it.id }) { conv ->
+                        DrawerConversationRow(
+                            conversation = conv,
+                            isActive = conv.id == currentConversationId,
+                            isPinned = false,
+                            onClick = {
+                                onCloseDrawer()
+                                onSelectConversation(conv.id)
+                            },
+                            onTogglePin = { onTogglePinConversation(conv.id) },
+                            onRename = { onRenameConversation(conv) },
+                            onExport = {
+                                onCloseDrawer()
+                                onExportConversation(conv)
+                            },
+                            onDelete = { onDeleteConversation(conv) }
+                        )
+                    }
+                }
             }
 
-            // Drawer Footer: Ronova Server status card + Settings
-            HorizontalDivider(color = CrimsonBorderSubtle)
+            // Bottom Footer: Matte + New Chat pill + Ronova Server status bar + User Profile row
+            HorizontalDivider(thickness = 0.5.dp, color = HairlineDividerColor)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SmokedCrimsonSlate.copy(alpha = 0.5f))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .background(SmokedCrimsonSlate.copy(alpha = 0.55f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val newChatInteraction = remember { MutableInteractionSource() }
+                val isNewChatPressed by newChatInteraction.collectIsPressedAsState()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(SmokedCrimsonSlate)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ElevatedCrimsonSlate)
                         .border(
                             width = 1.dp,
-                            color = if (ronovaServerState.isConnected) StatusSuccessEmerald.copy(alpha = 0.45f) else CrimsonBorderSubtle,
-                            shape = RoundedCornerShape(12.dp)
+                            color = if (isNewChatPressed) RonovaCrimson else CrimsonBorderSubtle,
+                            shape = RoundedCornerShape(14.dp)
                         )
-                        .clickable {
+                        .clickable(
+                            interactionSource = newChatInteraction,
+                            indication = null
+                        ) {
                             onCloseDrawer()
-                            onOpenRonovaServerPanel()
+                            onNewChat()
                         }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("drawer_ronova_server_card"),
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("drawer_new_chat_button"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.Center
                 ) {
-                    val isServerConnected = ronovaServerState.isConnected
-                    val serverUrlDisplay = ronovaServerState.serverBaseUrl
-                    val portTag = ronovaServerState.catalog?.takeIf { it.portModel > 0 }?.let { " • Port ${it.portModel}" } ?: ""
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(if (isServerConnected) StatusSuccessEmerald else MutedAsh)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isServerConnected) "Ronova Server • Connected" else "Ronova Server • Offline",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
-                        )
-                        Text(
-                            text = if (serverUrlDisplay.isNotBlank()) {
-                                "$serverUrlDisplay$portTag"
-                            } else {
-                                "Tap to connect Ronova Server"
-                            },
-                            style = RonovaMonospaceStyle.copy(fontSize = 10.sp),
-                            color = MutedAsh,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Open Ronova Server Panel",
-                        tint = MutedAsh,
-                        modifier = Modifier.size(15.dp)
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        tint = PaleSilverIvory,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "New Chat",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PaleSilverIvory,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
+                // Slim Ronova Server Status Row
+                val isServerConnected = ronovaServerState.isConnected
+                val parsedPort = remember(ronovaServerState.serverBaseUrl, ronovaServerState.catalog) {
+                    runCatching { ronovaServerState.serverBaseUrl.toHttpUrlOrNull()?.port }.getOrNull()
+                        ?: ronovaServerState.catalog?.controllerPort?.takeIf { it > 0 }
+                        ?: ronovaServerState.catalog?.portModel?.takeIf { it > 0 }
+                }
+                val serverStatusLabel = if (parsedPort != null) {
+                    "Ronova Server • :$parsedPort"
+                } else if (isServerConnected) {
+                    "Ronova Server • Connected"
+                } else {
+                    "Ronova Server • :1234"
+                }
+
+                val serverInteraction = remember { MutableInteractionSource() }
+                val isServerPressed by serverInteraction.collectIsPressedAsState()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(ElevatedCrimsonSlate)
-                        .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp))
-                        .clickable {
+                        .background(SmokedCrimsonSlate)
+                        .border(
+                            width = 1.dp,
+                            color = if (isServerPressed) RonovaCrimson else CrimsonBorderSubtle,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable(
+                            interactionSource = serverInteraction,
+                            indication = null
+                        ) {
                             onCloseDrawer()
-                            onOpenSettings()
+                            onOpenRonovaServerPanel()
                         }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .testTag("drawer_settings_button"),
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("drawer_ronova_server_card"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val dotColor = if (isServerConnected) StatusSuccessEmerald else StatusErrorCrimson
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = serverStatusLabel,
+                        style = RonovaMonospaceStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                        color = PaleSilverIvory,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Open Ronova Server and Models",
+                        tint = MutedAsh,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+
+                // User Profile Row + Settings Gear
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onCloseDrawer()
+                                onOpenLocalProfile()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag("drawer_local_profile_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = null,
-                            tint = PaleSilverIvory,
-                            modifier = Modifier.size(18.dp)
+                        RonovaPresetAvatar(
+                            avatarIndex = ronovaServerState.avatarIndex,
+                            size = 30.dp,
+                            showSelectionRing = false
                         )
                         Text(
-                            text = "Settings & Preferences",
+                            text = ronovaServerState.username.ifBlank { "Alexander" },
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = PaleSilverIvory
+                            fontWeight = FontWeight.SemiBold,
+                            color = PaleSilverIvory,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = null,
-                        tint = MutedAsh,
-                        modifier = Modifier.size(16.dp)
-                    )
+
+                    IconButton(
+                        onClick = {
+                            onCloseDrawer()
+                            onOpenSettings()
+                        },
+                        modifier = Modifier.testTag("drawer_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = PaleSilverIvory,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1095,186 +1051,289 @@ internal fun RonovaNavigationDrawerSheet(
 }
 
 @Composable
-private fun DrawerSectionLabel(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 1.1.sp,
-        color = MutedAsh
-    )
-}
-
-@Composable
-private fun DrawerConversationRow(
-    conversation: Conversation,
-    isActive: Boolean,
-    onClick: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit
+private fun DrawerNavRow(
+    icon: ImageVector,
+    label: String,
+    trailingBadge: String? = null,
+    testTag: String,
+    onClick: () -> Unit
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
-    val formattedDate = remember(conversation.updatedAt) {
-        SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(conversation.updatedAt))
-    }
-
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isActive) ElevatedCrimsonSlate else SmokedCrimsonSlate.copy(alpha = 0.65f))
-            .border(
-                width = 1.dp,
-                color = if (isActive) RonovaCrimson.copy(alpha = 0.65f) else CrimsonBorderSubtle,
-                shape = RoundedCornerShape(12.dp)
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(if (isPressed) ElevatedCrimsonSlate else Color.Transparent)
+            .then(
+                if (isPressed) Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(11.dp))
+                else Modifier
             )
-            .clickable(onClick = onClick)
-            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
-            .testTag("drawer_conversation_${conversation.id}"),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
-            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = PaleSilverIvory.copy(alpha = 0.85f),
+                modifier = Modifier.size(19.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = PaleSilverIvory,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (!trailingBadge.isNullOrBlank()) {
+            Text(
+                text = trailingBadge,
+                style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
+                color = MutedAsh,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .widthIn(max = 110.dp)
+                    .padding(start = 8.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DrawerConversationRow(
+    conversation: Conversation,
+    isActive: Boolean,
+    isPinned: Boolean,
+    onClick: () -> Unit,
+    onTogglePin: () -> Unit,
+    onRename: () -> Unit,
+    onExport: () -> Unit = {},
+    onDelete: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (isActive || isPressed) ElevatedCrimsonSlate else Color.Transparent)
+                .then(
+                    if (isActive || isPressed) {
+                        Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(10.dp))
+                    } else {
+                        Modifier
+                    }
+                )
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = { menuExpanded = true }
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("drawer_conversation_${conversation.id}"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.ChatBubbleOutline,
                 contentDescription = null,
-                tint = if (isActive) HorizonFlare else MutedAsh,
+                tint = if (isActive) PaleSilverIvory else MutedAsh,
                 modifier = Modifier.size(16.dp)
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = conversation.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                    color = PaleSilverIvory,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = formattedDate,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 10.sp,
-                    color = MutedAsh,
-                    maxLines = 1
-                )
-            }
-        }
-
-        Box {
-            IconButton(onClick = { menuExpanded = true }) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Conversation Options",
-                    tint = MutedAsh,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false }
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Rename") },
-                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                    onClick = {
-                        menuExpanded = false
-                        onRename()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("Delete", color = StatusErrorCrimson) },
-                    leadingIcon = {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = StatusErrorCrimson)
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onDelete()
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DrawerSkillRow(
-    name: String,
-    description: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    badge: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(SmokedCrimsonSlate)
-            .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = GazeGold,
-            modifier = Modifier.size(18.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = name,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = PaleSilverIvory
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                fontSize = 11.sp,
-                color = MutedAsh,
+                text = conversation.title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    textDirection = TextDirection.Content
+                ),
+                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isActive) PaleSilverIvory else PaleSilverIvory.copy(alpha = 0.88f),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
         }
-        Text(
-            text = badge,
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 10.sp,
-            color = MutedAsh,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(ElevatedCrimsonSlate)
-                .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(6.dp))
-                .padding(horizontal = 7.dp, vertical = 3.dp)
-        )
+
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            containerColor = SmokedCrimsonSlate
+        ) {
+            DropdownMenuItem(
+                text = { Text(if (isPinned) "Unpin" else "Pin", color = PaleSilverIvory) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = null,
+                        tint = if (isPinned) GazeGold else MutedAsh
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    onTogglePin()
+                },
+                modifier = Modifier.testTag("drawer_pin_conversation_${conversation.id}")
+            )
+            DropdownMenuItem(
+                text = { Text("Rename", color = PaleSilverIvory) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = null,
+                        tint = MutedAsh
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    onRename()
+                },
+                modifier = Modifier.testTag("drawer_rename_conversation_${conversation.id}")
+            )
+            DropdownMenuItem(
+                text = { Text("Export", color = PaleSilverIvory) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.FileDownload,
+                        contentDescription = null,
+                        tint = MutedAsh
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    onExport()
+                },
+                modifier = Modifier.testTag("drawer_export_conversation_${conversation.id}")
+            )
+            DropdownMenuItem(
+                text = { Text("Delete", color = StatusErrorCrimson) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = null,
+                        tint = StatusErrorCrimson
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    onDelete()
+                },
+                modifier = Modifier.testTag("drawer_delete_conversation_${conversation.id}")
+            )
+        }
     }
 }
+
+private data class SelectModelListEntry(
+    val key: String,
+    val name: String,
+    val subtitle: String,
+    val isSelected: Boolean,
+    val onClick: () -> Unit
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ModelPickerBottomSheet(
     profiles: List<EndpointProfile>,
     selectedProfileId: String?,
+    activeModelName: String = "",
     activeCategory: String,
-    isReasoningEnabled: Boolean,
+    selectedReasoningMode: ReasoningMode = ReasoningMode.AUTO,
+    effectiveReasoningMode: ReasoningMode = ReasoningMode.HIGH,
     ronovaServerState: RonovaServerState = RonovaServerState(),
     isRonovaServerActive: Boolean = false,
-    onToggleReasoning: () -> Unit,
-    onSelectCategory: (String) -> Unit,
+    onSelectReasoningMode: (ReasoningMode) -> Unit = {},
+    onSelectRonovaModel: (String) -> Unit = {},
     onSelect: (EndpointProfile) -> Unit,
     onDismiss: () -> Unit,
     onAddNew: () -> Unit,
     onOpenRonovaServerPanel: () -> Unit = onAddNew
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val useRonovaLabels = isRonovaServerActive || ronovaServerState.isConnected
+    val catalogModels = ronovaServerState.catalog?.llmModels.orEmpty()
+    val showCatalogModels = ronovaServerState.isConnected && catalogModels.isNotEmpty()
+
+    val entries = remember(
+        profiles,
+        selectedProfileId,
+        activeModelName,
+        ronovaServerState,
+        isRonovaServerActive,
+        showCatalogModels
+    ) {
+        buildList {
+            if (showCatalogModels) {
+                catalogModels.forEach { entry ->
+                    val tierTags = buildList {
+                        if (ronovaServerState.selection.think.equals(entry.name, ignoreCase = true)) add("Think")
+                        if (ronovaServerState.selection.astra.equals(entry.name, ignoreCase = true)) add("Astra")
+                        if (ronovaServerState.selection.flash.equals(entry.name, ignoreCase = true)) add("Flash")
+                    }
+                    val subtitle = if (tierTags.isNotEmpty()) {
+                        "Ronova Server • ${tierTags.joinToString(", ")}"
+                    } else {
+                        "Ronova Server • Local LLM"
+                    }
+                    val isCurrent = isRonovaServerActive &&
+                        activeModelName.equals(entry.name, ignoreCase = true)
+                    add(
+                        SelectModelListEntry(
+                            key = "ronova_model_${entry.name}",
+                            name = entry.name,
+                            subtitle = subtitle,
+                            isSelected = isCurrent,
+                            onClick = { onSelectRonovaModel(entry.name) }
+                        )
+                    )
+                }
+            }
+
+            profiles.forEach { profile ->
+                val isRonovaProfile = profile.id == ronovaServerState.endpointProfileId ||
+                    profile.id == RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID
+                if (showCatalogModels && isRonovaProfile) {
+                    return@forEach
+                }
+                val isCurrent = if (isRonovaProfile) {
+                    isRonovaServerActive || profile.id == selectedProfileId
+                } else {
+                    !isRonovaServerActive && profile.id == selectedProfileId
+                }
+                add(
+                    SelectModelListEntry(
+                        key = "profile_${profile.id}",
+                        name = profile.name,
+                        subtitle = profile.selectedModel.ifBlank {
+                            ProviderType.getDisplayName(profile.providerType)
+                        },
+                        isSelected = isCurrent,
+                        onClick = { onSelect(profile) }
+                    )
+                )
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1287,279 +1346,634 @@ internal fun ModelPickerBottomSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .navigationBarsPadding()
+                .testTag("select_model_bottom_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Model & Tier Switcher",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = PaleSilverIvory
-                    )
-                    Text(
-                        text = "Switch reasoning tier or select an endpoint",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
-                    )
-                }
-                IconButton(onClick = onAddNew) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Add New Model",
-                        tint = HorizonFlare
-                    )
-                }
-            }
+            Text(
+                text = "Select model",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = PaleSilverIvory
+            )
 
-            // Direct shortcut to Local Cloud / Ronova Server Controller Panel
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ElevatedCrimsonSlate)
-                    .border(
-                        width = 1.dp,
-                        color = if (ronovaServerState.isConnected) StatusSuccessEmerald.copy(alpha = 0.45f) else CrimsonBorderSubtle,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    .clickable(onClick = onOpenRonovaServerPanel)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .testTag("sheet_ronova_server_panel_button"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(if (ronovaServerState.isConnected) StatusSuccessEmerald else MutedAsh)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (ronovaServerState.isConnected) "Ronova Server • Connected" else "Ronova Server (Local Cloud)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
-                    )
-                    Text(
-                        text = ronovaServerState.serverBaseUrl.ifBlank { "Tap to configure Ronova Server & model tiers" },
-                        style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                        color = MutedAsh,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = "Configure Ronova Server",
-                    tint = HorizonFlare,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            // Tier Quick Selector inside Bottom Sheet
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ProfileCategory.ALL.forEach { cat ->
-                    val isTierSelected = activeCategory.equals(cat, ignoreCase = true)
-                    val tierColor = when (cat) {
-                        ProfileCategory.FLASH -> CategoryFlash
-                        ProfileCategory.SYSTEM -> CategorySystem
-                        else -> CategoryAstra
-                    }
-                    val tierName = if (useRonovaLabels && cat == ProfileCategory.SYSTEM) {
-                        "Think"
-                    } else {
-                        ProfileCategory.getDisplayName(cat)
-                    }
-                    FilterChip(
-                        selected = isTierSelected,
-                        onClick = { onSelectCategory(cat) },
-                        label = {
-                            Text(
-                                text = "${ProfileCategory.getIconEmoji(cat)} $tierName",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isTierSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("sheet_tier_chip_$cat"),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = tierColor.copy(alpha = 0.2f),
-                            selectedLabelColor = PaleSilverIvory,
-                            containerColor = ElevatedCrimsonSlate,
-                            labelColor = MutedAsh
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isTierSelected,
-                            borderColor = if (isTierSelected) tierColor else CrimsonBorderSubtle
-                        )
-                    )
-                }
-            }
-
-            // Reasoning Toggle Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ElevatedCrimsonSlate)
-                    .border(
-                        width = 1.dp,
-                        color = if (isReasoningEnabled) GazeGold.copy(alpha = 0.45f) else CrimsonBorderSubtle,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    .clickable(onClick = onToggleReasoning)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .testTag("toggle_thinking_mode"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Psychology,
-                        contentDescription = null,
-                        tint = if (isReasoningEnabled) GazeGold else MutedAsh,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "Thinking / Reasoning Mode",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
-                        )
-                        Text(
-                            text = if (isReasoningEnabled) "Expanded thinking traces enabled" else "Direct fast responses",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontSize = 11.sp,
-                            color = MutedAsh
-                        )
-                    }
-                }
-                Switch(
-                    checked = isReasoningEnabled,
-                    onCheckedChange = { onToggleReasoning() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = AbyssObsidian,
-                        checkedTrackColor = GazeGold,
-                        uncheckedThumbColor = MutedAsh,
-                        uncheckedTrackColor = SmokedCrimsonSlate,
-                        uncheckedBorderColor = CrimsonBorderSubtle
-                    )
-                )
-            }
-
-            HorizontalDivider(color = CrimsonBorderSubtle)
-
-            if (profiles.isEmpty()) {
+            if (entries.isEmpty()) {
                 Text(
-                    text = "No saved models found. Tap + Add Model Endpoint below to configure one.",
+                    text = "No models or endpoints configured yet.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MutedAsh
+                    color = MutedAsh,
+                    modifier = Modifier.padding(vertical = 8.dp)
                 )
             } else {
-                ProfileCategory.ALL.forEach { category ->
-                    val categoryProfiles = profiles.filter { it.category.equals(category, ignoreCase = true) }
-                    if (categoryProfiles.isNotEmpty()) {
-                        Text(
-                            text = "${ProfileCategory.getIconEmoji(category)} ${ProfileCategory.getDisplayName(category).uppercase()}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MutedAsh,
-                            letterSpacing = 1.sp
-                        )
-                        categoryProfiles.forEach { profile ->
-                            val isSelected = profile.id == selectedProfileId
-                            Row(
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    entries.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (item.isSelected) ElevatedCrimsonSlate
+                                    else Color.Transparent
+                                )
+                                .then(
+                                    if (item.isSelected) {
+                                        Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(12.dp))
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable(onClick = item.onClick)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("select_model_item_${item.key}"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSelected) RonovaCrimson.copy(alpha = 0.16f) else ElevatedCrimsonSlate.copy(alpha = 0.6f))
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isSelected) RonovaCrimson else CrimsonBorderSubtle,
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable { onSelect(profile) }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = profile.name,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = PaleSilverIvory
-                                    )
-                                    Text(
-                                        text = "${profile.selectedModel} • ${profile.baseUrl}",
-                                        style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                                        color = MutedAsh,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = "Selected",
-                                        tint = HorizonFlare
-                                    )
-                                }
+                                Text(
+                                    text = item.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (item.isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = PaleSilverIvory,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MutedAsh,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (item.isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = HorizonFlare,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
                 }
             }
 
+            HorizontalDivider(thickness = 0.5.dp, color = HairlineDividerColor)
+
+            // Compact Flat Effort Segmented Row: Off / Low / Medium / High
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Effort",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PaleSilverIvory,
+                    modifier = Modifier.padding(end = 12.dp)
+                )
+
+                val effortOptions = listOf(
+                    ReasoningMode.OFF,
+                    ReasoningMode.LOW,
+                    ReasoningMode.MEDIUM,
+                    ReasoningMode.HIGH
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SubtleTonalFill)
+                        .padding(3.dp)
+                        .testTag("model_sheet_effort_row"),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    effortOptions.forEach { mode ->
+                        val activeMode = if (selectedReasoningMode == ReasoningMode.AUTO) {
+                            effectiveReasoningMode
+                        } else {
+                            selectedReasoningMode
+                        }
+                        val isOptionSelected = activeMode == mode ||
+                            (mode == ReasoningMode.HIGH && activeMode == ReasoningMode.XHIGH)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (isOptionSelected) ElevatedCrimsonSlate
+                                    else Color.Transparent
+                                )
+                                .then(
+                                    if (isOptionSelected) {
+                                        Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(9.dp))
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable { onSelectReasoningMode(mode) }
+                                .testTag("effort_option_${mode.name}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.displayName,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 11.sp,
+                                fontWeight = if (isOptionSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isOptionSelected) PaleSilverIvory else MutedAsh,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = HairlineDividerColor)
+
+            // Subtle More / Manage endpoints row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 50.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(RonovaCrimson.copy(alpha = 0.16f))
-                    .border(1.dp, RonovaCrimson.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                    .clickable(onClick = onAddNew)
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                    .testTag("sheet_add_model_button"),
+                    .clickable(onClick = onOpenRonovaServerPanel)
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                    .testTag("sheet_manage_endpoints_button"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = null,
+                        tint = MutedAsh,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "More / Manage endpoints",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MutedAsh
+                    )
+                }
                 Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = null,
-                    tint = HorizonFlare,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Add Model Endpoint",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "Manage endpoints",
+                    tint = MutedAsh,
+                    modifier = Modifier.size(16.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ServerStatusBottomSheet(
+    currentProfile: EndpointProfile?,
+    activeCategory: String,
+    ronovaServerState: RonovaServerState,
+    isRonovaServerActive: Boolean,
+    connectionHealth: ConnectionHealthStatus,
+    isRefreshing: Boolean = false,
+    statusFeedback: String? = null,
+    onReconnect: () -> Unit,
+    onOpenServerSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val controllerLabel = when {
+        isRonovaServerActive -> "Ronova Server"
+        currentProfile != null -> currentProfile.name.ifBlank { "Endpoint" }
+        ronovaServerState.isConnected -> "Ronova Server"
+        else -> "Server Not Configured"
+    }
+    val (dotColor, healthTitle) = when (connectionHealth) {
+        ConnectionHealthStatus.CONNECTED_STRONG -> StatusSuccessEmerald to "Connected"
+        ConnectionHealthStatus.WEAK_OR_CONNECTING -> StatusWarningOrange to "Connecting or weak signal"
+        ConnectionHealthStatus.DISCONNECTED -> StatusErrorCrimson to "Disconnected"
+    }
+    val parsedPort = remember(ronovaServerState, currentProfile) {
+        resolveServerPort(ronovaServerState, currentProfile)
+    }
+    val hostText = remember(ronovaServerState, currentProfile) {
+        ronovaServerState.serverBaseUrl.ifBlank {
+            currentProfile?.baseUrl.orEmpty()
+        }.ifBlank { "Not configured" }
+    }
+    val tierLabel = resolveActiveTierLabel(
+        currentProfile = currentProfile,
+        activeCategory = activeCategory,
+        ronovaServerState = ronovaServerState,
+        isRonovaServerActive = isRonovaServerActive
+    )
+    val modelText = currentProfile?.selectedModel?.ifBlank { "Auto" } ?: "None"
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = SmokedCrimsonSlate,
+        contentColor = PaleSilverIvory
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .navigationBarsPadding()
+                .testTag("server_status_bottom_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = controllerLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PaleSilverIvory
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Text(
+                            text = if (parsedPort != null) "$healthTitle • Port $parsedPort" else healthTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedAsh
+                        )
+                    }
+                }
+                Text(
+                    text = tierLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PaleSilverIvory,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SubtleTonalFill)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = HairlineDividerColor)
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Endpoint",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedAsh
+                    )
+                    Text(
+                        text = hostText,
+                        style = RonovaMonospaceStyle.copy(fontSize = 12.sp),
+                        color = PaleSilverIvory,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 240.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Active model",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedAsh
+                    )
+                    Text(
+                        text = modelText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = PaleSilverIvory,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 220.dp)
+                    )
+                }
+            }
+
+            if (!statusFeedback.isNullOrBlank()) {
+                Text(
+                    text = statusFeedback,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (connectionHealth == ConnectionHealthStatus.DISCONNECTED) {
+                        StatusErrorCrimson
+                    } else {
+                        PaleSilverIvory.copy(alpha = 0.85f)
+                    },
+                    modifier = Modifier.testTag("server_status_feedback")
+                )
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = HairlineDividerColor)
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = !isRefreshing, onClick = onReconnect)
+                        .padding(horizontal = 6.dp, vertical = 10.dp)
+                        .testTag("server_status_reconnect_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            color = HorizonFlare,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Reconnect and Check Health",
+                            tint = HorizonFlare,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isRefreshing) "Checking connection..." else "Reconnect & Health Check",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PaleSilverIvory
+                        )
+                        Text(
+                            text = "Ping server and sync available models",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedAsh
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.5.dp, color = HairlineDividerColor)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            onDismiss()
+                            onOpenServerSettings()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 10.dp)
+                        .testTag("server_status_settings_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Dns,
+                            contentDescription = null,
+                            tint = MutedAsh,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Server & Endpoint Settings",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = PaleSilverIvory
+                            )
+                            Text(
+                                text = "Configure host IP, port, credentials, and endpoints",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedAsh
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = MutedAsh,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChatOptionsBottomSheet(
+    conversationTitle: String,
+    initialExcludeFromMemory: Boolean,
+    initialPinnedNote: String,
+    onSave: (excludeFromMemory: Boolean, pinnedNote: String) -> Unit,
+    onRenameChat: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var excludeFromMemory by remember(initialExcludeFromMemory) { mutableStateOf(initialExcludeFromMemory) }
+    var pinnedNote by remember(initialPinnedNote) { mutableStateOf(initialPinnedNote) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = SmokedCrimsonSlate,
+        contentColor = PaleSilverIvory
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .navigationBarsPadding()
+                .testTag("chat_options_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Chat Options & Miyo Memory",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PaleSilverIvory
+                    )
+                    Text(
+                        text = conversationTitle.ifBlank { "Current Chat" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedAsh,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (onRenameChat != null) {
+                    TextButton(
+                        onClick = {
+                            onDismiss()
+                            onRenameChat()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = null,
+                            tint = HorizonFlare,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Rename", color = HorizonFlare)
+                    }
+                }
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = HairlineDividerColor)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { excludeFromMemory = !excludeFromMemory }
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp)
+                ) {
+                    Text(
+                        text = "Exclude from Miyo memory",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PaleSilverIvory
+                    )
+                    Text(
+                        text = "Skip storing or recalling long-term Miyo memory for this chat",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedAsh
+                    )
+                }
+                Switch(
+                    checked = excludeFromMemory,
+                    onCheckedChange = { excludeFromMemory = it },
+                    modifier = Modifier.testTag("chat_exclude_memory_toggle"),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = RonovaCrimson,
+                        uncheckedThumbColor = MutedAsh,
+                        uncheckedTrackColor = ElevatedCrimsonSlate
+                    )
+                )
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = HairlineDividerColor)
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Pinned chat note",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PaleSilverIvory
+                )
+                TextField(
+                    value = pinnedNote,
+                    onValueChange = { pinnedNote = it },
+                    placeholder = {
+                        Text(
+                            text = "Add a persistent 1–2 line context note for this chat...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedAsh
+                        )
+                    },
+                    minLines = 2,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedContainerColor = ElevatedCrimsonSlate,
+                        unfocusedContainerColor = ElevatedCrimsonSlate,
+                        focusedTextColor = PaleSilverIvory,
+                        unfocusedTextColor = PaleSilverIvory,
+                        cursorColor = HorizonFlare
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("chat_pinned_note_input")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel", color = MutedAsh)
+                }
+                Button(
+                    onClick = {
+                        onSave(excludeFromMemory, pinnedNote)
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RonovaCrimson,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("chat_memory_save_button")
+                ) {
+                    Text("Save", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }

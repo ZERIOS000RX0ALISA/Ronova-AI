@@ -1,23 +1,33 @@
 package com.example.ui.screens.chat
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -30,10 +40,12 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +54,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -56,7 +69,11 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
@@ -71,6 +88,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
@@ -92,6 +110,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -120,13 +139,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.example.data.model.Attachment
 import com.example.data.model.Conversation
+import com.example.data.model.EndpointProfile
 import com.example.data.model.Message
 import com.example.data.model.MessageGenerationStatus
+import com.example.data.model.ProfileCategory
+import com.example.data.model.ReasoningMode
 import com.example.data.model.Workspace
+import com.example.domain.collam.CollamExecutionManager
+import com.example.domain.collam.CollamJobState
+import com.example.domain.collam.StudioImageItem
+import com.example.domain.collam.extractAndStripCollamProposal
+import com.example.domain.collam.stripCollamProposalBlock
+import com.example.domain.export.ExportFormat
+import com.example.domain.export.ExportedConversationFile
+import com.example.domain.ronova.MessagePerformanceMetrics
+import com.example.domain.ronova.PerformanceMetricsCalculator
+import com.example.domain.ronova.ReasoningHeadlineExtractor
+import com.example.domain.ronova.RonovaServerState
+import com.example.domain.ronova.RonovaToolEvent
+import com.example.domain.ronova.RonovaToolState
+import com.example.domain.safety.SafetyEvent
+import com.example.domain.safety.SafetyMode
+import com.example.ui.collam.CollamApprovalCard
+import com.example.ui.collam.CollamEditBottomSheet
+import com.example.ui.collam.CollamGenerationCard
+import com.example.ui.collam.CollamImageViewerDialog
 import com.example.ui.components.RonovaLoadingIndicator
+import com.example.ui.safety.RonovaSafetyBlockCard
+import com.example.ui.safety.SafetyPinDialog
+import com.example.ui.safety.SafetyPinDialogMode
+import com.example.ui.safety.SupportResourcesBottomSheet
+import com.example.ui.dialog.ExportChatDialog
 import com.example.ui.renderer.MessageParser
 import com.example.ui.renderer.MessageRenderer
 import com.example.ui.renderer.USER_MESSAGE_MAX_COLLAPSED_LINES
@@ -140,9 +187,12 @@ import com.example.ui.theme.GazeGold
 import com.example.ui.theme.HorizonFlare
 import com.example.ui.theme.MutedAsh
 import com.example.ui.theme.PaleSilverIvory
+import com.example.ui.theme.PerformanceMetricGray
 import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
+import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.StatusWarningOrange
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -152,7 +202,13 @@ fun ChatScreen(
     onBack: () -> Unit,
     onNavigateToAddModel: () -> Unit,
     onNavigateToRonovaServer: () -> Unit = onNavigateToAddModel,
+    onOpenLocalProfile: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenStudio: () -> Unit = {},
+    onOpenWorkspaces: () -> Unit = {},
+    onOpenLibrary: () -> Unit = onOpenStudio,
+    collamExecutionManager: CollamExecutionManager? = null,
+    collamImageLoader: ImageLoader? = null,
     workspaces: List<Workspace> = emptyList(),
     currentWorkspace: Workspace? = null,
     conversations: List<Conversation> = emptyList(),
@@ -161,16 +217,58 @@ fun ChatScreen(
     onSelectConversation: (String) -> Unit = {},
     onNewChat: () -> Unit = {},
     onRenameConversation: (Conversation) -> Unit = {},
-    onDeleteConversation: (Conversation) -> Unit = {}
+    onDeleteConversation: (Conversation) -> Unit = {},
+    pinnedConversationIds: Set<String> = emptySet(),
+    onTogglePinConversation: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val resolvedImageLoader = collamImageLoader ?: remember(context) {
+        com.example.domain.collam.CollamImageHelper.createAuthenticatedImageLoader(context, serverStore = null)
+    }
+    val effectiveServerBaseUrl = state.ronovaServerState.serverBaseUrl.ifBlank {
+        state.currentProfile?.baseUrl.orEmpty()
+    }
+    val viewerUpscaleJob by (collamExecutionManager?.viewerActiveUpscaleJob?.collectAsState()
+        ?: remember { mutableStateOf<CollamJobState?>(null) })
     var viewingTextAttachment by remember { mutableStateOf<Attachment?>(null) }
     var viewingImageAttachment by remember { mutableStateOf<Attachment?>(null) }
+    var viewingStudioImage by remember { mutableStateOf<StudioImageItem?>(null) }
+    var editingCollamResult by remember { mutableStateOf<StudioImageItem?>(null) }
     var externalDocError by remember { mutableStateOf<ExternalDocumentOpenResult.Error?>(null) }
+    var isChatOptionsOpen by remember { mutableStateOf(false) }
+    var isServerStatusOpen by remember { mutableStateOf(false) }
+    var exportTargetConversation by remember { mutableStateOf<Conversation?>(null) }
+    var pendingSaveExportFile by remember { mutableStateOf<ExportedConversationFile?>(null) }
+    var isExportBusy by remember { mutableStateOf(false) }
+    var exportErrorMessage by remember { mutableStateOf<String?>(null) }
+    var pendingSafetyUnlockAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingSafetyUnlockEvent by remember { mutableStateOf<SafetyEvent?>(null) }
+    var isSupportResourcesSheetOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentWorkspace?.name) {
+        currentWorkspace?.name?.let { viewModel.setWorkspaceName(it) }
+    }
+
+    LaunchedEffect(state.conversation?.id) {
+        viewModel.consumePendingStudioEditIfAny()
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val handleOpenAttachment: (Attachment, Boolean) -> Unit = { att, forceChooser ->
         when (classifyAttachment(att)) {
@@ -207,6 +305,57 @@ fun ChatScreen(
     ) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.handleDocumentsPicked(context, uris)
+        }
+    }
+
+    fun handleExportUriSelected(uri: Uri?) {
+        val fileToSave = pendingSaveExportFile
+        pendingSaveExportFile = null
+        if (uri == null || fileToSave == null) {
+            isExportBusy = false
+            return
+        }
+        coroutineScope.launch {
+            isExportBusy = true
+            val result = writeExportedConversationToUri(context, uri, fileToSave)
+            isExportBusy = false
+            result.onSuccess {
+                exportTargetConversation = null
+                Toast.makeText(context, "Saved ${fileToSave.fileName}", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                exportErrorMessage = err.localizedMessage ?: "Unable to write exported file."
+            }
+        }
+    }
+
+    val saveMarkdownLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ExportFormat.MARKDOWN.mimeType)
+    ) { uri -> handleExportUriSelected(uri) }
+
+    val saveHtmlLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ExportFormat.HTML.mimeType)
+    ) { uri -> handleExportUriSelected(uri) }
+
+    var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Background generation and foreground service proceed regardless of notification grant/deny
+    }
+
+    fun requestNotificationsIfNeededOnce() {
+        if (askedNotificationPermission) return
+        askedNotificationPermission = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                runCatching {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
         }
     }
 
@@ -280,13 +429,23 @@ fun ChatScreen(
                 ronovaServerState = state.ronovaServerState,
                 onCloseDrawer = { coroutineScope.launch { drawerState.close() } },
                 onNewChat = onNewChat,
+                onOpenStudio = onOpenStudio,
+                onOpenWorkspaces = onOpenWorkspaces,
+                onOpenLibrary = onOpenLibrary,
                 onSelectConversation = onSelectConversation,
                 onRenameConversation = onRenameConversation,
                 onDeleteConversation = onDeleteConversation,
+                onExportConversation = { conv ->
+                    exportErrorMessage = null
+                    exportTargetConversation = conv
+                },
+                pinnedConversationIds = pinnedConversationIds,
+                onTogglePinConversation = onTogglePinConversation,
                 onSelectWorkspace = onSelectWorkspace,
                 onOpenCreateWorkspace = onOpenCreateWorkspace,
                 onNavigateToAddModel = onNavigateToAddModel,
                 onOpenRonovaServerPanel = onNavigateToRonovaServer,
+                onOpenLocalProfile = onOpenLocalProfile,
                 onOpenSettings = onOpenSettings
             )
         }
@@ -309,8 +468,10 @@ fun ChatScreen(
                         isTransparentBackground = isEmptyState,
                         ronovaServerState = state.ronovaServerState,
                         isRonovaServerActive = state.isRonovaServerActive,
+                        connectionHealth = state.connectionHealth,
                         onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
-                        onOpenModelPicker = { viewModel.toggleModelPicker(true) },
+                        onOpenServerStatus = { isServerStatusOpen = true },
+                        onOpenChatOptions = { isChatOptionsOpen = true },
                         onNewChat = onNewChat
                     )
                 },
@@ -322,7 +483,10 @@ fun ChatScreen(
                         isEditingMessage = state.editingMessageId != null,
                         onCancelEdit = { viewModel.cancelEditingMessage() },
                         onInputChanged = { viewModel.updateInputText(it) },
-                        onSend = { viewModel.sendMessage() },
+                        onSend = {
+                            requestNotificationsIfNeededOnce()
+                            viewModel.sendMessage()
+                        },
                         onCancel = { viewModel.cancelGeneration() },
                         onAttachClick = { viewModel.toggleAttachmentMenu(true) },
                         onVoicePlaceholderClick = {
@@ -341,7 +505,15 @@ fun ChatScreen(
                         },
                         onDismissPasteNotice = { viewModel.clearPasteNotice() },
                         isGenerating = state.isGenerating,
+                        currentProfile = state.currentProfile,
+                        activeCategory = state.activeCategory,
+                        ronovaServerState = state.ronovaServerState,
+                        isRonovaServerActive = state.isRonovaServerActive,
+                        selectedReasoningMode = state.selectedReasoningMode,
+                        effectiveReasoningMode = state.effectiveReasoningMode,
+                        onOpenModelPicker = { viewModel.toggleModelPicker(true) },
                         loadImageBytes = { attId -> viewModel.loadImageAttachmentBytes(attId) },
+                        uploadedRefIdsByAttachmentId = state.uploadedRefIdsByAttachmentId,
                         modifier = Modifier
                             .navigationBarsPadding()
                             .imePadding()
@@ -366,8 +538,7 @@ fun ChatScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 6.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(StatusErrorCrimson.copy(alpha = 0.14f))
-                                    .border(1.dp, StatusErrorCrimson.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                    .background(StatusErrorCrimson.copy(alpha = 0.12f))
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -429,6 +600,46 @@ fun ChatScreen(
                         }
                     }
 
+                    // Ronova Chat Safety Block Card
+                    AnimatedVisibility(
+                        visible = state.activeSafetyEvent != null,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        state.activeSafetyEvent?.let { safetyEvt ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            ) {
+                                RonovaSafetyBlockCard(
+                                    safetyEvent = safetyEvt,
+                                    isUnlocking = state.isSafetyUnlocking,
+                                    onUnlockWithPin = if (safetyEvt.canUnlockWithPin && !safetyEvt.showSupportResources) {
+                                        {
+                                            viewModel.clearSafetyUnlockError()
+                                            pendingSafetyUnlockEvent = safetyEvt
+                                            pendingSafetyUnlockAction = { viewModel.retryLastMessage() }
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onOpenSupportResources = if (safetyEvt.showSupportResources) {
+                                        { isSupportResourcesSheetOpen = true }
+                                    } else {
+                                        null
+                                    },
+                                    onRetry = if (!safetyEvt.showSupportResources && !state.isGenerating && state.canRetryLastMessage) {
+                                        { viewModel.retryLastMessage() }
+                                    } else {
+                                        null
+                                    },
+                                    onDismiss = { viewModel.clearSafetyEvent() }
+                                )
+                            }
+                        }
+                    }
+
                     // Message List Container or Empty Hero State
                     Box(
                         modifier = Modifier
@@ -482,45 +693,193 @@ fun ChatScreen(
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 items(displayedMessages, key = { it.id }) { message ->
-                                    ChatMessageItem(
-                                        message = message,
-                                        isLatestUserMessage = message.role == "user" && message.id == latestUserMessageId,
-                                        isLatestAssistantMessage = message.role == "assistant" && message.id == latestAssistantMessageId,
-                                        isGenerating = state.isGenerating,
-                                        onEditMessage = { targetMsg ->
-                                            viewModel.startEditingLatestUserMessage(targetMsg.id)
-                                        },
-                                        onSelectAnswerVersion = { assistantId, targetIdx ->
-                                            viewModel.selectAnswerVersion(assistantId, targetIdx)
-                                        },
-                                        onRegenerateAnswer = { assistantId ->
-                                            viewModel.regenerateAnswer(assistantId)
-                                        },
-                                        onRetryMessage = {
-                                            viewModel.retryLastMessage()
-                                        },
-                                        onAttachmentClick = { att ->
-                                            handleOpenAttachment(att, false)
-                                        },
-                                        onAttachmentOpenWithAnotherApp = { att ->
-                                            handleOpenAttachment(att, true)
-                                        },
-                                        loadImageBytes = { attId ->
-                                            viewModel.loadImageAttachmentBytes(attId)
+                                    val isAssistant = message.role == "assistant"
+                                    val extractedCollam = remember(message.id, message.content) {
+                                        if (isAssistant) {
+                                            extractAndStripCollamProposal(message.content)
+                                        } else {
+                                            null
                                         }
-                                    )
+                                    }
+                                    val displayContent = extractedCollam?.cleanedDisplayText ?: message.content
+                                    val resolvedPerformanceMetrics = remember(
+                                        message.id,
+                                        message.activeAnswerIndex,
+                                        message.answerHistory,
+                                        state.messagePerformanceMetrics
+                                    ) {
+                                        if (isAssistant) {
+                                            PerformanceMetricsCalculator.resolveForAssistantMessage(
+                                                metricsByKey = state.messagePerformanceMetrics,
+                                                message = message
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        ChatMessageItem(
+                                            message = message,
+                                            displayContentOverride = if (isAssistant) displayContent else null,
+                                            isLatestUserMessage = message.role == "user" && message.id == latestUserMessageId,
+                                            isLatestAssistantMessage = isAssistant && message.id == latestAssistantMessageId,
+                                            isGenerating = state.isGenerating,
+                                            suppressFailedRetryBanner = state.activeSafetyEvent != null,
+                                            toolEvents = state.messageToolEvents[message.id].orEmpty(),
+                                            performanceMetrics = resolvedPerformanceMetrics,
+                                            fallbackModelName = state.currentProfile?.selectedModel,
+                                            onEditMessage = { targetMsg ->
+                                                viewModel.startEditingLatestUserMessage(targetMsg.id)
+                                            },
+                                            onSelectAnswerVersion = { assistantId, targetIdx ->
+                                                viewModel.selectAnswerVersion(assistantId, targetIdx)
+                                            },
+                                            onRegenerateAnswer = { assistantId ->
+                                                viewModel.regenerateAnswer(assistantId)
+                                            },
+                                            onRetryMessage = {
+                                                viewModel.retryLastMessage()
+                                            },
+                                            onAttachmentClick = { att ->
+                                                handleOpenAttachment(att, false)
+                                            },
+                                            onAttachmentOpenWithAnotherApp = { att ->
+                                                handleOpenAttachment(att, true)
+                                            },
+                                            loadImageBytes = { attId ->
+                                                viewModel.loadImageAttachmentBytes(attId)
+                                            }
+                                        )
+
+                                        if (isAssistant) {
+                                            val collamProposal = state.messageCollamProposals[message.id]
+                                                ?: extractedCollam?.proposal
+                                            val collamJob = state.collamJobsByMessageId[message.id]
+                                            val collamResults = state.messageCollamResults[message.id].orEmpty()
+                                            if (collamProposal != null || collamJob != null || collamResults.isNotEmpty()) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .widthIn(max = 460.dp)
+                                                        .fillMaxWidth(0.95f),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    if (collamProposal != null) {
+                                                        CollamApprovalCard(
+                                                            proposal = collamProposal,
+                                                            isBusy = collamJob?.isRunning == true,
+                                                            isChatGenerating = state.isGenerating,
+                                                            onExecute = { updated, count ->
+                                                                viewModel.executeCollamProposal(
+                                                                    anchorMessageId = message.id,
+                                                                    proposal = updated,
+                                                                    count = count
+                                                                )
+                                                            },
+                                                            onQuickTweak = { instruction, updated ->
+                                                                viewModel.sendCollamQuickTweak(
+                                                                    tweakInstruction = instruction,
+                                                                    proposal = updated
+                                                                )
+                                                            }
+                                                        )
+                                                    }
+                                                    if (collamJob != null || collamResults.isNotEmpty()) {
+                                                        CollamGenerationCard(
+                                                            job = collamJob,
+                                                            persistedResults = collamResults,
+                                                            serverBaseUrl = effectiveServerBaseUrl,
+                                                            imageLoader = resolvedImageLoader,
+                                                            onOpenViewer = { item -> viewingStudioImage = item },
+                                                            onEditResult = { item -> editingCollamResult = item },
+                                                            onCompareWithOriginal = { item ->
+                                                                viewModel.sendCollamCompareWithOriginal(item)
+                                                            },
+                                                            onCancelJob = { viewModel.cancelCollamJob(message.id) },
+                                                            onRetryJob = collamProposal?.let { prop ->
+                                                                {
+                                                                    viewModel.retryCollamJob(
+                                                                        anchorMessageId = message.id,
+                                                                        proposal = prop,
+                                                                        count = 1
+                                                                    )
+                                                                }
+                                                            },
+                                                            onUnlockWithPin = { safetyEvt ->
+                                                                viewModel.clearSafetyUnlockError()
+                                                                pendingSafetyUnlockEvent = safetyEvt
+                                                                pendingSafetyUnlockAction = {
+                                                                    val prop = collamProposal
+                                                                    if (prop != null) {
+                                                                        viewModel.retryCollamJob(
+                                                                            anchorMessageId = message.id,
+                                                                            proposal = prop,
+                                                                            count = 1
+                                                                        )
+                                                                    } else {
+                                                                        viewModel.clearCollamSafetyEvent(message.id)
+                                                                    }
+                                                                }
+                                                            },
+                                                            onOpenSupportResources = {
+                                                                isSupportResourcesSheetOpen = true
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 // Active streaming assistant item
                                 if (state.isGenerating) {
                                     item(key = "generating_item") {
-                                        AssistantStreamingBubble(
-                                            isWaitingForFirstToken = state.isWaitingForFirstToken,
-                                            isReasoningActive = state.isReasoningActive,
-                                            streamingReasoningContent = state.streamingReasoningContent,
-                                            streamingAnswerContent = state.streamingAnswerContent,
-                                            thoughtDurationSeconds = state.streamingThoughtDurationSeconds
-                                        )
+                                        val liveExtracted = remember(state.streamingAnswerContent) {
+                                            extractAndStripCollamProposal(
+                                                messageContent = state.streamingAnswerContent,
+                                                stripIncompleteStreamingBlock = true
+                                            )
+                                        }
+                                        val cleanedStreamingAnswer = remember(state.streamingAnswerContent, liveExtracted) {
+                                            liveExtracted?.cleanedDisplayText ?: stripCollamProposalBlock(
+                                                messageContent = state.streamingAnswerContent,
+                                                stripIncompleteStreamingBlock = true
+                                            )
+                                        }
+                                        val liveProposal = state.streamingCollamProposal ?: liveExtracted?.proposal
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            AssistantStreamingBubble(
+                                                isWaitingForFirstToken = state.isWaitingForFirstToken,
+                                                isReasoningActive = state.isReasoningActive,
+                                                streamingReasoningContent = state.streamingReasoningContent,
+                                                streamingAnswerContent = cleanedStreamingAnswer,
+                                                thoughtDurationSeconds = state.streamingThoughtDurationSeconds,
+                                                liveStatusMessage = state.liveStatusMessage,
+                                                toolEvents = state.streamingToolEventHistory
+                                            )
+                                            liveProposal?.let { streamingProposal ->
+                                                Column(
+                                                    modifier = Modifier
+                                                        .widthIn(max = 460.dp)
+                                                        .fillMaxWidth(0.95f)
+                                                ) {
+                                                    CollamApprovalCard(
+                                                        proposal = streamingProposal,
+                                                        isBusy = true,
+                                                        isChatGenerating = true,
+                                                        onExecute = { _, _ -> },
+                                                        onQuickTweak = { _, _ -> }
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -559,7 +918,6 @@ fun ChatScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(end = 14.dp, bottom = 10.dp)
-                                    .border(1.dp, RonovaCrimson.copy(alpha = 0.55f), CircleShape)
                                     .testTag("scroll_to_bottom_button")
                             ) {
                                 Icon(
@@ -590,24 +948,19 @@ fun ChatScreen(
         )
     }
 
-    // Quick Model & Tier Switcher Bottom Sheet
+    // Quick Model & Effort Switcher Bottom Sheet
     if (state.isModelPickerOpen) {
         ModelPickerBottomSheet(
             profiles = state.allProfiles,
             selectedProfileId = state.currentProfile?.id,
+            activeModelName = state.currentProfile?.selectedModel.orEmpty(),
             activeCategory = state.activeCategory,
-            isReasoningEnabled = state.isReasoningEnabled,
+            selectedReasoningMode = state.selectedReasoningMode,
+            effectiveReasoningMode = state.effectiveReasoningMode,
             ronovaServerState = state.ronovaServerState,
             isRonovaServerActive = state.isRonovaServerActive,
-            onToggleReasoning = { viewModel.toggleReasoningEnabled() },
-            onSelectCategory = { cat ->
-                val canSwitch = state.isRonovaServerActive ||
-                    state.ronovaServerState.isConnected ||
-                    state.allProfiles.any { it.category.equals(cat, ignoreCase = true) }
-                if (canSwitch) {
-                    viewModel.switchCategory(cat)
-                }
-            },
+            onSelectReasoningMode = { mode -> viewModel.setReasoningMode(mode) },
+            onSelectRonovaModel = { modelName -> viewModel.selectRonovaModel(modelName) },
             onSelect = { viewModel.selectProfile(it) },
             onDismiss = { viewModel.toggleModelPicker(false) },
             onAddNew = {
@@ -617,6 +970,93 @@ fun ChatScreen(
             onOpenRonovaServerPanel = {
                 viewModel.toggleModelPicker(false)
                 onNavigateToRonovaServer()
+            }
+        )
+    }
+
+    // Server Status & Connection Diagnostics Bottom Sheet
+    if (isServerStatusOpen) {
+        ServerStatusBottomSheet(
+            currentProfile = state.currentProfile,
+            activeCategory = state.activeCategory,
+            ronovaServerState = state.ronovaServerState,
+            isRonovaServerActive = state.isRonovaServerActive,
+            connectionHealth = state.connectionHealth,
+            isRefreshing = state.isRefreshingServerStatus,
+            statusFeedback = state.serverStatusCheckMessage,
+            onReconnect = { viewModel.refreshRonovaServerConnection() },
+            onOpenServerSettings = {
+                isServerStatusOpen = false
+                onNavigateToRonovaServer()
+            },
+            onDismiss = { isServerStatusOpen = false }
+        )
+    }
+
+    // Chat Options & Per-Chat Miyo Memory Bottom Sheet
+    if (isChatOptionsOpen) {
+        val currentConv = state.conversation
+        ChatOptionsBottomSheet(
+            conversationTitle = currentConv?.title ?: "Current Chat",
+            initialExcludeFromMemory = state.excludeFromMemory,
+            initialPinnedNote = state.pinnedChatNote,
+            onSave = { exclude, note ->
+                viewModel.updateChatMemorySettings(excludeFromMemory = exclude, pinnedNote = note)
+            },
+            onRenameChat = currentConv?.let { conv ->
+                { onRenameConversation(conv) }
+            },
+            onDismiss = { isChatOptionsOpen = false }
+        )
+    }
+
+    // Conversation Export Dialog (Markdown .md / HTML .html -> Save to Device or Share)
+    exportTargetConversation?.let { targetConv ->
+        ExportChatDialog(
+            conversation = targetConv,
+            isExporting = isExportBusy,
+            errorMessage = exportErrorMessage,
+            onSaveToDevice = { format ->
+                coroutineScope.launch {
+                    isExportBusy = true
+                    exportErrorMessage = null
+                    runCatching {
+                        viewModel.buildExportFile(targetConv, format)
+                    }.onSuccess { exported ->
+                        pendingSaveExportFile = exported
+                        isExportBusy = false
+                        if (format == ExportFormat.MARKDOWN) {
+                            saveMarkdownLauncher.launch(exported.fileName)
+                        } else {
+                            saveHtmlLauncher.launch(exported.fileName)
+                        }
+                    }.onFailure { err ->
+                        isExportBusy = false
+                        exportErrorMessage = err.localizedMessage ?: "Failed to prepare export."
+                    }
+                }
+            },
+            onShare = { format ->
+                coroutineScope.launch {
+                    isExportBusy = true
+                    exportErrorMessage = null
+                    runCatching {
+                        val exported = viewModel.buildExportFile(targetConv, format)
+                        prepareShareExportIntent(context, exported).getOrThrow()
+                    }.onSuccess { chooserIntent ->
+                        isExportBusy = false
+                        exportTargetConversation = null
+                        context.startActivity(chooserIntent)
+                    }.onFailure { err ->
+                        isExportBusy = false
+                        exportErrorMessage = err.localizedMessage ?: "Unable to share exported conversation."
+                    }
+                }
+            },
+            onDismiss = {
+                exportTargetConversation = null
+                pendingSaveExportFile = null
+                exportErrorMessage = null
             }
         )
     }
@@ -645,104 +1085,449 @@ fun ChatScreen(
             onDismiss = { externalDocError = null }
         )
     }
+
+    // Full-Screen Collam / Studio Image Viewer (Zoom, Download, Share, Metadata, Edit, Markup, 4x Upscale, Remove)
+    viewingStudioImage?.let { studioItem ->
+        CollamImageViewerDialog(
+            initialItem = studioItem,
+            serverBaseUrl = effectiveServerBaseUrl,
+            imageLoader = resolvedImageLoader,
+            upscaleJob = viewerUpscaleJob,
+            onDownloadImageBytes = { img -> viewModel.downloadStudioImageBytes(img) },
+            onUploadMarkupBytes = { bytes ->
+                viewModel.uploadMarkupImage(bytes, fileName = "markup_${studioItem.id}.png").map { it.refId }
+            },
+            onSubmitEdit = { img, instruction, strength, explicitRefId, markedBytes ->
+                viewModel.sendCollamEditRequest(
+                    sourceImage = img,
+                    instruction = instruction,
+                    strength = strength,
+                    explicitRefId = explicitRefId,
+                    markedImageBytes = markedBytes
+                )
+            },
+            onStartUpscale = { img, scale, targetSize ->
+                viewModel.startViewerUpscale(
+                    sourceImage = img,
+                    scale = scale,
+                    targetSize = targetSize
+                ) { completed ->
+                    viewingStudioImage = completed
+                }
+            },
+            onCancelUpscale = { collamExecutionManager?.cancelViewerUpscale() },
+            onDeleteImage = { img -> viewModel.deleteStudioImageFromChat(img.id) },
+            onUnlockSafetyWithPin = { pin -> viewModel.unlockAdultModeDirect(pin) },
+            onDismissUpscaleSafety = { collamExecutionManager?.clearViewerUpscaleSafetyEvent() },
+            onDismiss = {
+                collamExecutionManager?.clearViewerUpscaleState()
+                viewingStudioImage = null
+            }
+        )
+    }
+
+    // Direct Edit Sheet triggered via Edit Result pill below a generated image
+    editingCollamResult?.let { targetImg ->
+        CollamEditBottomSheet(
+            item = targetImg,
+            hasMarkupOverlay = false,
+            onSubmitEdit = { instruction, strength ->
+                editingCollamResult = null
+                viewModel.sendCollamEditRequest(
+                    sourceImage = targetImg,
+                    instruction = instruction,
+                    strength = strength
+                )
+            },
+            onDismiss = { editingCollamResult = null }
+        )
+    }
+
+    pendingSafetyUnlockEvent?.let { unlockEvent ->
+        val resolvedTargetMode = if (
+            unlockEvent.reason.contains("nsfw", ignoreCase = true) ||
+            unlockEvent.title.contains("adult", ignoreCase = true) ||
+            unlockEvent.title.contains("nsfw", ignoreCase = true)
+        ) {
+            SafetyMode.NSFW
+        } else if (state.ronovaServerState.safetyMode == SafetyMode.KIDS) {
+            SafetyMode.STANDARD
+        } else {
+            SafetyMode.NSFW
+        }
+        val modeDisplayName = resolvedTargetMode.displayLabel
+        SafetyPinDialog(
+            mode = SafetyPinDialogMode.VERIFY_TO_SWITCH,
+            title = "Unlock $modeDisplayName",
+            subtitle = if (!state.ronovaServerState.hasSafetyPin) {
+                "No Safety PIN is configured yet. Please set one in Settings → Safety & Protection first."
+            } else {
+                "Enter your 4–6 digit Safety PIN to switch to $modeDisplayName and retry your request."
+            },
+            confirmLabel = "Unlock",
+            isSubmitting = state.isSafetyUnlocking,
+            externalError = state.safetyUnlockError,
+            onDismiss = {
+                viewModel.clearSafetyUnlockError()
+                pendingSafetyUnlockEvent = null
+                pendingSafetyUnlockAction = null
+            },
+            onSubmitVerify = { pin ->
+                val retryAction = pendingSafetyUnlockAction
+                viewModel.unlockSafetyModeWithPin(
+                    targetMode = resolvedTargetMode,
+                    safetyPin = pin,
+                    onUnlocked = {
+                        pendingSafetyUnlockEvent = null
+                        pendingSafetyUnlockAction = null
+                        retryAction?.invoke()
+                    }
+                )
+            }
+        )
+    }
+
+    if (isSupportResourcesSheetOpen) {
+        SupportResourcesBottomSheet(
+            onDismiss = { isSupportResourcesSheetOpen = false }
+        )
+    }
 }
 
 /**
- * Dedicated Collapsible Thinking Box
+ * Dedicated Collapsible Thinking Box (collapsed by default with live Gemini-style step headlines
+ * and optional Miyo live memory status).
  */
 @Composable
 fun ThinkingBox(
     reasoningContent: String,
     isLive: Boolean = false,
     thoughtDurationSeconds: Int? = null,
-    initiallyExpanded: Boolean = isLive,
+    initiallyExpanded: Boolean = false,
+    liveStatusMessage: String? = null,
+    toolEvents: List<RonovaToolEvent> = emptyList(),
     modifier: Modifier = Modifier
 ) {
-    var isExpanded by remember(isLive) {
-        mutableStateOf(if (isLive) true else initiallyExpanded)
+    var isExpanded by remember {
+        mutableStateOf(initiallyExpanded)
     }
 
+    val cleanStatus = liveStatusMessage?.trim()?.takeIf { it.isNotEmpty() }
+    val hasReasoningText = reasoningContent.isNotBlank()
+    val latestToolEvent = toolEvents.lastOrNull()
+    val isToolPending = latestToolEvent?.state?.isNonTerminal == true
+    val isMiyoStatusActive = cleanStatus != null || isToolPending
+    val extractedHeadline = remember(reasoningContent, isLive) {
+        if (isLive) {
+            ReasoningHeadlineExtractor.extractLatestHeadline(reasoningContent)
+        } else {
+            ReasoningHeadlineExtractor.extractCollapsedSummaryHeadline(reasoningContent)
+        }
+    }
+    val collapsedHeadline = cleanStatus ?: extractedHeadline
+
     val label = when {
+        !hasReasoningText && latestToolEvent?.state == RonovaToolState.FROZEN -> "Miyo Recovery"
+        !hasReasoningText && latestToolEvent?.state == RonovaToolState.FAILED -> "Miyo Notice"
+        !hasReasoningText && latestToolEvent?.state == RonovaToolState.SUCCESS -> "Miyo Memory"
+        isMiyoStatusActive && !hasReasoningText -> "Miyo Memory..."
         isLive -> "Thinking..."
         thoughtDurationSeconds != null && thoughtDurationSeconds > 0 -> "Thought for ${thoughtDurationSeconds}s"
         else -> "Thinking process"
     }
 
+    val warmMutedGray = Color(0xFFA69CA3)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SmokedCrimsonSlate)
-            .border(
-                width = 1.dp,
-                color = if (isLive) GazeGold.copy(alpha = 0.65f) else CrimsonBorderSubtle,
-                shape = RoundedCornerShape(12.dp)
-            )
             .animateContentSize(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing))
+            .testTag("thinking_box")
     ) {
-        // Header Row
+        // Borderless Header Row (always >= 48.dp touch target)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clickable { isExpanded = !isExpanded }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = hasReasoningText) { isExpanded = !isExpanded }
+                .padding(horizontal = 2.dp, vertical = 6.dp)
+                .testTag("thinking_box_header"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Psychology,
+                    imageVector = if ((isMiyoStatusActive || latestToolEvent != null) && !hasReasoningText) {
+                        Icons.Default.AutoAwesome
+                    } else {
+                        Icons.Default.Psychology
+                    },
                     contentDescription = null,
-                    tint = if (isLive) GazeGold else MutedAsh,
+                    tint = when {
+                        latestToolEvent?.state == RonovaToolState.FROZEN && !hasReasoningText -> StatusWarningOrange
+                        latestToolEvent?.state == RonovaToolState.FAILED && !hasReasoningText -> StatusErrorCrimson
+                        isMiyoStatusActive -> HorizonFlare
+                        isLive -> PaleSilverIvory.copy(alpha = 0.85f)
+                        else -> warmMutedGray
+                    },
                     modifier = Modifier.size(16.dp)
                 )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isLive) GazeGold else MutedAsh,
-                    fontWeight = FontWeight.SemiBold
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when {
+                                latestToolEvent?.state == RonovaToolState.FROZEN && !hasReasoningText -> StatusWarningOrange
+                                latestToolEvent?.state == RonovaToolState.FAILED && !hasReasoningText -> StatusErrorCrimson
+                                isMiyoStatusActive && !hasReasoningText -> HorizonFlare
+                                isLive -> PaleSilverIvory.copy(alpha = 0.88f)
+                                else -> warmMutedGray
+                            },
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (isLive || isMiyoStatusActive) {
+                            RonovaLoadingIndicator(
+                                size = 16.dp,
+                                modifier = Modifier.padding(start = 2.dp)
+                            )
+                        }
+                    }
+
+                    if (!isExpanded && !collapsedHeadline.isNullOrBlank()) {
+                        AnimatedContent(
+                            targetState = collapsedHeadline to (cleanStatus != null),
+                            transitionSpec = {
+                                fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                            },
+                            label = "thinking_step_headline"
+                        ) { (headline, isMiyo) ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (isMiyo) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = HorizonFlare,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                                Text(
+                                    text = headline,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        textDirection = TextDirection.Content
+                                    ),
+                                    fontSize = 11.5.sp,
+                                    color = if (isMiyo) PaleSilverIvory.copy(alpha = 0.88f) else PaleSilverIvory.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("thinking_step_headline")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (hasReasoningText) {
+                Icon(
+                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    tint = warmMutedGray,
+                    modifier = Modifier.size(18.dp)
                 )
-                if (isLive) {
-                    RonovaLoadingIndicator(
-                        size = 20.dp,
-                        modifier = Modifier.padding(start = 4.dp)
+            }
+        }
+
+        // Borderless inline ronova_tool status row directly beneath Thinking header
+        if (latestToolEvent != null) {
+            RonovaToolStatusStrip(
+                event = latestToolEvent,
+                priorEvents = toolEvents,
+                modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 6.dp)
+            )
+        }
+
+        // Borderless Expanded Reasoning Content with subtle vertical accent bar
+        AnimatedVisibility(
+            visible = isExpanded && hasReasoningText,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(start = 8.dp, end = 4.dp, bottom = 8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(1.5.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(RonovaCrimson.copy(alpha = 0.55f))
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = reasoningContent,
+                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                    color = PaleSilverIvory.copy(alpha = 0.74f),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RonovaToolStatusStrip(
+    event: RonovaToolEvent,
+    priorEvents: List<RonovaToolEvent>,
+    modifier: Modifier = Modifier
+) {
+    val hadPriorFailureOrFreeze = remember(priorEvents) {
+        priorEvents.dropLast(1).any {
+            it.state == RonovaToolState.FAILED || it.state == RonovaToolState.FROZEN
+        }
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "ronova_tool_pulse")
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ronova_tool_pulse_alpha"
+    )
+
+    val accentColor = when (event.state) {
+        RonovaToolState.RUNNING -> HorizonFlare
+        RonovaToolState.ESCALATED -> HorizonFlare
+        RonovaToolState.SUCCESS -> StatusSuccessEmerald
+        RonovaToolState.FAILED -> StatusWarningOrange
+        RonovaToolState.FROZEN -> StatusWarningOrange
+    }
+
+    val summaryLine = remember(event) { event.formatSummaryLine() }
+    val detailMeta = remember(event) { event.formatDetailMeta() }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp, vertical = 4.dp)
+            .testTag("ronova_tool_status_row"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(16.dp)
+                .testTag("ronova_tool_state_${event.state.code}"),
+            contentAlignment = Alignment.Center
+        ) {
+            when (event.state) {
+                RonovaToolState.RUNNING,
+                RonovaToolState.ESCALATED -> {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accentColor.copy(alpha = pulseAlpha))
+                    )
+                }
+                RonovaToolState.SUCCESS -> {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "Tool succeeded",
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                RonovaToolState.FAILED -> {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "Tool warning",
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                RonovaToolState.FROZEN -> {
+                    Icon(
+                        imageVector = Icons.Default.AcUnit,
+                        contentDescription = "Archiver freeze recovery",
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = summaryLine,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        textDirection = TextDirection.Content
+                    ),
+                    color = PaleSilverIvory.copy(alpha = 0.88f),
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .testTag("ronova_tool_status_label")
+                )
+                if (hadPriorFailureOrFreeze && (event.state == RonovaToolState.RUNNING || event.state == RonovaToolState.SUCCESS)) {
+                    Text(
+                        text = if (event.state == RonovaToolState.SUCCESS) "Recovered" else "Fallback",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = HorizonFlare,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(RonovaCrimson.copy(alpha = 0.16f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .testTag("ronova_tool_fallback_badge")
                     )
                 }
             }
 
-            Icon(
-                imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = if (isExpanded) "Collapse" else "Expand",
-                tint = MutedAsh,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        // Expanded Reasoning Content
-        AnimatedVisibility(
-            visible = isExpanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            ) {
+            if (!detailMeta.isNullOrBlank()) {
                 Text(
-                    text = reasoningContent,
-                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    fontFamily = FontFamily.Monospace
+                    text = detailMeta,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        textDirection = TextDirection.Content
+                    ),
+                    fontSize = 10.5.sp,
+                    color = MutedAsh,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("ronova_tool_status_detail")
                 )
             }
         }
@@ -802,7 +1587,6 @@ private fun MessageAttachmentsView(
                     modifier = Modifier
                         .size(width = 180.dp, height = 130.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                         .clickable { onAttachmentClick(att) }
                         .testTag("message_attachment_item_${att.id}")
                 )
@@ -826,12 +1610,9 @@ private fun MessageAttachmentsView(
                     Card(
                         shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isUser) RonovaCrimson.copy(alpha = 0.16f) else SmokedCrimsonSlate
+                            containerColor = if (isUser) RonovaCrimson.copy(alpha = 0.14f) else SubtleTonalFill
                         ),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isUser) RonovaCrimson.copy(alpha = 0.45f) else CrimsonBorderSubtle
-                        ),
+                        border = null,
                         modifier = cardModifier
                     ) {
                         Row(
@@ -895,9 +1676,14 @@ private fun MessageAttachmentsView(
 @Composable
 internal fun ChatMessageItem(
     message: Message,
+    displayContentOverride: String? = null,
     isLatestUserMessage: Boolean = false,
     isLatestAssistantMessage: Boolean = false,
     isGenerating: Boolean = false,
+    suppressFailedRetryBanner: Boolean = false,
+    toolEvents: List<RonovaToolEvent> = emptyList(),
+    performanceMetrics: MessagePerformanceMetrics? = null,
+    fallbackModelName: String? = null,
     onCopyMessage: ((Message) -> Unit)? = null,
     onEditMessage: ((Message) -> Unit)? = null,
     onSelectAnswerVersion: ((String, Int) -> Unit)? = null,
@@ -908,6 +1694,33 @@ internal fun ChatMessageItem(
     loadImageBytes: (suspend (String) -> ByteArray?)? = null
 ) {
     val isUser = message.role == "user"
+    val effectiveContent = displayContentOverride ?: message.content
+    val isCompletedAssistant = !isUser &&
+        message.generationStatus == MessageGenerationStatus.COMPLETED &&
+        (effectiveContent.isNotEmpty() || message.content.isNotEmpty() || !message.reasoningContent.isNullOrBlank())
+    val activeAnswer = if (!isUser) {
+        message.effectiveAnswerHistory.getOrNull(message.clampedActiveAnswerIndex)
+    } else {
+        null
+    }
+    val resolvedModelLabel = if (isCompletedAssistant) {
+        performanceMetrics?.modelName?.takeIf { it.isNotBlank() }
+            ?: activeAnswer?.modelName?.takeIf { it.isNotBlank() }
+            ?: message.modelName?.takeIf { it.isNotBlank() }
+            ?: fallbackModelName?.takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
+    val elapsedDurationText = if (isCompletedAssistant) {
+        PerformanceMetricsCalculator.formatElapsedSeconds(performanceMetrics?.totalDurationMs)
+    } else {
+        null
+    }
+    val tokensPerSecondText = if (isCompletedAssistant) {
+        PerformanceMetricsCalculator.formatTokensPerSecond(performanceMetrics?.tokensPerSecond)
+    } else {
+        null
+    }
     val context = LocalContext.current
     var showUserActionMenu by remember(message.id) { mutableStateOf(false) }
     var localViewingTextAttachment by remember { mutableStateOf<Attachment?>(null) }
@@ -946,6 +1759,54 @@ internal fun ChatMessageItem(
             horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (isCompletedAssistant && (resolvedModelLabel != null || elapsedDurationText != null)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp)
+                        .testTag("assistant_message_header_${message.id}")
+                ) {
+                    if (resolvedModelLabel != null) {
+                        Text(
+                            text = resolvedModelLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                textDirection = TextDirection.Content
+                            ),
+                            color = PerformanceMetricGray,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("assistant_message_model_${message.id}")
+                        )
+                    }
+                    if (elapsedDurationText != null) {
+                        if (resolvedModelLabel != null) {
+                            Text(
+                                text = "•",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                color = PerformanceMetricGray.copy(alpha = 0.7f),
+                                maxLines = 1
+                            )
+                        }
+                        Text(
+                            text = elapsedDurationText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                textDirection = TextDirection.Ltr
+                            ),
+                            color = PerformanceMetricGray,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("assistant_message_duration_${message.id}")
+                        )
+                    }
+                }
+            }
             // Render attachments if present
             if (message.attachments.isNotEmpty()) {
                 MessageAttachmentsView(
@@ -969,20 +1830,21 @@ internal fun ChatMessageItem(
                 )
             }
 
-            // 1. Thinking Box: rendered ONLY for assistant messages when reasoningContent is non-null and non-blank
-            if (!isUser && !message.reasoningContent.isNullOrBlank()) {
+            // 1. Thinking Box: rendered for assistant messages when reasoningContent or toolEvents are present
+            if (!isUser && (!message.reasoningContent.isNullOrBlank() || toolEvents.isNotEmpty())) {
                 ThinkingBox(
-                    reasoningContent = message.reasoningContent,
+                    reasoningContent = message.reasoningContent.orEmpty(),
                     isLive = false,
                     thoughtDurationSeconds = message.thoughtDurationSeconds,
-                    initiallyExpanded = false
+                    initiallyExpanded = false,
+                    toolEvents = toolEvents
                 )
             }
 
             // 2. Main Message Bubble: supports RTL, LaTeX formatting, collapsible long user messages, and long-press actions
-            if (message.content.isNotEmpty()) {
-                val parsedBlocks = remember(message.content) {
-                    MessageParser.parse(message.content)
+            if (effectiveContent.isNotEmpty()) {
+                val parsedBlocks = remember(effectiveContent) {
+                    MessageParser.parse(effectiveContent)
                 }
 
                 Box(
@@ -1004,24 +1866,24 @@ internal fun ChatMessageItem(
                         Modifier.testTag("assistant_message_bubble")
                     }
 
-                    Card(
-                        shape = RoundedCornerShape(
-                            topStart = 16.dp,
-                            topEnd = 16.dp,
-                            bottomStart = if (isUser) 16.dp else 4.dp,
-                            bottomEnd = if (isUser) 4.dp else 16.dp
-                        ),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isUser) RonovaCrimson.copy(alpha = 0.16f) else SmokedCrimsonSlate
-                        ),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isUser) RonovaCrimson.copy(alpha = 0.48f) else CrimsonBorderSubtle
-                        ),
-                        modifier = bubbleModifier
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            if (isUser) {
+                    if (isUser) {
+                        Card(
+                            shape = RoundedCornerShape(
+                                topStart = 16.dp,
+                                topEnd = 16.dp,
+                                bottomStart = 16.dp,
+                                bottomEnd = 4.dp
+                            ),
+                            colors = CardDefaults.cardColors(
+                                containerColor = ElevatedCrimsonSlate
+                            ),
+                            border = BorderStroke(
+                                width = 0.75.dp,
+                                color = CrimsonBorderSubtle
+                            ),
+                            modifier = bubbleModifier
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
                                 val isCollapsible = remember(message.content, parsedBlocks) {
                                     isUserMessageCollapsible(message.content, parsedBlocks)
                                 }
@@ -1085,9 +1947,15 @@ internal fun ChatMessageItem(
                                         }
                                     }
                                 }
-                            } else {
-                                MessageRenderer(blocks = parsedBlocks)
                             }
+                        }
+                    } else {
+                        Column(
+                            modifier = bubbleModifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp, vertical = 2.dp)
+                        ) {
+                            MessageRenderer(blocks = parsedBlocks)
                         }
                     }
 
@@ -1140,7 +2008,10 @@ internal fun ChatMessageItem(
             }
 
             // User Message Failed / Cancelled Status & Retry Action (for latest user message)
-            if (isUser && isLatestUserMessage && !isGenerating &&
+            if (!suppressFailedRetryBanner &&
+                isUser &&
+                isLatestUserMessage &&
+                !isGenerating &&
                 (message.generationStatus == MessageGenerationStatus.FAILED ||
                     message.generationStatus == MessageGenerationStatus.CANCELLED)
             ) {
@@ -1186,86 +2057,148 @@ internal fun ChatMessageItem(
                 }
             }
 
-            // 3. Persistent Assistant Answer History Controls (e.g. ‹ 2 / 3 › + Regenerate)
+            // 3. Persistent Assistant Action Footer (Copy, Answer History Controls ‹ 2 / 3 ›, Regenerate, & Generation Speed t/s)
             if (!isUser) {
                 val answerHistory = message.effectiveAnswerHistory
                 val totalAnswers = answerHistory.size
                 val currentIdx = message.clampedActiveAnswerIndex
+                val showHistoryControls = totalAnswers > 1 || (isLatestAssistantMessage && onRegenerateAnswer != null)
+                val showCopyAction = isCompletedAssistant && effectiveContent.isNotBlank()
 
-                if (totalAnswers > 1 || (isLatestAssistantMessage && onRegenerateAnswer != null)) {
+                if (showCopyAction || showHistoryControls || tokensPerSecondText != null) {
                     val canGoPrev = currentIdx > 0 && !isGenerating
                     val canGoNext = currentIdx < totalAnswers - 1 && !isGenerating
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .padding(top = 2.dp)
-                            .testTag("answer_history_controls_${message.id}")
+                            .testTag("assistant_message_footer_${message.id}")
                     ) {
-                        if (totalAnswers >= 1) {
-                            IconButton(
-                                onClick = {
-                                    if (canGoPrev) {
-                                        onSelectAnswerVersion?.invoke(message.id, currentIdx - 1)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.weight(1f, fill = false)
+                        ) {
+                            if (showCopyAction) {
+                                var justCopied by remember(message.id) { mutableStateOf(false) }
+                                LaunchedEffect(justCopied) {
+                                    if (justCopied) {
+                                        kotlinx.coroutines.delay(1500L)
+                                        justCopied = false
                                     }
-                                },
-                                enabled = canGoPrev,
-                                modifier = Modifier.testTag("answer_history_prev_${message.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                    contentDescription = "Previous answer",
-                                    tint = if (canGoPrev) HorizonFlare else MutedAsh.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val textToCopy = effectiveContent.ifBlank { message.content }
+                                        try {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            clipboard?.setPrimaryClip(ClipData.newPlainText("Ronova AI Response", textToCopy))
+                                        } catch (_: Exception) {}
+                                        justCopied = true
+                                        onCopyMessage?.invoke(message)
+                                    },
+                                    modifier = Modifier.testTag("copy_assistant_message_button_${message.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (justCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                        contentDescription = if (justCopied) "Copied response" else "Copy response",
+                                        tint = if (justCopied) HorizonFlare else MutedAsh,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
 
-                            Text(
-                                text = "${currentIdx + 1} / $totalAnswers",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MutedAsh,
-                                modifier = Modifier
-                                    .padding(horizontal = 2.dp)
-                                    .testTag("answer_history_indicator_${message.id}")
-                            )
+                            if (showHistoryControls) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.testTag("answer_history_controls_${message.id}")
+                                ) {
+                                    if (totalAnswers >= 1) {
+                                        IconButton(
+                                            onClick = {
+                                                if (canGoPrev) {
+                                                    onSelectAnswerVersion?.invoke(message.id, currentIdx - 1)
+                                                }
+                                            },
+                                            enabled = canGoPrev,
+                                            modifier = Modifier.testTag("answer_history_prev_${message.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                                contentDescription = "Previous answer",
+                                                tint = if (canGoPrev) HorizonFlare else MutedAsh.copy(alpha = 0.35f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
 
-                            IconButton(
-                                onClick = {
-                                    if (canGoNext) {
-                                        onSelectAnswerVersion?.invoke(message.id, currentIdx + 1)
+                                        Text(
+                                            text = "${currentIdx + 1} / $totalAnswers",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MutedAsh,
+                                            modifier = Modifier
+                                                .padding(horizontal = 2.dp)
+                                                .testTag("answer_history_indicator_${message.id}")
+                                        )
+
+                                        IconButton(
+                                            onClick = {
+                                                if (canGoNext) {
+                                                    onSelectAnswerVersion?.invoke(message.id, currentIdx + 1)
+                                                }
+                                            },
+                                            enabled = canGoNext,
+                                            modifier = Modifier.testTag("answer_history_next_${message.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = "Next answer",
+                                                tint = if (canGoNext) HorizonFlare else MutedAsh.copy(alpha = 0.35f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
-                                },
-                                enabled = canGoNext,
-                                modifier = Modifier.testTag("answer_history_next_${message.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Next answer",
-                                    tint = if (canGoNext) HorizonFlare else MutedAsh.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(18.dp)
-                                )
+
+                                    if (isLatestAssistantMessage && onRegenerateAnswer != null) {
+                                        IconButton(
+                                            onClick = {
+                                                if (!isGenerating) {
+                                                    onRegenerateAnswer(message.id)
+                                                }
+                                            },
+                                            enabled = !isGenerating,
+                                            modifier = Modifier.testTag("regenerate_answer_button_${message.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = "Regenerate answer",
+                                                tint = if (!isGenerating) HorizonFlare else MutedAsh.copy(alpha = 0.35f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
-                        if (isLatestAssistantMessage && onRegenerateAnswer != null) {
-                            IconButton(
-                                onClick = {
-                                    if (!isGenerating) {
-                                        onRegenerateAnswer(message.id)
-                                    }
-                                },
-                                enabled = !isGenerating,
-                                modifier = Modifier.testTag("regenerate_answer_button_${message.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Regenerate answer",
-                                    tint = if (!isGenerating) HorizonFlare else MutedAsh.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                        if (tokensPerSecondText != null) {
+                            Text(
+                                text = tokensPerSecondText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    textDirection = TextDirection.Ltr
+                                ),
+                                color = PerformanceMetricGray,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .padding(start = 8.dp, end = 2.dp)
+                                    .testTag("assistant_message_tps_${message.id}")
+                            )
                         }
                     }
                 }
@@ -1302,8 +2235,13 @@ private fun AssistantStreamingBubble(
     isReasoningActive: Boolean,
     streamingReasoningContent: String,
     streamingAnswerContent: String,
-    thoughtDurationSeconds: Int?
+    thoughtDurationSeconds: Int?,
+    liveStatusMessage: String? = null,
+    toolEvents: List<RonovaToolEvent> = emptyList()
 ) {
+    val hasLiveStatus = !liveStatusMessage.isNullOrBlank()
+    val hasToolEvents = toolEvents.isNotEmpty()
+    val isToolPending = toolEvents.lastOrNull()?.state?.isNonTerminal == true
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start
@@ -1314,57 +2252,46 @@ private fun AssistantStreamingBubble(
                 .fillMaxWidth(0.95f),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Initial gap spinner before any token arrives
-            if (isWaitingForFirstToken) {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-                    border = BorderStroke(1.dp, CrimsonBorderSubtle)
+            // Initial gap spinner before any token, Miyo status, or ronova_tool event arrives
+            if (isWaitingForFirstToken && streamingReasoningContent.isBlank() && !hasLiveStatus && !hasToolEvents) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        RonovaLoadingIndicator(size = 30.dp)
-                        Text(
-                            text = "Thinking...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
-                        )
-                    }
+                    RonovaLoadingIndicator(size = 24.dp)
+                    Text(
+                        text = "Thinking...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedAsh
+                    )
                 }
             }
 
-            // Dedicated live Thinking Box (appears when reasoning tokens are present)
-            if (streamingReasoningContent.isNotBlank()) {
+            // Dedicated live Thinking Box (collapsed by default with animated step headlines / ronova_tool state)
+            if (streamingReasoningContent.isNotBlank() || hasLiveStatus || hasToolEvents) {
                 ThinkingBox(
                     reasoningContent = streamingReasoningContent,
-                    isLive = isReasoningActive,
+                    isLive = isReasoningActive || hasLiveStatus || isToolPending,
                     thoughtDurationSeconds = thoughtDurationSeconds,
-                    initiallyExpanded = isReasoningActive
+                    initiallyExpanded = false,
+                    liveStatusMessage = liveStatusMessage,
+                    toolEvents = toolEvents
                 )
             }
 
-            // Main answer bubble with live Markdown / Code / Table rendering
+            // Borderless main streaming answer directly on the obsidian canvas
             if (streamingAnswerContent.isNotBlank()) {
-                Card(
-                    shape = RoundedCornerShape(
-                        topStart = 16.dp,
-                        topEnd = 16.dp,
-                        bottomStart = 4.dp,
-                        bottomEnd = 16.dp
-                    ),
-                    colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-                    border = BorderStroke(1.dp, CrimsonBorderSubtle),
-                    modifier = Modifier.testTag("assistant_streaming_bubble")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp, vertical = 2.dp)
+                        .testTag("assistant_streaming_bubble")
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        val parsedBlocks = remember(streamingAnswerContent) {
-                            MessageParser.parse(streamingAnswerContent)
-                        }
-                        MessageRenderer(blocks = parsedBlocks)
+                    val parsedBlocks = remember(streamingAnswerContent) {
+                        MessageParser.parse(streamingAnswerContent)
                     }
+                    MessageRenderer(blocks = parsedBlocks)
                 }
             }
         }
@@ -1393,7 +2320,15 @@ private fun ChatInputBar(
     onAttachmentOpenWithAnotherApp: (Attachment) -> Unit = {},
     onDismissPasteNotice: () -> Unit,
     isGenerating: Boolean,
+    currentProfile: EndpointProfile? = null,
+    activeCategory: String = ProfileCategory.ASTRA,
+    ronovaServerState: RonovaServerState = RonovaServerState(),
+    isRonovaServerActive: Boolean = false,
+    selectedReasoningMode: ReasoningMode = ReasoningMode.AUTO,
+    effectiveReasoningMode: ReasoningMode = ReasoningMode.HIGH,
+    onOpenModelPicker: () -> Unit = {},
     loadImageBytes: (suspend (String) -> ByteArray?)? = null,
+    uploadedRefIdsByAttachmentId: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     var isComposerExpanded by remember { mutableStateOf(false) }
@@ -1404,7 +2339,7 @@ private fun ChatInputBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -1423,8 +2358,7 @@ private fun ChatInputBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(RonovaCrimson.copy(alpha = 0.16f))
-                        .border(1.dp, RonovaCrimson.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
+                        .background(RonovaCrimson.copy(alpha = 0.14f))
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                         .testTag("editing_message_banner"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1473,8 +2407,7 @@ private fun ChatInputBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(ElevatedCrimsonSlate)
-                            .border(1.dp, RonovaCrimson.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .background(SubtleTonalFill)
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1519,6 +2452,7 @@ private fun ChatInputBar(
                     attachments.forEach { att ->
                         AttachmentPreviewChip(
                             attachment = att,
+                            serverRefId = att.serverRefId ?: uploadedRefIdsByAttachmentId[att.id],
                             onRemove = { onRemoveAttachment(att.id) },
                             onClick = { onAttachmentClick(att) },
                             onOpenWithAnotherApp = { onAttachmentOpenWithAnotherApp(att) },
@@ -1528,38 +2462,23 @@ private fun ChatInputBar(
                 }
             }
 
-            // Floating Rounded Pill Composer
+            // Floating 2-Row Rounded Pill Composer (Matte Dark + 1.dp crimson border when focused)
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
                 border = BorderStroke(
-                    width = 1.dp,
+                    width = if (isComposerFocused) 1.dp else 0.75.dp,
                     color = if (isComposerFocused) RonovaCrimson else CrimsonBorderSubtle
                 ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    // Left: (+) Multimodal Attachment Button (48.dp touch target)
-                    IconButton(
-                        onClick = onAttachClick,
-                        enabled = !isGenerating,
-                        modifier = Modifier.testTag("attach_file_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Attach Files or Photos",
-                            tint = if (isGenerating) MutedAsh.copy(alpha = 0.4f) else PaleSilverIvory,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    // Center: Clean pill-native TextField
+                    // Row 1: Full-width TextField
                     TextField(
                         value = inputText,
                         onValueChange = onInputChanged,
@@ -1573,7 +2492,8 @@ private fun ChatInputBar(
                             )
                         },
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
                             .onFocusChanged { isComposerFocused = it.isFocused }
                             .testTag("chat_input_field"),
                         maxLines = if (isComposerExpanded) 16 else 4,
@@ -1609,60 +2529,141 @@ private fun ChatInputBar(
                         )
                     )
 
-                    // Right: Subtle Microphone placeholder (upcoming STT / SoundModel)
-                    IconButton(
-                        onClick = onVoicePlaceholderClick,
-                        enabled = !isGenerating,
-                        modifier = Modifier.testTag("voice_input_placeholder_button")
+                    // Row 2: Action Toolbar (+ Attach, Think On/Off Toggle, Mic, Send/Stop)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Mic,
-                            contentDescription = "Voice Input (Coming Soon)",
-                            tint = MutedAsh,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    // Far Right: Circular RonovaCrimson Send / Stop Button (48.dp touch target)
-                    if (isGenerating) {
-                        FilledIconButton(
-                            onClick = onCancel,
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = RonovaCrimson,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .padding(3.dp)
-                                .testTag("cancel_generation_button")
+                        // Left: (+) Multimodal Attachment Button (48.dp touch target)
+                        IconButton(
+                            onClick = onAttachClick,
+                            enabled = !isGenerating,
+                            modifier = Modifier.testTag("attach_file_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Stop,
-                                contentDescription = "Cancel Generation",
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Attach Files or Photos",
+                                tint = if (isGenerating) MutedAsh.copy(alpha = 0.4f) else PaleSilverIvory,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        // Compact borderless Tier + Effort Switcher Pill (48.dp touch target)
+                        val tierPillLabel = resolveActiveTierLabel(
+                            currentProfile = currentProfile,
+                            activeCategory = activeCategory,
+                            ronovaServerState = ronovaServerState,
+                            isRonovaServerActive = isRonovaServerActive
+                        )
+                        val reasoningLevelLabel = if (selectedReasoningMode == ReasoningMode.AUTO) {
+                            effectiveReasoningMode.chipLabel
+                        } else {
+                            selectedReasoningMode.chipLabel
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 4.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clickable(enabled = !isGenerating) {
+                                        onOpenModelPicker()
+                                    }
+                                    .padding(horizontal = 2.dp)
+                                    .testTag("composer_model_switcher_pill"),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(ElevatedCrimsonSlate.copy(alpha = 0.65f))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "$tierPillLabel • $reasoningLevelLabel",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = PaleSilverIvory.copy(alpha = 0.86f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Tier and effort: $tierPillLabel, $reasoningLevelLabel",
+                                        tint = MutedAsh,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Right: Subtle Microphone placeholder (upcoming STT / SoundModel)
+                        IconButton(
+                            onClick = onVoicePlaceholderClick,
+                            enabled = !isGenerating,
+                            modifier = Modifier.testTag("voice_input_placeholder_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = "Voice Input (Coming Soon)",
+                                tint = MutedAsh,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                    } else {
-                        val canSend = inputText.isNotBlank() || attachments.isNotEmpty()
-                        FilledIconButton(
-                            onClick = onSend,
-                            enabled = canSend,
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = RonovaCrimson,
-                                disabledContainerColor = ElevatedCrimsonSlate,
-                                contentColor = Color.White,
-                                disabledContentColor = MutedAsh
-                            ),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .padding(3.dp)
-                                .testTag("send_message_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send Message",
-                                modifier = Modifier.size(19.dp)
-                            )
+
+                        // Far Right: Crisp Matte/Crimson Send / Stop Button (48.dp touch target)
+                        if (isGenerating) {
+                            FilledIconButton(
+                                onClick = onCancel,
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = ElevatedCrimsonSlate,
+                                    contentColor = HorizonFlare
+                                ),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .padding(3.dp)
+                                    .border(1.dp, RonovaCrimson, CircleShape)
+                                    .testTag("cancel_generation_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Stop,
+                                    contentDescription = "Cancel Generation",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            val canSend = inputText.isNotBlank() || attachments.isNotEmpty()
+                            FilledIconButton(
+                                onClick = onSend,
+                                enabled = canSend,
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = ElevatedCrimsonSlate,
+                                    disabledContainerColor = ElevatedCrimsonSlate.copy(alpha = 0.65f),
+                                    contentColor = PaleSilverIvory,
+                                    disabledContentColor = MutedAsh
+                                ),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .padding(3.dp)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (canSend) RonovaCrimson else CrimsonBorderSubtle,
+                                        shape = CircleShape
+                                    )
+                                    .testTag("send_message_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send Message",
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1675,6 +2676,7 @@ private fun ChatInputBar(
 @Composable
 private fun AttachmentPreviewChip(
     attachment: Attachment,
+    serverRefId: String? = attachment.serverRefId,
     onRemove: () -> Unit,
     onClick: () -> Unit = {},
     onOpenWithAnotherApp: () -> Unit = {},
@@ -1716,8 +2718,8 @@ private fun AttachmentPreviewChip(
 
         Card(
             shape = RoundedCornerShape(10.dp),
-            colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-            border = BorderStroke(1.dp, CrimsonBorderSubtle),
+            colors = CardDefaults.cardColors(containerColor = SubtleTonalFill),
+            border = null,
             modifier = chipModifier
         ) {
             Row(
@@ -1761,12 +2763,17 @@ private fun AttachmentPreviewChip(
                         maxLines = 1,
                         modifier = Modifier.widthIn(max = 120.dp)
                     )
-                    val meta = if (attachment.lineCount != null) "${attachment.lineCount} lines" else "${(attachment.sizeBytes / 1024).coerceAtLeast(1)} KB"
+                    val sizeOrLines = if (attachment.lineCount != null) {
+                        "${attachment.lineCount} lines"
+                    } else {
+                        "${(attachment.sizeBytes / 1024).coerceAtLeast(1)} KB"
+                    }
+                    val meta = if (!serverRefId.isNullOrBlank()) "$sizeOrLines • $serverRefId" else sizeOrLines
                     Text(
                         text = meta,
                         style = MaterialTheme.typography.bodySmall,
                         fontSize = 9.sp,
-                        color = MutedAsh
+                        color = if (!serverRefId.isNullOrBlank()) HorizonFlare else MutedAsh
                     )
                 }
 
@@ -1826,7 +2833,7 @@ private fun AttachmentBottomSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = "Add Attachments",
@@ -1840,10 +2847,8 @@ private fun AttachmentBottomSheet(
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(ElevatedCrimsonSlate)
-                    .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp))
                     .clickable(onClick = onPickImage)
-                    .padding(vertical = 10.dp, horizontal = 14.dp),
+                    .padding(vertical = 10.dp, horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -1851,7 +2856,7 @@ private fun AttachmentBottomSheet(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(RonovaCrimson.copy(alpha = 0.16f)),
+                        .background(RonovaCrimson.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(imageVector = Icons.Default.Image, contentDescription = null, tint = HorizonFlare)
@@ -1862,15 +2867,15 @@ private fun AttachmentBottomSheet(
                 }
             }
 
+            HorizontalDivider(thickness = 0.5.dp, color = HairlineDividerColor)
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(ElevatedCrimsonSlate)
-                    .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp))
                     .clickable(onClick = onPickDocument)
-                    .padding(vertical = 10.dp, horizontal = 14.dp),
+                    .padding(vertical = 10.dp, horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -1878,7 +2883,7 @@ private fun AttachmentBottomSheet(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(RonovaCrimson.copy(alpha = 0.16f)),
+                        .background(RonovaCrimson.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(imageVector = Icons.Default.Description, contentDescription = null, tint = HorizonFlare)
@@ -1889,7 +2894,7 @@ private fun AttachmentBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }

@@ -2,6 +2,9 @@ package com.example.domain.ronova
 
 import com.example.data.model.ProfileCategory
 import com.example.domain.error.NetworkErrorMapper
+import com.example.domain.safety.SafetyJsonParser
+import com.example.domain.safety.SafetyMode
+import com.example.domain.safety.SafetyStatusResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -9,8 +12,11 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+class SafetyPinException(message: String) : IOException(message)
 
 data class CatalogEntry(
     val name: String,
@@ -20,6 +26,8 @@ data class CatalogEntry(
 data class RonovaServerCatalog(
     val controllerPort: Int = 0,
     val portModel: Int = 0,
+    val contextSize: Int = DEFAULT_CONTEXT_SIZE,
+    val modelContextSizes: Map<String, Int> = emptyMap(),
     val llmEngines: List<CatalogEntry> = emptyList(),
     val llmModels: List<CatalogEntry> = emptyList(),
     val imageEngines: List<CatalogEntry> = emptyList(),
@@ -31,7 +39,22 @@ data class RonovaServerCatalog(
     val sttModels: List<CatalogEntry> = emptyList(),
     val musicEngines: List<CatalogEntry> = emptyList(),
     val musicModels: List<CatalogEntry> = emptyList()
-)
+) {
+    fun contextSizeForModel(modelName: String): Int {
+        val cleanName = modelName.trim()
+        if (cleanName.isNotEmpty()) {
+            modelContextSizes[cleanName]?.takeIf { it > 0 }?.let { return it }
+            modelContextSizes.entries.firstOrNull {
+                it.key.equals(cleanName, ignoreCase = true)
+            }?.value?.takeIf { it > 0 }?.let { return it }
+        }
+        return contextSize.takeIf { it > 0 } ?: DEFAULT_CONTEXT_SIZE
+    }
+
+    companion object {
+        const val DEFAULT_CONTEXT_SIZE = 120_000
+    }
+}
 
 data class RonovaUserSelection(
     val flash: String = AUTO,
@@ -51,7 +74,11 @@ data class RonovaUserSelection(
 class RonovaServerClient(
     private val client: OkHttpClient = defaultClient
 ) {
-    suspend fun fetchSettingTxt(baseUrl: String): Result<RonovaServerCatalog> = withContext(Dispatchers.IO) {
+    suspend fun fetchSettingTxt(
+        baseUrl: String,
+        username: String = "",
+        pin: String = ""
+    ): Result<RonovaServerCatalog> = withContext(Dispatchers.IO) {
         val normalizedBase = normalizeServerBaseUrl(baseUrl)
         if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
             return@withContext Result.failure(
@@ -63,12 +90,16 @@ class RonovaServerClient(
         val request = Request.Builder()
             .url(targetUrl)
             .header("Accept", "text/plain")
+            .applyRonovaIdentityHeaders(username, pin)
             .get()
             .build()
 
         try {
             client.newCall(request).execute().use { response ->
                 val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(INVALID_CREDENTIALS_MESSAGE))
+                }
                 if (!response.isSuccessful) {
                     val msg = NetworkErrorMapper.mapHttpError(
                         code = response.code,
@@ -92,7 +123,9 @@ class RonovaServerClient(
 
     suspend fun pushSettingUsTxt(
         baseUrl: String,
-        selection: RonovaUserSelection
+        selection: RonovaUserSelection,
+        username: String = "",
+        pin: String = ""
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val normalizedBase = normalizeServerBaseUrl(baseUrl)
         if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
@@ -106,11 +139,15 @@ class RonovaServerClient(
         val request = Request.Builder()
             .url(targetUrl)
             .header("Accept", "text/plain")
+            .applyRonovaIdentityHeaders(username, pin)
             .post(payload.toRequestBody(TEXT_PLAIN_MEDIA_TYPE))
             .build()
 
         try {
             client.newCall(request).execute().use { response ->
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(INVALID_CREDENTIALS_MESSAGE))
+                }
                 if (!response.isSuccessful) {
                     val errorBody = response.body?.string()
                     val msg = NetworkErrorMapper.mapHttpError(
@@ -128,7 +165,268 @@ class RonovaServerClient(
         }
     }
 
+    suspend fun postChatMeta(
+        baseUrl: String,
+        chatId: String,
+        title: String,
+        workspace: String,
+        excludeFromMemory: Boolean,
+        pinnedNote: String,
+        username: String = "",
+        pin: String = ""
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val normalizedBase = normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        if (chatId.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("chat_id cannot be blank"))
+        }
+
+        val targetUrl = "$normalizedBase/api/v1/memory/chat-meta"
+        val jsonPayload = JSONObject().apply {
+            put("chat_id", chatId)
+            put("title", title)
+            put("workspace", workspace)
+            put("exclude_from_memory", excludeFromMemory)
+            put("pinned_note", pinnedNote)
+        }.toString()
+
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .post(jsonPayload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    val errorBody = response.body?.string()
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/v1/memory/chat-meta",
+                        responseBody = errorBody
+                    )
+                    return@withContext Result.failure(IOException(msg))
+                }
+                Result.success(Unit)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun fetchSafetyStatus(
+        baseUrl: String,
+        username: String = "",
+        pin: String = ""
+    ): Result<SafetyStatusResponse> = withContext(Dispatchers.IO) {
+        val normalizedBase = normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val targetUrl = "$normalizedBase/api/safety/status"
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .get()
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/safety/status",
+                        responseBody = bodyString
+                    )
+                    return@withContext Result.failure(IOException(msg))
+                }
+                val parsed = bodyString?.let { SafetyJsonParser.parseStatusResponse(it) }
+                    ?: return@withContext Result.failure(
+                        IOException("Invalid safety status payload from $targetUrl")
+                    )
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun setSafetyPin(
+        baseUrl: String,
+        safetyPin: String,
+        currentSafetyPin: String? = null,
+        username: String = "",
+        pin: String = ""
+    ): Result<SafetyStatusResponse> = withContext(Dispatchers.IO) {
+        val normalizedBase = normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val cleanNewPin = safetyPin.trim()
+        if (cleanNewPin.length !in 4..6 || !cleanNewPin.all { it.isDigit() }) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Safety PIN must be 4 to 6 digits.")
+            )
+        }
+
+        val targetUrl = "$normalizedBase/api/safety/pin"
+        val jsonPayload = JSONObject().apply {
+            put("new_pin", cleanNewPin)
+            val cleanCurrent = currentSafetyPin?.trim().orEmpty()
+            if (cleanCurrent.isNotEmpty()) {
+                put("current_pin", cleanCurrent)
+            }
+        }.toString()
+
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .post(jsonPayload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (!response.isSuccessful) {
+                    val serverDetail = SafetyJsonParser.parseErrorDetail(bodyString)
+                    if (response.code in listOf(400, 401, 403, 422)) {
+                        val fallback = if (response.code == 401 || response.code == 403) {
+                            "Incorrect current Safety PIN."
+                        } else {
+                            "Unable to update Safety PIN."
+                        }
+                        val friendlyMsg = SafetyJsonParser.sanitizeUserSafetyError(serverDetail, fallback)
+                        return@withContext Result.failure(SafetyPinException(friendlyMsg))
+                    }
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/safety/pin",
+                        responseBody = bodyString
+                    )
+                    return@withContext Result.failure(IOException(msg))
+                }
+                val parsed = bodyString?.let { SafetyJsonParser.parseStatusResponse(it) }
+                    ?: SafetyStatusResponse(mode = SafetyMode.STANDARD, hasPin = true, selfSafety = true)
+                val refreshed = fetchSafetyStatus(
+                    baseUrl = normalizedBase,
+                    username = username,
+                    pin = pin
+                ).getOrNull()
+                val finalStatus = (refreshed ?: parsed).copy(hasPin = true)
+                Result.success(finalStatus)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun setSafetyMode(
+        baseUrl: String,
+        mode: SafetyMode,
+        safetyPin: String? = null,
+        username: String = "",
+        pin: String = ""
+    ): Result<SafetyStatusResponse> = withContext(Dispatchers.IO) {
+        val normalizedBase = normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val targetUrl = "$normalizedBase/api/safety/mode"
+        val jsonPayload = JSONObject().apply {
+            put("mode", mode.wireValue)
+            val cleanSafetyPin = safetyPin?.trim().orEmpty()
+            if (cleanSafetyPin.isNotEmpty() && mode != SafetyMode.KIDS) {
+                put("pin", cleanSafetyPin)
+            }
+        }.toString()
+
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .post(jsonPayload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (!response.isSuccessful) {
+                    val serverDetail = SafetyJsonParser.parseErrorDetail(bodyString)
+                    if (response.code in listOf(400, 401, 403, 422)) {
+                        val fallback = if (response.code == 401 || response.code == 403) {
+                            "Incorrect Safety PIN. Please try again."
+                        } else {
+                            "Unable to change safety mode."
+                        }
+                        val friendlyMsg = SafetyJsonParser.sanitizeUserSafetyError(serverDetail, fallback)
+                        return@withContext Result.failure(SafetyPinException(friendlyMsg))
+                    }
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/safety/mode",
+                        responseBody = bodyString
+                    )
+                    return@withContext Result.failure(IOException(msg))
+                }
+                val parsed = bodyString?.let { SafetyJsonParser.parseStatusResponse(it) }
+                    ?: SafetyStatusResponse(mode = mode, hasPin = !safetyPin.isNullOrBlank(), selfSafety = true)
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    private fun Request.Builder.applyRonovaIdentityHeaders(
+        username: String,
+        pin: String
+    ): Request.Builder {
+        val cleanUser = sanitizeUsername(username)
+        val cleanPin = sanitizePin(pin)
+        if (cleanUser.isNotEmpty()) {
+            header(HEADER_RONOVA_USER, cleanUser)
+        }
+        if (cleanPin.isNotEmpty()) {
+            header(HEADER_RONOVA_PIN, cleanPin)
+        }
+        return this
+    }
+
     companion object {
+        const val HEADER_RONOVA_USER = "X-Ronova-User"
+        const val HEADER_RONOVA_PIN = "X-Ronova-Pin"
+        const val HEADER_CHAT_ID = "X-Ronova-Chat-Id"
+        const val HEADER_CHAT_TITLE = "X-Ronova-Chat-Title"
+        const val HEADER_WORKSPACE = "X-Ronova-Workspace"
+        const val HEADER_WORKSPACE_ID = "X-Ronova-Workspace-Id"
+        const val INVALID_CREDENTIALS_MESSAGE = "Invalid Username or PIN for this Ronova Server"
+        const val MAX_USERNAME_LENGTH = 32
+        const val MAX_PIN_LENGTH = 32
+
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -136,6 +434,38 @@ class RonovaServerClient(
             .build()
 
         private val TEXT_PLAIN_MEDIA_TYPE = "text/plain; charset=utf-8".toMediaType()
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun encodeHeaderValue(raw: String): String {
+            val singleLine = raw.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim()
+            if (singleLine.isEmpty()) return ""
+            val sb = StringBuilder(singleLine.length)
+            for (ch in singleLine) {
+                val code = ch.code
+                if (code in 0x20..0x7E) {
+                    sb.append(ch)
+                } else {
+                    val bytes = ch.toString().toByteArray(Charsets.UTF_8)
+                    for (b in bytes) {
+                        sb.append('%')
+                        val hex = (b.toInt() and 0xFF).toString(16).uppercase()
+                        if (hex.length == 1) sb.append('0')
+                        sb.append(hex)
+                    }
+                }
+            }
+            return sb.toString()
+        }
+
+        fun sanitizeUsername(raw: String): String {
+            return raw.filter { ch ->
+                (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '_' || ch == '-'
+            }.take(MAX_USERNAME_LENGTH)
+        }
+
+        fun sanitizePin(raw: String): String {
+            return raw.trim().take(MAX_PIN_LENGTH)
+        }
 
         fun normalizeServerBaseUrl(rawUrl: String): String {
             var cleaned = rawUrl.trim().trimEnd('/')
@@ -179,6 +509,8 @@ class RonovaServerClient(
         fun parseSettingTxt(raw: String): RonovaServerCatalog {
             var controllerPort = 0
             var portModel = 0
+            var contextSize = RonovaServerCatalog.DEFAULT_CONTEXT_SIZE
+            val modelContextSizes = linkedMapOf<String, Int>()
             val llmEngines = mutableListOf<CatalogEntry>()
             val llmModels = mutableListOf<CatalogEntry>()
             val imageEngines = mutableListOf<CatalogEntry>()
@@ -195,25 +527,39 @@ class RonovaServerClient(
 
             for (rawLine in raw.lineSequence()) {
                 val line = rawLine.trim()
-                if (line.isEmpty()) continue
+                if (line.isEmpty() || line.startsWith("#") || line.startsWith(";")) continue
 
                 if (line.startsWith("[") && line.endsWith("]") && line.length >= 2) {
                     currentSection = line.substring(1, line.length - 1).trim().uppercase()
                     continue
                 }
 
-                when (currentSection) {
-                    "SERVER" -> {
-                        val eqIdx = line.indexOf('=')
-                        if (eqIdx > 0) {
-                            val key = line.substring(0, eqIdx).trim().lowercase()
-                            val value = line.substring(eqIdx + 1).trim()
-                            when (key) {
-                                "controller_port" -> value.toIntOrNull()?.let { controllerPort = it }
-                                "port_model" -> value.toIntOrNull()?.let { portModel = it }
-                            }
-                        }
+                if (currentSection == "MODEL_CONTEXTS") {
+                    parseModelContextLine(line)?.let { (modelName, ctxLimit) ->
+                        modelContextSizes[modelName] = ctxLimit
                     }
+                    continue
+                }
+
+                // Support context_size in [SERVER], [CONTEXT], [SETTINGS], or top-level key=value
+                val eqIdx = line.indexOf('=')
+                if (eqIdx > 0) {
+                    val key = line.substring(0, eqIdx).trim().lowercase()
+                    val value = line.substring(eqIdx + 1).trim()
+                    if (key == "context_size") {
+                        value.toIntOrNull()?.takeIf { it > 0 }?.let { contextSize = it }
+                        continue
+                    }
+                    if (currentSection == "SERVER") {
+                        when (key) {
+                            "controller_port" -> value.toIntOrNull()?.let { controllerPort = it }
+                            "port_model" -> value.toIntOrNull()?.let { portModel = it }
+                        }
+                        continue
+                    }
+                }
+
+                when (currentSection) {
                     "LLM_ENGINES" -> parseCatalogLine(line)?.let(llmEngines::add)
                     "LLM_MODELS" -> parseCatalogLine(line)?.let(llmModels::add)
                     "IMAGE_ENGINES" -> parseCatalogLine(line)?.let(imageEngines::add)
@@ -231,6 +577,8 @@ class RonovaServerClient(
             return RonovaServerCatalog(
                 controllerPort = controllerPort,
                 portModel = portModel,
+                contextSize = contextSize,
+                modelContextSizes = modelContextSizes.toMap(),
                 llmEngines = llmEngines,
                 llmModels = llmModels,
                 imageEngines = imageEngines,
@@ -243,6 +591,19 @@ class RonovaServerClient(
                 musicEngines = musicEngines,
                 musicModels = musicModels
             )
+        }
+
+        private fun parseModelContextLine(line: String): Pair<String, Int>? {
+            val separatorIdx = when {
+                line.contains('=') -> line.indexOf('=')
+                line.contains('|') -> line.indexOf('|')
+                else -> -1
+            }
+            if (separatorIdx <= 0) return null
+            val modelName = line.substring(0, separatorIdx).trim()
+            val ctxSize = line.substring(separatorIdx + 1).trim().toIntOrNull()?.takeIf { it > 0 } ?: return null
+            if (modelName.isEmpty()) return null
+            return modelName to ctxSize
         }
 
         private fun parseCatalogLine(line: String): CatalogEntry? {

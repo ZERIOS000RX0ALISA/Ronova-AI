@@ -3,4 +3,10 @@
     <cache-path
         name="shared_attachments"
         path="shared_attachments/" />
+    <cache-path
+        name="exported_chats"
+        path="exported_chats/" />
+    <cache-path
+        name="studio_share"
+        path="studio_share/" />
 </paths>

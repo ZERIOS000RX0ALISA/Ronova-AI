@@ -1,5 +1,8 @@
 package com.example.data.model
 
+import com.example.domain.collam.CollamProposal
+import com.example.domain.ronova.RonovaToolEvent
+import com.example.domain.safety.SafetyEvent
 import java.util.UUID
 
 /**
@@ -133,7 +136,8 @@ data class Attachment(
     val extractedText: String? = null,
     val isImage: Boolean = mimeType.startsWith("image/"),
     val lineCount: Int? = null,
-    val isEncoding: Boolean = false
+    val isEncoding: Boolean = false,
+    val serverRefId: String? = null
 )
 
 /**
@@ -146,6 +150,92 @@ data class UnifiedMessage(
 )
 
 /**
+ * Multi-level reasoning / thinking intensity modes.
+ */
+enum class ReasoningMode(
+    val code: String,
+    val chipLabel: String,
+    val displayName: String,
+    val effort: String?,
+    val budgetTokens: Int?,
+    val enableThinking: Boolean,
+    val subtitle: String
+) {
+    AUTO(
+        code = "auto",
+        chipLabel = "Auto",
+        displayName = "Auto",
+        effort = null,
+        budgetTokens = null,
+        enableThinking = true,
+        subtitle = "Flash: Off • Think: Med • Astra: High"
+    ),
+    OFF(
+        code = "off",
+        chipLabel = "Off",
+        displayName = "Off",
+        effort = "none",
+        budgetTokens = 0,
+        enableThinking = false,
+        subtitle = "Direct response (no thinking)"
+    ),
+    LOW(
+        code = "low",
+        chipLabel = "Low",
+        displayName = "Low",
+        effort = "low",
+        budgetTokens = 512,
+        enableThinking = true,
+        subtitle = "Light reasoning • 512 tokens"
+    ),
+    MEDIUM(
+        code = "medium",
+        chipLabel = "Med",
+        displayName = "Medium",
+        effort = "medium",
+        budgetTokens = 2048,
+        enableThinking = true,
+        subtitle = "Balanced reasoning • 2048 tokens"
+    ),
+    HIGH(
+        code = "high",
+        chipLabel = "High",
+        displayName = "High",
+        effort = "high",
+        budgetTokens = 8192,
+        enableThinking = true,
+        subtitle = "Deep reasoning • 8192 tokens"
+    ),
+    XHIGH(
+        code = "xhigh",
+        chipLabel = "XHigh",
+        displayName = "XHigh",
+        effort = "high",
+        budgetTokens = -1,
+        enableThinking = true,
+        subtitle = "Maximum unconstrained thinking"
+    );
+
+    companion object {
+        fun fromCode(code: String?): ReasoningMode {
+            return entries.firstOrNull {
+                it.code.equals(code, ignoreCase = true) || it.name.equals(code, ignoreCase = true)
+            } ?: AUTO
+        }
+
+        fun resolveEffectiveForTier(mode: ReasoningMode, category: String): ReasoningMode {
+            if (mode != AUTO) return mode
+            return when (category.lowercase()) {
+                ProfileCategory.FLASH -> OFF
+                ProfileCategory.SYSTEM -> MEDIUM
+                ProfileCategory.ASTRA -> HIGH
+                else -> MEDIUM
+            }
+        }
+    }
+}
+
+/**
  * Unified Chat Request
  */
 data class UnifiedChatRequest(
@@ -155,7 +245,20 @@ data class UnifiedChatRequest(
     val maxTokens: Int? = null,
     val thinkingEnabled: Boolean = false,
     val thinkingBudget: Int? = null,
-    val attachments: List<Attachment> = emptyList()
+    val attachments: List<Attachment> = emptyList(),
+    val isRonovaServer: Boolean = false,
+    val reasoningMode: ReasoningMode? = null,
+    val ronovaChatId: String? = null,
+    val ronovaChatTitle: String? = null,
+    val ronovaWorkspace: String? = null,
+    val ronovaWorkspaceId: String? = null,
+    val ronovaWorkspaceSystemPrompt: String? = null,
+    val ronovaStrictMemoryIsolation: Boolean? = null,
+    val ronovaMaxTurns: Int? = null,
+    val ronovaMiyoEnabled: Boolean? = null,
+    val ronovaExcludeMemory: Boolean? = null,
+    val ronovaPinnedNote: String? = null,
+    val ronovaCollamRefIds: List<String> = emptyList()
 )
 
 /**
@@ -169,6 +272,17 @@ data class UnifiedChatResponse(
 )
 
 /**
+ * Token usage and speed telemetry parsed from streaming SSE responses
+ */
+data class StreamUsageMetrics(
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val totalTokens: Int = 0,
+    val promptPerSecond: Double? = null,
+    val predictedPerSecond: Double? = null
+)
+
+/**
  * Streaming token chunk
  */
 data class StreamChunk(
@@ -176,7 +290,13 @@ data class StreamChunk(
     val reasoningContent: String? = null,
     val isFinished: Boolean = false,
     val finishReason: String? = null,
-    val rawData: String? = null
+    val rawData: String? = null,
+    val usageMetrics: StreamUsageMetrics? = null,
+    val statusMessage: String? = null,
+    val toolEvent: RonovaToolEvent? = null,
+    val isHeartbeat: Boolean = false,
+    val collamProposal: CollamProposal? = null,
+    val safetyEvent: SafetyEvent? = null
 ) {
     val contentDelta: String? get() = text.takeIf { it.isNotEmpty() }
     val reasoningDelta: String? get() = reasoningContent
@@ -236,6 +356,7 @@ data class AnswerVersion(
     val content: String,
     val reasoningContent: String? = null,
     val thoughtDurationSeconds: Int? = null,
+    val modelName: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -257,7 +378,8 @@ data class Message(
     val answerHistory: List<AnswerVersion> = emptyList(),
     val activeAnswerIndex: Int = 0,
     val parentUserMessageId: String? = null,
-    val generationStatus: String = MessageGenerationStatus.COMPLETED
+    val generationStatus: String = MessageGenerationStatus.COMPLETED,
+    val modelName: String? = null
 ) {
     /**
      * Returns non-empty question versions, synthesizing a default entry for legacy messages if needed.

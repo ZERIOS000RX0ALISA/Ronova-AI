@@ -3,22 +3,124 @@ package com.example.domain.ronova
 import android.content.Context
 import android.content.SharedPreferences
 import com.example.data.model.EndpointProfile
+import com.example.data.model.ReasoningMode
+import com.example.data.model.StreamUsageMetrics
+import com.example.data.security.KeystoreSecurityHelper
+import com.example.domain.collam.CollamJsonParser
+import com.example.domain.collam.CollamProposal
+import com.example.domain.collam.StudioImageItem
+import com.example.domain.safety.SafetyMode
+import com.example.domain.safety.SafetyStatusResponse
+import com.example.domain.workspaces.WorkspaceJsonParser
+import com.example.domain.workspaces.WorkspaceMetadata
+import com.example.domain.workspaces.WorkspaceSourceItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class RonovaUsageTelemetry(
+    val contextSizeLimit: Int = RonovaServerCatalog.DEFAULT_CONTEXT_SIZE,
+    val lastPromptTokens: Int = 0,
+    val lastCompletionTokens: Int = 0,
+    val lastTotalTokens: Int = 0,
+    val lastPredictedTokensPerSecond: Double = 0.0,
+    val lastPromptTokensPerSecond: Double = 0.0,
+    val cumulativePromptTokens: Long = 0L,
+    val cumulativeCompletionTokens: Long = 0L,
+    val totalTurnsRecorded: Int = 0,
+    val lastUpdatedMs: Long = 0L
+) {
+    val contextUsedTokens: Int
+        get() = if (lastTotalTokens > 0) lastTotalTokens else (lastPromptTokens + lastCompletionTokens)
+}
+
+data class ChatMemorySettings(
+    val excludeFromMemory: Boolean = false,
+    val pinnedNote: String = ""
+)
+
 data class RonovaServerState(
     val serverBaseUrl: String = "",
     val isConnected: Boolean = false,
     val catalog: RonovaServerCatalog? = null,
     val selection: RonovaUserSelection = RonovaUserSelection(),
+    val isOnboarded: Boolean = false,
+    val username: String = "",
+    val pin: String = "",
+    val age: String = "",
+    val email: String = "",
+    val avatarIndex: Int = 0,
+    val personaTraits: Set<String> = DEFAULT_PERSONA_TRAITS,
+    val pinnedConversationIds: Set<String> = emptySet(),
+    val generationTemperature: Float = 0.7f,
+    val autoTierReasoningDefaults: Boolean = true,
+    val defaultReasoningMode: ReasoningMode = ReasoningMode.AUTO,
+    val contextWindowTurns: Int = DEFAULT_CONTEXT_WINDOW_TURNS,
+    val miyoEnabled: Boolean = true,
+    val chatMemorySettings: Map<String, ChatMemorySettings> = emptyMap(),
+    val usageTelemetry: RonovaUsageTelemetry = RonovaUsageTelemetry(),
+    val perModelTelemetry: Map<String, RonovaUsageTelemetry> = emptyMap(),
+    val lastActiveModelName: String = "",
+    val messageToolEvents: Map<String, List<RonovaToolEvent>> = emptyMap(),
+    val messageCollamProposals: Map<String, CollamProposal> = emptyMap(),
+    val messageCollamResults: Map<String, List<StudioImageItem>> = emptyMap(),
+    val messagePerformanceMetrics: Map<String, MessagePerformanceMetrics> = emptyMap(),
     val endpointProfileId: String = DEFAULT_RONOVA_ENDPOINT_ID,
-    val lastSyncedAtMs: Long = 0L
+    val lastSyncedAtMs: Long = 0L,
+    val safetyMode: SafetyMode = SafetyMode.STANDARD,
+    val hasSafetyPin: Boolean = false,
+    val selfSafetyActive: Boolean = true,
+    val isSafetySynced: Boolean = false,
+    val activeWorkspaceId: String = "",
+    val workspaceMetadataById: Map<String, WorkspaceMetadata> = emptyMap(),
+    val workspaceSourcesById: Map<String, List<WorkspaceSourceItem>> = emptyMap()
 ) {
+    fun telemetryForModel(modelName: String): RonovaUsageTelemetry {
+        val clean = modelName.trim()
+        if (clean.isEmpty()) return usageTelemetry
+        perModelTelemetry[clean]?.let { return it }
+        perModelTelemetry.entries.firstOrNull { it.key.equals(clean, ignoreCase = true) }?.value?.let { return it }
+        val fallbackLimit = catalog?.contextSizeForModel(clean) ?: RonovaServerCatalog.DEFAULT_CONTEXT_SIZE
+        return RonovaUsageTelemetry(contextSizeLimit = fallbackLimit)
+    }
+
+    fun memorySettingsForChat(conversationId: String): ChatMemorySettings {
+        if (conversationId.isBlank()) return ChatMemorySettings()
+        return chatMemorySettings[conversationId] ?: ChatMemorySettings()
+    }
+
+    fun toolEventsForMessage(messageId: String): List<RonovaToolEvent> {
+        if (messageId.isBlank()) return emptyList()
+        return messageToolEvents[messageId].orEmpty()
+    }
+
+    fun collamProposalForMessage(messageId: String): CollamProposal? {
+        if (messageId.isBlank()) return null
+        return messageCollamProposals[messageId]
+    }
+
+    fun collamResultsForMessage(messageId: String): List<StudioImageItem> {
+        if (messageId.isBlank()) return emptyList()
+        return messageCollamResults[messageId].orEmpty()
+    }
+
+    fun metadataForWorkspace(workspaceId: String): WorkspaceMetadata? {
+        if (workspaceId.isBlank()) return null
+        return workspaceMetadataById[workspaceId]
+    }
+
+    fun sourcesForWorkspace(workspaceId: String): List<WorkspaceSourceItem> {
+        if (workspaceId.isBlank()) return emptyList()
+        return workspaceSourcesById[workspaceId].orEmpty()
+    }
+
     companion object {
         const val DEFAULT_RONOVA_ENDPOINT_ID = "ronova-server-local-cloud"
+        const val DEFAULT_CONTEXT_WINDOW_TURNS = 5
+        val CONTEXT_WINDOW_TURN_OPTIONS = listOf(3, 5, 10, 20, 0)
+        val DEFAULT_PERSONA_TRAITS: Set<String> = setOf("Technical", "Concise")
     }
 }
 
@@ -28,12 +130,61 @@ class RonovaServerStore(
     private val _state = MutableStateFlow(loadFromPrefs())
     val state: StateFlow<RonovaServerState> = _state.asStateFlow()
 
+    val isOnboarded: Boolean
+        get() = _state.value.isOnboarded
+
     private fun loadFromPrefs(): RonovaServerState {
         val baseUrl = prefs.getString(KEY_SERVER_BASE_URL, "") ?: ""
         val isConnected = prefs.getBoolean(KEY_IS_CONNECTED, false)
         val lastSyncedAtMs = prefs.getLong(KEY_LAST_SYNCED_AT, 0L)
         val catalogJson = prefs.getString(KEY_CATALOG_JSON, null)
         val catalog = catalogJson?.let { decodeCatalog(it) }
+        val isOnboarded = prefs.getBoolean(KEY_IS_ONBOARDED, false)
+        val username = RonovaServerClient.sanitizeUsername(prefs.getString(KEY_USER_NAME, "") ?: "")
+        val encryptedPin = prefs.getString(KEY_USER_PIN_ENC, null)
+        val pin = RonovaServerClient.sanitizePin(KeystoreSecurityHelper.decrypt(encryptedPin) ?: "")
+        val age = (prefs.getString(KEY_USER_AGE, "") ?: "").filter { it.isDigit() }.take(3)
+        val email = (prefs.getString(KEY_USER_EMAIL, "") ?: "").trim()
+        val avatarIndex = prefs.getInt(KEY_USER_AVATAR_INDEX, 0).coerceAtLeast(0)
+        val personaTraits = if (prefs.contains(KEY_PERSONA_TRAITS_JSON)) {
+            decodeStringSet(prefs.getString(KEY_PERSONA_TRAITS_JSON, null), RonovaServerState.DEFAULT_PERSONA_TRAITS)
+        } else {
+            RonovaServerState.DEFAULT_PERSONA_TRAITS
+        }
+        val pinnedIds = decodeStringSet(prefs.getString(KEY_PINNED_CONVERSATIONS_JSON, null), emptySet())
+        val temperature = prefs.getFloat(KEY_GENERATION_TEMPERATURE, 0.7f).coerceIn(0.0f, 2.0f)
+        val autoTierReasoning = prefs.getBoolean(KEY_AUTO_TIER_REASONING, true)
+        val storedReasoningCode = prefs.getString(KEY_DEFAULT_REASONING_MODE, null)
+        val defaultReasoningMode = if (storedReasoningCode != null) {
+            ReasoningMode.fromCode(storedReasoningCode)
+        } else if (autoTierReasoning) {
+            ReasoningMode.AUTO
+        } else {
+            ReasoningMode.OFF
+        }
+        val rawWindowTurns = prefs.getInt(KEY_CONTEXT_WINDOW_TURNS, RonovaServerState.DEFAULT_CONTEXT_WINDOW_TURNS)
+        val contextWindowTurns = if (rawWindowTurns in RonovaServerState.CONTEXT_WINDOW_TURN_OPTIONS) {
+            rawWindowTurns
+        } else {
+            RonovaServerState.DEFAULT_CONTEXT_WINDOW_TURNS
+        }
+        val miyoEnabled = prefs.getBoolean(KEY_MIYO_ENABLED, true)
+        val chatMemorySettings = decodeChatMemorySettings(prefs.getString(KEY_CHAT_MEMORY_SETTINGS_JSON, null))
+        val telemetry = decodeUsageTelemetry(
+            prefs.getString(KEY_USAGE_TELEMETRY_JSON, null),
+            fallbackContextLimit = catalog?.contextSize ?: RonovaServerCatalog.DEFAULT_CONTEXT_SIZE
+        )
+        val perModelTelemetry = decodePerModelTelemetry(
+            prefs.getString(KEY_PER_MODEL_TELEMETRY_JSON, null),
+            catalog = catalog
+        )
+        val lastActiveModelName = prefs.getString(KEY_LAST_ACTIVE_MODEL, "") ?: ""
+        val messageToolEvents = decodeMessageToolEvents(prefs.getString(KEY_MESSAGE_TOOL_EVENTS_JSON, null))
+        val messageCollamProposals = decodeMessageCollamProposals(prefs.getString(KEY_MESSAGE_COLLAM_PROPOSALS_JSON, null))
+        val messageCollamResults = decodeMessageCollamResults(prefs.getString(KEY_MESSAGE_COLLAM_RESULTS_JSON, null))
+        val messagePerformanceMetrics = decodeMessagePerformanceMetrics(
+            prefs.getString(KEY_MESSAGE_PERFORMANCE_METRICS_JSON, null)
+        )
         val selection = RonovaUserSelection(
             flash = prefs.getString(KEY_SEL_FLASH, RonovaUserSelection.AUTO) ?: RonovaUserSelection.AUTO,
             think = prefs.getString(KEY_SEL_THINK, RonovaUserSelection.AUTO) ?: RonovaUserSelection.AUTO,
@@ -44,13 +195,47 @@ class RonovaServerStore(
             stt = prefs.getString(KEY_SEL_STT, RonovaUserSelection.AUTO) ?: RonovaUserSelection.AUTO,
             music = prefs.getString(KEY_SEL_MUSIC, RonovaUserSelection.AUTO) ?: RonovaUserSelection.AUTO
         )
+        val safetyMode = SafetyMode.fromRaw(prefs.getString(KEY_SAFETY_MODE, SafetyMode.STANDARD.wireValue))
+        val hasSafetyPin = prefs.getBoolean(KEY_SAFETY_HAS_PIN, false)
+        val selfSafetyActive = prefs.getBoolean(KEY_SAFETY_SELF_SAFETY, true)
+        val activeWorkspaceId = prefs.getString(KEY_ACTIVE_WORKSPACE_ID, "") ?: ""
+        val workspaceMetadataById = decodeWorkspaceMetadataMap(prefs.getString(KEY_WORKSPACE_METADATA_JSON, null))
+        val workspaceSourcesById = decodeWorkspaceSourcesMap(prefs.getString(KEY_WORKSPACE_SOURCES_JSON, null))
         return RonovaServerState(
             serverBaseUrl = baseUrl,
             isConnected = isConnected,
             catalog = catalog,
             selection = selection,
+            isOnboarded = isOnboarded,
+            username = username,
+            pin = pin,
+            age = age,
+            email = email,
+            avatarIndex = avatarIndex,
+            personaTraits = personaTraits,
+            pinnedConversationIds = pinnedIds,
+            generationTemperature = temperature,
+            autoTierReasoningDefaults = autoTierReasoning,
+            defaultReasoningMode = defaultReasoningMode,
+            contextWindowTurns = contextWindowTurns,
+            miyoEnabled = miyoEnabled,
+            chatMemorySettings = chatMemorySettings,
+            usageTelemetry = telemetry,
+            perModelTelemetry = perModelTelemetry,
+            lastActiveModelName = lastActiveModelName,
+            messageToolEvents = messageToolEvents,
+            messageCollamProposals = messageCollamProposals,
+            messageCollamResults = messageCollamResults,
+            messagePerformanceMetrics = messagePerformanceMetrics,
             endpointProfileId = RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID,
-            lastSyncedAtMs = lastSyncedAtMs
+            lastSyncedAtMs = lastSyncedAtMs,
+            safetyMode = safetyMode,
+            hasSafetyPin = hasSafetyPin,
+            selfSafetyActive = selfSafetyActive,
+            isSafetySynced = false,
+            activeWorkspaceId = activeWorkspaceId,
+            workspaceMetadataById = workspaceMetadataById,
+            workspaceSourcesById = workspaceSourcesById
         )
     }
 
@@ -58,6 +243,452 @@ class RonovaServerStore(
         val normalized = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
         prefs.edit().putString(KEY_SERVER_BASE_URL, normalized).apply()
         _state.value = _state.value.copy(serverBaseUrl = normalized)
+    }
+
+    fun saveUserCredentials(username: String, pin: String) {
+        val current = _state.value
+        saveUserProfile(
+            username = username,
+            pin = pin,
+            age = current.age,
+            email = current.email,
+            avatarIndex = current.avatarIndex,
+            personaTraits = current.personaTraits,
+            markOnboarded = current.isOnboarded
+        )
+    }
+
+    fun completeOnboarding(
+        username: String,
+        pin: String,
+        age: String = "",
+        email: String = "",
+        avatarIndex: Int = 0,
+        personaTraits: Set<String> = RonovaServerState.DEFAULT_PERSONA_TRAITS
+    ) {
+        saveUserProfile(
+            username = username,
+            pin = pin,
+            age = age,
+            email = email,
+            avatarIndex = avatarIndex,
+            personaTraits = personaTraits,
+            markOnboarded = true
+        )
+    }
+
+    fun saveUserProfile(
+        username: String,
+        pin: String,
+        age: String,
+        email: String,
+        avatarIndex: Int,
+        personaTraits: Set<String>,
+        markOnboarded: Boolean = _state.value.isOnboarded
+    ) {
+        val sanitizedUser = RonovaServerClient.sanitizeUsername(username)
+        val cleanPin = RonovaServerClient.sanitizePin(pin)
+        val cleanAge = age.filter { it.isDigit() }.take(3)
+        val cleanEmail = email.trim()
+        val safeAvatarIndex = avatarIndex.coerceAtLeast(0)
+        val cleanTraits = personaTraits.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val encryptedPin = if (cleanPin.isEmpty()) null else KeystoreSecurityHelper.encrypt(cleanPin)
+
+        val editor = prefs.edit()
+            .putBoolean(KEY_IS_ONBOARDED, markOnboarded)
+            .putString(KEY_USER_NAME, sanitizedUser)
+            .putString(KEY_USER_AGE, cleanAge)
+            .putString(KEY_USER_EMAIL, cleanEmail)
+            .putInt(KEY_USER_AVATAR_INDEX, safeAvatarIndex)
+            .putString(KEY_PERSONA_TRAITS_JSON, encodeStringSet(cleanTraits))
+
+        if (encryptedPin == null) {
+            editor.remove(KEY_USER_PIN_ENC)
+        } else {
+            editor.putString(KEY_USER_PIN_ENC, encryptedPin)
+        }
+        editor.apply()
+
+        _state.value = _state.value.copy(
+            isOnboarded = markOnboarded,
+            username = sanitizedUser,
+            pin = cleanPin,
+            age = cleanAge,
+            email = cleanEmail,
+            avatarIndex = safeAvatarIndex,
+            personaTraits = cleanTraits
+        )
+    }
+
+    fun savePersonaTraits(personaTraits: Set<String>) {
+        val cleanTraits = personaTraits.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        prefs.edit().putString(KEY_PERSONA_TRAITS_JSON, encodeStringSet(cleanTraits)).apply()
+        _state.value = _state.value.copy(personaTraits = cleanTraits)
+    }
+
+    fun togglePinConversation(conversationId: String) {
+        val current = _state.value.pinnedConversationIds
+        val updated = if (conversationId in current) {
+            current - conversationId
+        } else {
+            current + conversationId
+        }
+        prefs.edit().putString(KEY_PINNED_CONVERSATIONS_JSON, encodeStringSet(updated)).apply()
+        _state.value = _state.value.copy(pinnedConversationIds = updated)
+    }
+
+    fun isConversationPinned(conversationId: String): Boolean {
+        return conversationId in _state.value.pinnedConversationIds
+    }
+
+    fun saveGenerationPreferences(
+        temperature: Float,
+        autoTierReasoningDefaults: Boolean,
+        defaultReasoningMode: ReasoningMode? = null
+    ) {
+        val clampedTemp = temperature.coerceIn(0.0f, 2.0f)
+        val resolvedMode = defaultReasoningMode ?: if (autoTierReasoningDefaults) {
+            ReasoningMode.AUTO
+        } else {
+            ReasoningMode.OFF
+        }
+        val resolvedAutoTier = if (defaultReasoningMode != null) {
+            defaultReasoningMode == ReasoningMode.AUTO
+        } else {
+            autoTierReasoningDefaults
+        }
+        prefs.edit()
+            .putFloat(KEY_GENERATION_TEMPERATURE, clampedTemp)
+            .putBoolean(KEY_AUTO_TIER_REASONING, resolvedAutoTier)
+            .putString(KEY_DEFAULT_REASONING_MODE, resolvedMode.code)
+            .apply()
+        _state.value = _state.value.copy(
+            generationTemperature = clampedTemp,
+            autoTierReasoningDefaults = resolvedAutoTier,
+            defaultReasoningMode = resolvedMode
+        )
+    }
+
+    fun saveContextWindowTurns(turns: Int) {
+        val resolved = if (turns in RonovaServerState.CONTEXT_WINDOW_TURN_OPTIONS) {
+            turns
+        } else {
+            RonovaServerState.DEFAULT_CONTEXT_WINDOW_TURNS
+        }
+        prefs.edit().putInt(KEY_CONTEXT_WINDOW_TURNS, resolved).apply()
+        _state.value = _state.value.copy(contextWindowTurns = resolved)
+    }
+
+    fun setMiyoEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MIYO_ENABLED, enabled).apply()
+        _state.value = _state.value.copy(miyoEnabled = enabled)
+    }
+
+    fun saveChatMemorySettings(
+        conversationId: String,
+        excludeFromMemory: Boolean,
+        pinnedNote: String
+    ) {
+        if (conversationId.isBlank()) return
+        val cleanNote = pinnedNote.trim()
+        val updatedMap = _state.value.chatMemorySettings.toMutableMap().apply {
+            if (!excludeFromMemory && cleanNote.isEmpty()) {
+                remove(conversationId)
+            } else {
+                put(
+                    conversationId,
+                    ChatMemorySettings(
+                        excludeFromMemory = excludeFromMemory,
+                        pinnedNote = cleanNote
+                    )
+                )
+            }
+        }.toMap()
+        prefs.edit()
+            .putString(KEY_CHAT_MEMORY_SETTINGS_JSON, encodeChatMemorySettings(updatedMap))
+            .apply()
+        _state.value = _state.value.copy(chatMemorySettings = updatedMap)
+    }
+
+    fun memorySettingsForChat(conversationId: String): ChatMemorySettings {
+        return _state.value.memorySettingsForChat(conversationId)
+    }
+
+    fun saveMessageToolEvents(messageId: String, events: List<RonovaToolEvent>) {
+        if (messageId.isBlank() || events.isEmpty()) return
+        val updated = LinkedHashMap<String, List<RonovaToolEvent>>(_state.value.messageToolEvents)
+        updated.remove(messageId)
+        updated[messageId] = events
+        while (updated.size > MAX_PERSISTED_TOOL_EVENT_MESSAGES) {
+            val oldestKey = updated.keys.firstOrNull() ?: break
+            updated.remove(oldestKey)
+        }
+        val snapshot = updated.toMap()
+        prefs.edit()
+            .putString(KEY_MESSAGE_TOOL_EVENTS_JSON, encodeMessageToolEvents(snapshot))
+            .apply()
+        _state.value = _state.value.copy(messageToolEvents = snapshot)
+    }
+
+    fun toolEventsForMessage(messageId: String): List<RonovaToolEvent> {
+        return _state.value.toolEventsForMessage(messageId)
+    }
+
+    fun saveMessageCollamProposal(messageId: String, proposal: CollamProposal) {
+        if (messageId.isBlank()) return
+        val updated = LinkedHashMap<String, CollamProposal>(_state.value.messageCollamProposals)
+        updated.remove(messageId)
+        updated[messageId] = proposal
+        while (updated.size > MAX_PERSISTED_TOOL_EVENT_MESSAGES) {
+            val oldestKey = updated.keys.firstOrNull() ?: break
+            updated.remove(oldestKey)
+        }
+        val snapshot = updated.toMap()
+        prefs.edit()
+            .putString(KEY_MESSAGE_COLLAM_PROPOSALS_JSON, encodeMessageCollamProposals(snapshot))
+            .apply()
+        _state.value = _state.value.copy(messageCollamProposals = snapshot)
+    }
+
+    fun appendMessageCollamResults(messageId: String, results: List<StudioImageItem>) {
+        if (messageId.isBlank() || results.isEmpty()) return
+        val updated = LinkedHashMap<String, List<StudioImageItem>>(_state.value.messageCollamResults)
+        val merged = (updated[messageId].orEmpty() + results).distinctBy { it.id }
+        updated.remove(messageId)
+        updated[messageId] = merged
+        while (updated.size > MAX_PERSISTED_TOOL_EVENT_MESSAGES) {
+            val oldestKey = updated.keys.firstOrNull() ?: break
+            updated.remove(oldestKey)
+        }
+        val snapshot = updated.toMap()
+        prefs.edit()
+            .putString(KEY_MESSAGE_COLLAM_RESULTS_JSON, encodeMessageCollamResults(snapshot))
+            .apply()
+        _state.value = _state.value.copy(messageCollamResults = snapshot)
+    }
+
+    fun removeCollamResultEverywhere(imageId: String) {
+        if (imageId.isBlank()) return
+        val current = _state.value.messageCollamResults
+        if (current.isEmpty()) return
+        val updated = current.mapValues { (_, list) ->
+            list.filterNot { it.id == imageId }
+        }.filterValues { it.isNotEmpty() }
+        if (updated.size == current.size && updated.all { (k, v) -> current[k]?.size == v.size }) {
+            return
+        }
+        prefs.edit()
+            .putString(KEY_MESSAGE_COLLAM_RESULTS_JSON, encodeMessageCollamResults(updated))
+            .apply()
+        _state.value = _state.value.copy(messageCollamResults = updated)
+    }
+
+    fun saveMessagePerformanceMetrics(
+        messageId: String?,
+        answerId: String?,
+        metrics: MessagePerformanceMetrics
+    ) {
+        if (!metrics.hasDisplayableMetric() && metrics.modelName.isNullOrBlank()) return
+        val updated = LinkedHashMap<String, MessagePerformanceMetrics>(_state.value.messagePerformanceMetrics)
+        val answerKey = answerId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            PerformanceMetricsCalculator.answerStorageKey(it)
+        }
+        val msgKey = messageId?.trim()?.takeIf { it.isNotEmpty() }
+        if (answerKey == null && msgKey == null) return
+        answerKey?.let { key ->
+            updated.remove(key)
+            updated[key] = metrics
+        }
+        msgKey?.let { key ->
+            updated.remove(key)
+            updated[key] = metrics
+        }
+        while (updated.size > MAX_PERSISTED_PERFORMANCE_METRICS) {
+            val oldestKey = updated.keys.firstOrNull() ?: break
+            updated.remove(oldestKey)
+        }
+        val snapshot = updated.toMap()
+        prefs.edit()
+            .putString(KEY_MESSAGE_PERFORMANCE_METRICS_JSON, encodeMessagePerformanceMetrics(snapshot))
+            .apply()
+        _state.value = _state.value.copy(messagePerformanceMetrics = snapshot)
+    }
+
+    fun updateMessageTokensPerSecond(
+        messageId: String?,
+        answerId: String?,
+        tokensPerSecond: Double
+    ) {
+        if (tokensPerSecond.isNaN() || tokensPerSecond.isInfinite() || tokensPerSecond <= 0.0) return
+        val current = _state.value.messagePerformanceMetrics
+        val answerKey = answerId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            PerformanceMetricsCalculator.answerStorageKey(it)
+        }
+        val msgKey = messageId?.trim()?.takeIf { it.isNotEmpty() }
+        if (answerKey == null && msgKey == null) return
+        val existing = answerKey?.let { current[it] } ?: msgKey?.let { current[it] } ?: return
+        val updatedMetrics = existing.copy(tokensPerSecond = tokensPerSecond)
+        saveMessagePerformanceMetrics(
+            messageId = msgKey,
+            answerId = answerId,
+            metrics = updatedMetrics
+        )
+    }
+
+    fun saveActiveWorkspaceId(workspaceId: String) {
+        val clean = workspaceId.trim()
+        prefs.edit().putString(KEY_ACTIVE_WORKSPACE_ID, clean).apply()
+        _state.value = _state.value.copy(activeWorkspaceId = clean)
+    }
+
+    fun saveWorkspaceMetadata(metadata: WorkspaceMetadata) {
+        if (metadata.localWorkspaceId.isBlank()) return
+        val updated = _state.value.workspaceMetadataById.toMutableMap().apply {
+            put(metadata.localWorkspaceId, metadata)
+        }.toMap()
+        prefs.edit()
+            .putString(KEY_WORKSPACE_METADATA_JSON, encodeWorkspaceMetadataMap(updated))
+            .apply()
+        _state.value = _state.value.copy(workspaceMetadataById = updated)
+    }
+
+    fun removeWorkspaceMetadataAndSources(workspaceId: String) {
+        if (workspaceId.isBlank()) return
+        val updatedMeta = _state.value.workspaceMetadataById - workspaceId
+        val updatedSources = _state.value.workspaceSourcesById - workspaceId
+        val nextActive = if (_state.value.activeWorkspaceId == workspaceId) "" else _state.value.activeWorkspaceId
+        prefs.edit()
+            .putString(KEY_WORKSPACE_METADATA_JSON, encodeWorkspaceMetadataMap(updatedMeta))
+            .putString(KEY_WORKSPACE_SOURCES_JSON, encodeWorkspaceSourcesMap(updatedSources))
+            .putString(KEY_ACTIVE_WORKSPACE_ID, nextActive)
+            .apply()
+        _state.value = _state.value.copy(
+            workspaceMetadataById = updatedMeta,
+            workspaceSourcesById = updatedSources,
+            activeWorkspaceId = nextActive
+        )
+    }
+
+    fun saveWorkspaceSources(workspaceId: String, sources: List<WorkspaceSourceItem>) {
+        if (workspaceId.isBlank()) return
+        val updated = _state.value.workspaceSourcesById.toMutableMap().apply {
+            if (sources.isEmpty()) {
+                remove(workspaceId)
+            } else {
+                put(workspaceId, sources)
+            }
+        }.toMap()
+        prefs.edit()
+            .putString(KEY_WORKSPACE_SOURCES_JSON, encodeWorkspaceSourcesMap(updated))
+            .apply()
+        _state.value = _state.value.copy(workspaceSourcesById = updated)
+    }
+
+    fun recordTurnUsage(
+        metrics: StreamUsageMetrics,
+        catalogContextSize: Int? = null,
+        modelName: String? = null
+    ) {
+        val current = _state.value
+        val resolvedModel = modelName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: current.lastActiveModelName.takeIf { it.isNotBlank() }
+            ?: current.catalog?.llmModels?.firstOrNull()?.name?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_MODEL_TELEMETRY_KEY
+
+        val canonicalModelKey = current.perModelTelemetry.keys.firstOrNull {
+            it.equals(resolvedModel, ignoreCase = true)
+        } ?: resolvedModel
+
+        val existingModelTelemetry = current.perModelTelemetry[canonicalModelKey]
+            ?: RonovaUsageTelemetry(
+                contextSizeLimit = current.catalog?.contextSizeForModel(canonicalModelKey)
+                    ?: RonovaServerCatalog.DEFAULT_CONTEXT_SIZE
+            )
+
+        val maxContext = (catalogContextSize?.takeIf { it > 0 }
+            ?: current.catalog?.contextSizeForModel(canonicalModelKey)?.takeIf { it > 0 }
+            ?: existingModelTelemetry.contextSizeLimit)
+            .coerceAtLeast(1)
+
+        val promptTok = metrics.promptTokens.coerceAtLeast(0)
+        val completionTok = metrics.completionTokens.coerceAtLeast(0)
+        val totalTok = if (metrics.totalTokens > 0) metrics.totalTokens else (promptTok + completionTok)
+        val predSpeed = metrics.predictedPerSecond?.takeIf { it > 0.0 }
+            ?: existingModelTelemetry.lastPredictedTokensPerSecond
+        val promptSpeed = metrics.promptPerSecond?.takeIf { it > 0.0 }
+            ?: existingModelTelemetry.lastPromptTokensPerSecond
+
+        val now = System.currentTimeMillis()
+        val updatedModelTelemetry = existingModelTelemetry.copy(
+            contextSizeLimit = maxContext,
+            lastPromptTokens = promptTok,
+            lastCompletionTokens = completionTok,
+            lastTotalTokens = totalTok,
+            lastPredictedTokensPerSecond = predSpeed,
+            lastPromptTokensPerSecond = promptSpeed,
+            cumulativePromptTokens = existingModelTelemetry.cumulativePromptTokens + promptTok.toLong(),
+            cumulativeCompletionTokens = existingModelTelemetry.cumulativeCompletionTokens + completionTok.toLong(),
+            totalTurnsRecorded = existingModelTelemetry.totalTurnsRecorded + 1,
+            lastUpdatedMs = now
+        )
+
+        val updatedPerModelMap = current.perModelTelemetry.toMutableMap().apply {
+            put(canonicalModelKey, updatedModelTelemetry)
+        }.toMap()
+
+        prefs.edit()
+            .putString(KEY_USAGE_TELEMETRY_JSON, encodeUsageTelemetry(updatedModelTelemetry))
+            .putString(KEY_PER_MODEL_TELEMETRY_JSON, encodePerModelTelemetry(updatedPerModelMap))
+            .putString(KEY_LAST_ACTIVE_MODEL, canonicalModelKey)
+            .apply()
+
+        _state.value = current.copy(
+            usageTelemetry = updatedModelTelemetry,
+            perModelTelemetry = updatedPerModelMap,
+            lastActiveModelName = canonicalModelKey
+        )
+    }
+
+    fun resetSessionUsage(modelName: String? = null) {
+        val current = _state.value
+        val cleanModel = modelName?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanModel == null) {
+            val maxContext = current.catalog?.contextSize?.takeIf { it > 0 }
+                ?: RonovaServerCatalog.DEFAULT_CONTEXT_SIZE
+            val reset = RonovaUsageTelemetry(contextSizeLimit = maxContext)
+            prefs.edit()
+                .putString(KEY_USAGE_TELEMETRY_JSON, encodeUsageTelemetry(reset))
+                .putString(KEY_PER_MODEL_TELEMETRY_JSON, "{}")
+                .apply()
+            _state.value = current.copy(
+                usageTelemetry = reset,
+                perModelTelemetry = emptyMap()
+            )
+            return
+        }
+
+        val matchingKey = current.perModelTelemetry.keys.firstOrNull {
+            it.equals(cleanModel, ignoreCase = true)
+        } ?: cleanModel
+        val maxContext = current.catalog?.contextSizeForModel(matchingKey)
+            ?: RonovaServerCatalog.DEFAULT_CONTEXT_SIZE
+        val resetEntry = RonovaUsageTelemetry(contextSizeLimit = maxContext)
+        val updatedMap = current.perModelTelemetry.toMutableMap().apply {
+            remove(matchingKey)
+        }.toMap()
+        val shouldResetPrimary = current.lastActiveModelName.equals(matchingKey, ignoreCase = true) ||
+            updatedMap.isEmpty()
+        val updatedPrimary = if (shouldResetPrimary) resetEntry else current.usageTelemetry
+
+        prefs.edit()
+            .putString(KEY_USAGE_TELEMETRY_JSON, encodeUsageTelemetry(updatedPrimary))
+            .putString(KEY_PER_MODEL_TELEMETRY_JSON, encodePerModelTelemetry(updatedMap))
+            .apply()
+
+        _state.value = current.copy(
+            usageTelemetry = updatedPrimary,
+            perModelTelemetry = updatedMap
+        )
     }
 
     fun saveConnection(
@@ -74,11 +705,36 @@ class RonovaServerStore(
         if (catalog != null) {
             editor.putString(KEY_CATALOG_JSON, encodeCatalog(catalog))
         }
+        val updatedCatalog = catalog ?: _state.value.catalog
+        val updatedPerModel = if (catalog != null && _state.value.perModelTelemetry.isNotEmpty()) {
+            val mapped = _state.value.perModelTelemetry.mapValues { (modelKey, value) ->
+                value.copy(contextSizeLimit = catalog.contextSizeForModel(modelKey))
+            }
+            editor.putString(KEY_PER_MODEL_TELEMETRY_JSON, encodePerModelTelemetry(mapped))
+            mapped
+        } else {
+            _state.value.perModelTelemetry
+        }
+        val updatedTelemetry = if (catalog != null && catalog.contextSize > 0) {
+            val activeModel = _state.value.lastActiveModelName
+            val syncedLimit = if (activeModel.isNotBlank()) {
+                catalog.contextSizeForModel(activeModel)
+            } else {
+                catalog.contextSize
+            }
+            val synced = _state.value.usageTelemetry.copy(contextSizeLimit = syncedLimit)
+            editor.putString(KEY_USAGE_TELEMETRY_JSON, encodeUsageTelemetry(synced))
+            synced
+        } else {
+            _state.value.usageTelemetry
+        }
         editor.apply()
         _state.value = _state.value.copy(
             serverBaseUrl = normalized,
             isConnected = isConnected,
-            catalog = catalog ?: _state.value.catalog,
+            catalog = updatedCatalog,
+            usageTelemetry = updatedTelemetry,
+            perModelTelemetry = updatedPerModel,
             lastSyncedAtMs = now
         )
     }
@@ -92,7 +748,22 @@ class RonovaServerStore(
             .apply()
         _state.value = _state.value.copy(
             serverBaseUrl = normalized,
-            isConnected = false
+            isConnected = false,
+            isSafetySynced = false
+        )
+    }
+
+    fun saveSafetyStatus(status: SafetyStatusResponse) {
+        prefs.edit()
+            .putString(KEY_SAFETY_MODE, status.mode.wireValue)
+            .putBoolean(KEY_SAFETY_HAS_PIN, status.hasPin)
+            .putBoolean(KEY_SAFETY_SELF_SAFETY, status.selfSafety)
+            .apply()
+        _state.value = _state.value.copy(
+            safetyMode = status.mode,
+            hasSafetyPin = status.hasPin,
+            selfSafetyActive = status.selfSafety,
+            isSafetySynced = true
         )
     }
 
@@ -144,6 +815,12 @@ class RonovaServerStore(
         return JSONObject().apply {
             put("controller_port", catalog.controllerPort)
             put("port_model", catalog.portModel)
+            put("context_size", catalog.contextSize)
+            val ctxMapObj = JSONObject()
+            catalog.modelContextSizes.forEach { (model, limit) ->
+                ctxMapObj.put(model, limit)
+            }
+            put("model_context_sizes", ctxMapObj)
             put("llm_engines", catalog.llmEngines.toJsonArray())
             put("llm_models", catalog.llmModels.toJsonArray())
             put("image_engines", catalog.imageEngines.toJsonArray())
@@ -175,9 +852,25 @@ class RonovaServerStore(
 
         return runCatching {
             val obj = JSONObject(jsonString)
+            val ctxMapObj = obj.optJSONObject("model_context_sizes")
+            val modelContextSizes = buildMap {
+                if (ctxMapObj != null) {
+                    val keys = ctxMapObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = ctxMapObj.optInt(k, 0)
+                        if (k.isNotBlank() && v > 0) {
+                            put(k, v)
+                        }
+                    }
+                }
+            }
             RonovaServerCatalog(
                 controllerPort = obj.optInt("controller_port", 0),
                 portModel = obj.optInt("port_model", 0),
+                contextSize = obj.optInt("context_size", RonovaServerCatalog.DEFAULT_CONTEXT_SIZE)
+                    .takeIf { it > 0 } ?: RonovaServerCatalog.DEFAULT_CONTEXT_SIZE,
+                modelContextSizes = modelContextSizes,
                 llmEngines = obj.readEntries("llm_engines"),
                 llmModels = obj.readEntries("llm_models"),
                 imageEngines = obj.readEntries("image_engines"),
@@ -193,12 +886,344 @@ class RonovaServerStore(
         }.getOrNull()
     }
 
+    private fun encodeStringSet(values: Set<String>): String {
+        val arr = JSONArray()
+        values.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun decodeStringSet(jsonString: String?, fallback: Set<String>): Set<String> {
+        if (jsonString.isNullOrBlank()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(jsonString)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i, "").trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+        }.getOrDefault(fallback)
+    }
+
+    private fun encodeUsageTelemetryJson(telemetry: RonovaUsageTelemetry): JSONObject {
+        return JSONObject().apply {
+            put("context_size_limit", telemetry.contextSizeLimit)
+            put("last_prompt_tokens", telemetry.lastPromptTokens)
+            put("last_completion_tokens", telemetry.lastCompletionTokens)
+            put("last_total_tokens", telemetry.lastTotalTokens)
+            put("last_predicted_tps", telemetry.lastPredictedTokensPerSecond)
+            put("last_prompt_tps", telemetry.lastPromptTokensPerSecond)
+            put("cumulative_prompt_tokens", telemetry.cumulativePromptTokens)
+            put("cumulative_completion_tokens", telemetry.cumulativeCompletionTokens)
+            put("total_turns_recorded", telemetry.totalTurnsRecorded)
+            put("last_updated_ms", telemetry.lastUpdatedMs)
+        }
+    }
+
+    private fun encodeUsageTelemetry(telemetry: RonovaUsageTelemetry): String {
+        return encodeUsageTelemetryJson(telemetry).toString()
+    }
+
+    private fun encodePerModelTelemetry(map: Map<String, RonovaUsageTelemetry>): String {
+        return JSONObject().apply {
+            map.forEach { (model, telemetry) ->
+                put(model, encodeUsageTelemetryJson(telemetry))
+            }
+        }.toString()
+    }
+
+    private fun decodePerModelTelemetry(
+        jsonString: String?,
+        catalog: RonovaServerCatalog?
+    ): Map<String, RonovaUsageTelemetry> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            buildMap {
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val modelName = keys.next()
+                    val obj = root.optJSONObject(modelName) ?: continue
+                    val fallbackLimit = catalog?.contextSizeForModel(modelName)
+                        ?: RonovaServerCatalog.DEFAULT_CONTEXT_SIZE
+                    put(modelName, decodeUsageTelemetryObject(obj, fallbackLimit))
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun decodeUsageTelemetry(
+        jsonString: String?,
+        fallbackContextLimit: Int
+    ): RonovaUsageTelemetry {
+        val safeFallbackLimit = fallbackContextLimit.takeIf { it > 0 }
+            ?: RonovaServerCatalog.DEFAULT_CONTEXT_SIZE
+        if (jsonString.isNullOrBlank()) {
+            return RonovaUsageTelemetry(contextSizeLimit = safeFallbackLimit)
+        }
+        return runCatching {
+            decodeUsageTelemetryObject(JSONObject(jsonString), safeFallbackLimit)
+        }.getOrDefault(RonovaUsageTelemetry(contextSizeLimit = safeFallbackLimit))
+    }
+
+    private fun decodeUsageTelemetryObject(
+        obj: JSONObject,
+        safeFallbackLimit: Int
+    ): RonovaUsageTelemetry {
+        return RonovaUsageTelemetry(
+            contextSizeLimit = obj.optInt("context_size_limit", safeFallbackLimit)
+                .takeIf { it > 0 } ?: safeFallbackLimit,
+            lastPromptTokens = obj.optInt("last_prompt_tokens", 0).coerceAtLeast(0),
+            lastCompletionTokens = obj.optInt("last_completion_tokens", 0).coerceAtLeast(0),
+            lastTotalTokens = obj.optInt("last_total_tokens", 0).coerceAtLeast(0),
+            lastPredictedTokensPerSecond = obj.optDouble("last_predicted_tps", 0.0)
+                .takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+            lastPromptTokensPerSecond = obj.optDouble("last_prompt_tps", 0.0)
+                .takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+            cumulativePromptTokens = obj.optLong("cumulative_prompt_tokens", 0L).coerceAtLeast(0L),
+            cumulativeCompletionTokens = obj.optLong("cumulative_completion_tokens", 0L).coerceAtLeast(0L),
+            totalTurnsRecorded = obj.optInt("total_turns_recorded", 0).coerceAtLeast(0),
+            lastUpdatedMs = obj.optLong("last_updated_ms", 0L).coerceAtLeast(0L)
+        )
+    }
+
+    private fun encodeChatMemorySettings(map: Map<String, ChatMemorySettings>): String {
+        return JSONObject().apply {
+            map.forEach { (chatId, settings) ->
+                put(
+                    chatId,
+                    JSONObject().apply {
+                        put("exclude_from_memory", settings.excludeFromMemory)
+                        put("pinned_note", settings.pinnedNote)
+                    }
+                )
+            }
+        }.toString()
+    }
+
+    private fun decodeChatMemorySettings(jsonString: String?): Map<String, ChatMemorySettings> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            buildMap {
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val chatId = keys.next()
+                    val obj = root.optJSONObject(chatId) ?: continue
+                    val exclude = obj.optBoolean("exclude_from_memory", false)
+                    val note = obj.optString("pinned_note", "").trim()
+                    if (chatId.isNotBlank() && (exclude || note.isNotEmpty())) {
+                        put(chatId, ChatMemorySettings(excludeFromMemory = exclude, pinnedNote = note))
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeMessageToolEvents(map: Map<String, List<RonovaToolEvent>>): String {
+        return JSONObject().apply {
+            map.forEach { (messageId, events) ->
+                val arr = JSONArray()
+                events.forEach { arr.put(it.toJsonObject()) }
+                put(messageId, arr)
+            }
+        }.toString()
+    }
+
+    private fun decodeMessageToolEvents(jsonString: String?): Map<String, List<RonovaToolEvent>> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            val map = LinkedHashMap<String, List<RonovaToolEvent>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val messageId = keys.next()
+                val arr = root.optJSONArray(messageId) ?: continue
+                val events = buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        RonovaToolParser.parseJsonObject(obj)?.let { add(it) }
+                    }
+                }
+                if (messageId.isNotBlank() && events.isNotEmpty()) {
+                    map[messageId] = events
+                }
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeMessageCollamProposals(map: Map<String, CollamProposal>): String {
+        return JSONObject().apply {
+            map.forEach { (messageId, proposal) ->
+                put(messageId, proposal.toJsonObject())
+            }
+        }.toString()
+    }
+
+    private fun decodeMessageCollamProposals(jsonString: String?): Map<String, CollamProposal> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            val map = LinkedHashMap<String, CollamProposal>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val messageId = keys.next()
+                val obj = root.optJSONObject(messageId) ?: continue
+                CollamJsonParser.parseProposalObject(obj)?.let { proposal ->
+                    if (messageId.isNotBlank()) map[messageId] = proposal
+                }
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeMessageCollamResults(map: Map<String, List<StudioImageItem>>): String {
+        return JSONObject().apply {
+            map.forEach { (messageId, list) ->
+                val arr = JSONArray()
+                list.forEach { arr.put(it.toJsonObject()) }
+                put(messageId, arr)
+            }
+        }.toString()
+    }
+
+    private fun decodeMessageCollamResults(jsonString: String?): Map<String, List<StudioImageItem>> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            val map = LinkedHashMap<String, List<StudioImageItem>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val messageId = keys.next()
+                val arr = root.optJSONArray(messageId) ?: continue
+                val items = buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        CollamJsonParser.parseStudioImageObject(obj)?.let { add(it) }
+                    }
+                }
+                if (messageId.isNotBlank() && items.isNotEmpty()) {
+                    map[messageId] = items
+                }
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeMessagePerformanceMetrics(map: Map<String, MessagePerformanceMetrics>): String {
+        return JSONObject().apply {
+            map.forEach { (key, metrics) ->
+                put(key, metrics.toJsonObject())
+            }
+        }.toString()
+    }
+
+    private fun decodeMessagePerformanceMetrics(jsonString: String?): Map<String, MessagePerformanceMetrics> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            val map = LinkedHashMap<String, MessagePerformanceMetrics>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val obj = root.optJSONObject(key) ?: continue
+                MessagePerformanceMetrics.fromJsonObject(obj)?.let { metrics ->
+                    if (key.isNotBlank()) map[key] = metrics
+                }
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeWorkspaceMetadataMap(map: Map<String, WorkspaceMetadata>): String {
+        return JSONObject().apply {
+            map.forEach { (wsId, meta) ->
+                put(wsId, meta.toJsonObject())
+            }
+        }.toString()
+    }
+
+    private fun decodeWorkspaceMetadataMap(jsonString: String?): Map<String, WorkspaceMetadata> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            buildMap {
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val wsId = keys.next()
+                    val obj = root.optJSONObject(wsId) ?: continue
+                    WorkspaceMetadata.fromJsonObject(obj, fallbackLocalId = wsId)?.let { meta ->
+                        put(wsId, meta)
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeWorkspaceSourcesMap(map: Map<String, List<WorkspaceSourceItem>>): String {
+        return JSONObject().apply {
+            map.forEach { (wsId, items) ->
+                val arr = JSONArray()
+                items.forEach { arr.put(it.toJsonObject()) }
+                put(wsId, arr)
+            }
+        }.toString()
+    }
+
+    private fun decodeWorkspaceSourcesMap(jsonString: String?): Map<String, List<WorkspaceSourceItem>> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            buildMap {
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val wsId = keys.next()
+                    val arr = root.optJSONArray(wsId) ?: continue
+                    val items = buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            WorkspaceJsonParser.parseSourceObject(obj, fallbackWorkspaceId = wsId)?.let { add(it) }
+                        }
+                    }
+                    if (items.isNotEmpty()) {
+                        put(wsId, items)
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
     companion object {
         private const val PREFS_NAME = "ronova_server_prefs"
         private const val KEY_SERVER_BASE_URL = "server_base_url"
         private const val KEY_IS_CONNECTED = "is_connected"
         private const val KEY_LAST_SYNCED_AT = "last_synced_at_ms"
         private const val KEY_CATALOG_JSON = "catalog_json"
+        private const val KEY_IS_ONBOARDED = "is_onboarded"
+        private const val KEY_USER_NAME = "user_profile_name"
+        private const val KEY_USER_PIN_ENC = "user_profile_pin_enc"
+        private const val KEY_USER_AGE = "user_profile_age"
+        private const val KEY_USER_EMAIL = "user_profile_email"
+        private const val KEY_USER_AVATAR_INDEX = "user_profile_avatar_index"
+        private const val KEY_PERSONA_TRAITS_JSON = "user_profile_persona_traits_json"
+        private const val KEY_PINNED_CONVERSATIONS_JSON = "pinned_conversations_json"
+        private const val KEY_GENERATION_TEMPERATURE = "generation_temperature"
+        private const val KEY_AUTO_TIER_REASONING = "auto_tier_reasoning_defaults"
+        private const val KEY_DEFAULT_REASONING_MODE = "default_reasoning_mode"
+        private const val KEY_CONTEXT_WINDOW_TURNS = "context_window_turns"
+        private const val KEY_MIYO_ENABLED = "ronova_miyo_enabled"
+        private const val KEY_CHAT_MEMORY_SETTINGS_JSON = "chat_memory_settings_json"
+        private const val KEY_USAGE_TELEMETRY_JSON = "usage_telemetry_json"
+        private const val KEY_PER_MODEL_TELEMETRY_JSON = "per_model_telemetry_json"
+        private const val KEY_LAST_ACTIVE_MODEL = "last_active_model_name"
+        private const val KEY_MESSAGE_TOOL_EVENTS_JSON = "message_tool_events_json"
+        private const val KEY_MESSAGE_COLLAM_PROPOSALS_JSON = "message_collam_proposals_json"
+        private const val KEY_MESSAGE_COLLAM_RESULTS_JSON = "message_collam_results_json"
+        private const val KEY_MESSAGE_PERFORMANCE_METRICS_JSON = "message_performance_metrics_json"
+        private const val MAX_PERSISTED_TOOL_EVENT_MESSAGES = 200
+        private const val MAX_PERSISTED_PERFORMANCE_METRICS = 2000
+        private const val DEFAULT_MODEL_TELEMETRY_KEY = "default"
         private const val KEY_SEL_FLASH = "sel_flash"
         private const val KEY_SEL_THINK = "sel_think"
         private const val KEY_SEL_ASTRA = "sel_astra"
@@ -207,6 +1232,12 @@ class RonovaServerStore(
         private const val KEY_SEL_TTS = "sel_tts"
         private const val KEY_SEL_STT = "sel_stt"
         private const val KEY_SEL_MUSIC = "sel_music"
+        private const val KEY_SAFETY_MODE = "ronova_safety_mode"
+        private const val KEY_SAFETY_HAS_PIN = "ronova_safety_has_pin"
+        private const val KEY_SAFETY_SELF_SAFETY = "ronova_safety_self_safety"
+        private const val KEY_ACTIVE_WORKSPACE_ID = "active_workspace_id"
+        private const val KEY_WORKSPACE_METADATA_JSON = "workspace_metadata_json"
+        private const val KEY_WORKSPACE_SOURCES_JSON = "workspace_sources_json"
 
         @Volatile
         private var instance: RonovaServerStore? = null

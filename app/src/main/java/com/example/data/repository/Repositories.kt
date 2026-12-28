@@ -36,8 +36,12 @@ import com.example.data.model.ProfileCapabilities
 import com.example.data.model.QuestionVersion
 import com.example.data.model.Workspace
 import com.example.data.security.KeystoreSecurityHelper
+import com.example.domain.ronova.ConversationTitleDeduplicator
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -137,13 +141,44 @@ class WorkspaceRepository(
         return workspaceDao.getWorkspaceById(id)?.toDomain()
     }
 
-    suspend fun createWorkspace(name: String): Workspace {
+    suspend fun createWorkspace(
+        name: String,
+        id: String = UUID.randomUUID().toString(),
+        createdAt: Long = System.currentTimeMillis()
+    ): Workspace {
         val entity = WorkspaceEntity(
-            id = UUID.randomUUID().toString(),
+            id = id,
             name = name.trim().ifEmpty { "New Workspace" },
             defaultEndpointProfileId = null,
-            createdAt = System.currentTimeMillis()
+            createdAt = createdAt
         )
+        workspaceDao.insertWorkspace(entity)
+        return entity.toDomain()
+    }
+
+    suspend fun updateWorkspaceName(id: String, name: String): Workspace? {
+        val existing = workspaceDao.getWorkspaceById(id) ?: return null
+        val updated = existing.copy(name = name.trim().ifEmpty { existing.name })
+        workspaceDao.updateWorkspace(updated)
+        return updated.toDomain()
+    }
+
+    suspend fun upsertWorkspaceWithId(
+        id: String,
+        name: String,
+        createdAt: Long = System.currentTimeMillis()
+    ): Workspace {
+        val existing = workspaceDao.getWorkspaceById(id)
+        val entity = if (existing != null) {
+            existing.copy(name = name.trim().ifEmpty { existing.name })
+        } else {
+            WorkspaceEntity(
+                id = id,
+                name = name.trim().ifEmpty { "Workspace" },
+                defaultEndpointProfileId = null,
+                createdAt = createdAt
+            )
+        }
         workspaceDao.insertWorkspace(entity)
         return entity.toDomain()
     }
@@ -182,6 +217,8 @@ class ConversationRepository(
     private val attachmentRepository: AttachmentRepository? = null,
     private val clock: () -> Long = { System.currentTimeMillis() }
 ) {
+    private val emptyConversationMutex = Mutex()
+
     fun getConversations(workspaceId: String): Flow<List<Conversation>> {
         return conversationDao.getConversationsForWorkspace(workspaceId).map { list ->
             list.map { it.toDomain() }
@@ -194,6 +231,41 @@ class ConversationRepository(
 
     suspend fun getLatestConversation(): Conversation? {
         return conversationDao.getLatestConversation()?.toDomain()
+    }
+
+    suspend fun findExistingEmptyConversation(workspaceId: String): Conversation? {
+        val workspaceConversations = conversationDao
+            .getConversationsForWorkspace(workspaceId)
+            .first()
+        return workspaceConversations.firstOrNull { conv ->
+            isDefaultUntitledTitle(conv.title) &&
+                messageDao.getMessagesList(conv.id).isEmpty()
+        }?.toDomain()
+    }
+
+    suspend fun getOrCreateEmptyConversation(
+        workspaceId: String,
+        profileId: String,
+        title: String = "New Chat",
+        isThinkingEnabled: Boolean = true
+    ): Conversation = emptyConversationMutex.withLock {
+        val existingEmpty = findExistingEmptyConversation(workspaceId)
+        if (existingEmpty != null) {
+            return@withLock existingEmpty
+        }
+        createConversation(
+            workspaceId = workspaceId,
+            title = title,
+            profileId = profileId,
+            isThinkingEnabled = isThinkingEnabled
+        )
+    }
+
+    private fun isDefaultUntitledTitle(rawTitle: String): Boolean {
+        val normalized = rawTitle.trim().lowercase()
+        return normalized.isEmpty() ||
+            normalized == "new chat" ||
+            normalized == "new conversation"
     }
 
     suspend fun createConversation(
@@ -216,8 +288,30 @@ class ConversationRepository(
         return entity.toDomain()
     }
 
-    suspend fun updateTitle(id: String, newTitle: String) {
-        conversationDao.updateTitle(id, newTitle, clock())
+    suspend fun updateTitle(id: String, newTitle: String): String {
+        val resolvedTitle = resolveUniqueTitleForConversation(
+            conversationId = id,
+            desiredTitle = newTitle,
+            fallbackTitle = "Chat"
+        )
+        conversationDao.updateTitle(id, resolvedTitle, clock())
+        return resolvedTitle
+    }
+
+    private suspend fun resolveUniqueTitleForConversation(
+        conversationId: String,
+        desiredTitle: String,
+        fallbackTitle: String = "Chat"
+    ): String {
+        val conv = conversationDao.getConversationById(conversationId)
+            ?: return ConversationTitleDeduplicator.resolveUniqueTitle(desiredTitle, emptyList(), fallbackTitle)
+        val workspaceConvs = conversationDao.getConversationsForWorkspace(conv.workspaceId).first()
+        val otherTitles = workspaceConvs.filter { it.id != conversationId }.map { it.title }
+        return ConversationTitleDeduplicator.resolveUniqueTitle(
+            desiredTitle = desiredTitle,
+            existingTitles = otherTitles,
+            fallbackTitle = fallbackTitle
+        )
     }
 
     suspend fun updateProfile(id: String, profileId: String) {
@@ -267,6 +361,27 @@ class ConversationRepository(
         return messageDao.getMessageWithDetailsById(id)?.toDomain()
     }
 
+    suspend fun getLastMessagePreviews(conversationIds: List<String>): Map<String, String> {
+        if (conversationIds.isEmpty()) return emptyMap()
+        val previews = LinkedHashMap<String, String>(conversationIds.size)
+        for (convId in conversationIds) {
+            val msgs = runCatching { messageDao.getMessagesList(convId) }.getOrDefault(emptyList())
+            val lastNonBlank = msgs.lastOrNull {
+                com.example.domain.ronova.RonovaContextWindowBuilder.stripThinkingBlocks(it.content).isNotBlank()
+            }
+            val cleaned = lastNonBlank?.let {
+                com.example.domain.ronova.RonovaContextWindowBuilder.stripThinkingBlocks(it.content)
+                    .replace('\n', ' ')
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+            }.orEmpty()
+            if (cleaned.isNotEmpty()) {
+                previews[convId] = cleaned
+            }
+        }
+        return previews
+    }
+
     /**
      * Atomically creates a user message with its initial [QuestionVersion], promoting any staged
      * draft attachments for [conversationId] (when [promoteDraftAttachments] is true) and/or
@@ -314,6 +429,12 @@ class ConversationRepository(
             att.toMetadataOnlyEntity(createdAt = now)
         }.distinctBy { it.attachmentId }
 
+        val autoTitle = resolveUniqueTitleForConversation(
+            conversationId = conversationId,
+            desiredTitle = content.take(30).trim().ifEmpty { "Chat" },
+            fallbackTitle = "Chat"
+        )
+
         messageDao.createUserMessageAndPromoteDraftAtomically(
             message = messageEntity,
             initialVersion = initialVersion,
@@ -321,7 +442,7 @@ class ConversationRepository(
             promoteDraftAttachments = promoteDraftAttachments,
             now = now,
             metadataOnlyAttachments = metadataEntities,
-            autoTitleIfFirstUserMessage = content.take(30).trim().ifEmpty { "Chat" }
+            autoTitleIfFirstUserMessage = autoTitle
         )
         return requireNotNull(getMessageById(messageId)) {
             "Created user message could not be loaded: $messageId"
@@ -758,9 +879,14 @@ class ConversationRepository(
         if (role == "user") {
             val existingCount = messageDao.countUserMessages(conversationId)
             if (existingCount <= 1) {
+                val autoTitle = resolveUniqueTitleForConversation(
+                    conversationId = conversationId,
+                    desiredTitle = entity.content.take(30).trim().ifEmpty { "Chat" },
+                    fallbackTitle = "Chat"
+                )
                 conversationDao.updateTitle(
                     id = conversationId,
-                    newTitle = entity.content.take(30).trim().ifEmpty { "Chat" },
+                    newTitle = autoTitle,
                     updatedAt = now
                 )
             }
@@ -894,7 +1020,7 @@ class ConversationRepository(
                 reasoningContent = av.reasoningContent,
                 thoughtDurationSeconds = av.thoughtDurationSeconds,
                 providerType = null,
-                modelName = null,
+                modelName = av.modelName,
                 generationStatus = generationStatus,
                 createdAt = av.createdAt
             )
@@ -961,6 +1087,7 @@ class ConversationRepository(
         content = content,
         reasoningContent = reasoningContent,
         thoughtDurationSeconds = thoughtDurationSeconds,
+        modelName = modelName,
         createdAt = createdAt
     )
 
@@ -1033,7 +1160,9 @@ class ConversationRepository(
             answerHistory = orderedAnswers,
             activeAnswerIndex = resolvedAnswerIdx,
             parentUserMessageId = message.parentUserMessageId,
-            generationStatus = message.generationStatus
+            generationStatus = message.generationStatus,
+            modelName = orderedAnswers.getOrNull(resolvedAnswerIdx)?.modelName
+                ?: orderedAnswers.firstOrNull { !it.modelName.isNullOrBlank() }?.modelName
         )
     }
 

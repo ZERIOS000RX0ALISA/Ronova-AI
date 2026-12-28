@@ -56,7 +56,10 @@ data class AddModelUiState(
     val ronovaError: String? = null,
     val isPushingSelection: Boolean = false,
     val ronovaSyncStatusMessage: String? = null,
-    val ronovaPushError: String? = null
+    val ronovaPushError: String? = null,
+    val ronovaUsername: String = "",
+    val ronovaPin: String = "",
+    val isRonovaPinVisible: Boolean = false
 )
 
 class AddModelViewModel(
@@ -86,7 +89,9 @@ class AddModelViewModel(
                 ?: "http://192.168.1.10:1234",
             isRonovaConnected = initialRonovaState?.isConnected ?: false,
             ronovaCatalog = initialRonovaState?.catalog,
-            ronovaSelection = initialRonovaState?.selection ?: RonovaUserSelection()
+            ronovaSelection = initialRonovaState?.selection ?: RonovaUserSelection(),
+            ronovaUsername = initialRonovaState?.username ?: "",
+            ronovaPin = initialRonovaState?.pin ?: ""
         )
     )
     val uiState: StateFlow<AddModelUiState> = _uiState.asStateFlow()
@@ -117,8 +122,38 @@ class AddModelViewModel(
         }
     }
 
+    fun updateRonovaUsername(username: String) {
+        val sanitized = RonovaServerClient.sanitizeUsername(username)
+        val currentPin = _uiState.value.ronovaPin
+        ronovaServerStore?.saveUserCredentials(sanitized, currentPin)
+        _uiState.update {
+            it.copy(
+                ronovaUsername = sanitized,
+                ronovaError = null,
+                ronovaPushError = null
+            )
+        }
+    }
+
+    fun updateRonovaPin(pin: String) {
+        val currentUsername = _uiState.value.ronovaUsername
+        ronovaServerStore?.saveUserCredentials(currentUsername, pin)
+        _uiState.update {
+            it.copy(
+                ronovaPin = pin,
+                ronovaError = null,
+                ronovaPushError = null
+            )
+        }
+    }
+
+    fun toggleRonovaPinVisibility() {
+        _uiState.update { it.copy(isRonovaPinVisible = !it.isRonovaPinVisible) }
+    }
+
     fun connectAndSyncRonovaServer() {
-        val rawUrl = _uiState.value.ronovaServerUrl.trim()
+        val currentState = _uiState.value
+        val rawUrl = currentState.ronovaServerUrl.trim()
         if (rawUrl.isEmpty()) {
             _uiState.update {
                 it.copy(ronovaError = "Please enter your Ronova Server URL (e.g. http://192.168.1.10:1234).")
@@ -146,7 +181,11 @@ class AddModelViewModel(
         }
 
         viewModelScope.launch {
-            val result = ronovaServerClient.fetchSettingTxt(normalizedUrl)
+            val result = ronovaServerClient.fetchSettingTxt(
+                baseUrl = normalizedUrl,
+                username = currentState.ronovaUsername,
+                pin = currentState.ronovaPin
+            )
             val duration = System.currentTimeMillis() - startTime
             result.fold(
                 onSuccess = { catalog ->
@@ -155,6 +194,13 @@ class AddModelViewModel(
                         isConnected = true,
                         catalog = catalog
                     )
+                    ronovaServerClient.fetchSafetyStatus(
+                        baseUrl = normalizedUrl,
+                        username = currentState.ronovaUsername,
+                        pin = currentState.ronovaPin
+                    ).onSuccess { safetyStatus ->
+                        ronovaServerStore?.saveSafetyStatus(safetyStatus)
+                    }
                     val currentSelection = ronovaServerStore?.state?.value?.selection
                         ?: _uiState.value.ronovaSelection
                     val savedProfile = upsertRonovaEndpointProfile(
@@ -245,7 +291,12 @@ class AddModelViewModel(
                 return@launch
             }
 
-            val pushResult = ronovaServerClient.pushSettingUsTxt(targetBaseUrl, updatedSelection)
+            val pushResult = ronovaServerClient.pushSettingUsTxt(
+                baseUrl = targetBaseUrl,
+                selection = updatedSelection,
+                username = currentState.ronovaUsername,
+                pin = currentState.ronovaPin
+            )
             pushResult.fold(
                 onSuccess = {
                     _uiState.update {

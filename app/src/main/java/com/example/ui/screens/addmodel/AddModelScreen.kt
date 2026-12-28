@@ -45,8 +45,10 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
@@ -293,6 +295,9 @@ fun AddModelScreen(
                         state = state,
                         onServerUrlChange = { viewModel.updateRonovaServerUrl(it) },
                         onApplyPreset = { viewModel.applyRonovaServerPreset(it) },
+                        onUsernameChange = { viewModel.updateRonovaUsername(it) },
+                        onPinChange = { viewModel.updateRonovaPin(it) },
+                        onTogglePinVisibility = { viewModel.toggleRonovaPinVisibility() },
                         onConnectAndSync = { viewModel.connectAndSyncRonovaServer() },
                         onSelectionChange = { transform -> viewModel.updateRonovaSelection(transform) },
                         onRetryPush = { viewModel.retryPushRonovaSelection() },
@@ -753,6 +758,9 @@ private fun RonovaServerControllerPanel(
     state: AddModelUiState,
     onServerUrlChange: (String) -> Unit,
     onApplyPreset: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPinChange: (String) -> Unit,
+    onTogglePinVisibility: () -> Unit,
     onConnectAndSync: () -> Unit,
     onSelectionChange: ((RonovaUserSelection) -> RonovaUserSelection) -> Unit,
     onRetryPush: () -> Unit,
@@ -921,6 +929,93 @@ private fun RonovaServerControllerPanel(
                     } else if (state.ronovaError != null) {
                         ErrorBannerRow(message = state.ronovaError)
                     }
+                }
+            }
+
+            // Compact Local Identity (Memory Profile) Card
+            Text(
+                text = "LOCAL IDENTITY (MEMORY PROFILE)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MutedAsh,
+                letterSpacing = 1.sp
+            )
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+                border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Optional per-user headers (X-Ronova-User & X-Ronova-Pin) for server-side memory isolation.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedAsh
+                    )
+                    OutlinedTextField(
+                        value = state.ronovaUsername,
+                        onValueChange = onUsernameChange,
+                        label = { Text("Username") },
+                        placeholder = { Text("e.g. ronova_user") },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = null,
+                                tint = MutedAsh
+                            )
+                        },
+                        supportingText = {
+                            Text(
+                                text = "Alphanumeric, _ and - only",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedAsh
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = textFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ronova_username_input")
+                    )
+                    OutlinedTextField(
+                        value = state.ronovaPin,
+                        onValueChange = onPinChange,
+                        label = { Text("PIN / Passcode") },
+                        placeholder = { Text("Enter server PIN") },
+                        singleLine = true,
+                        visualTransformation = if (state.isRonovaPinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = MutedAsh
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = onTogglePinVisibility,
+                                modifier = Modifier.testTag("ronova_pin_visibility_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isRonovaPinVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (state.isRonovaPinVisible) "Hide PIN" else "Show PIN",
+                                    tint = MutedAsh
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = textFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ronova_pin_input")
+                    )
                 }
             }
 

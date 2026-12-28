@@ -11,26 +11,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -38,6 +47,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,16 +60,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
+import com.example.domain.ronova.RonovaServerClient
 import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.GazeGold
+import com.example.ui.theme.HorizonFlare
 import com.example.ui.theme.MutedAsh
 import com.example.ui.theme.PaleSilverIvory
 import com.example.ui.theme.RonovaCrimson
@@ -67,11 +80,17 @@ import com.example.ui.theme.SmokedCrimsonSlate
 @Composable
 fun SettingsDialog(
     currentSettings: AppSettings,
+    initialRonovaUsername: String = "",
+    initialRonovaPin: String = "",
     onSaveSettings: (AppSettings) -> Unit,
+    onSaveRonovaCredentials: ((String, String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var selectedLanguage by remember { mutableStateOf(AppLanguage.fromCode(currentSettings.language)) }
     var thinkingEnabled by remember { mutableStateOf(currentSettings.defaultThinkingEnabled) }
+    var ronovaUsername by remember { mutableStateOf(initialRonovaUsername) }
+    var ronovaPin by remember { mutableStateOf(initialRonovaPin) }
+    var isPinVisible by remember { mutableStateOf(false) }
     var isDiagnosticsOpen by remember { mutableStateOf(false) }
 
     if (isDiagnosticsOpen) {
@@ -80,23 +99,33 @@ fun SettingsDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Card(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 520.dp)
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-            border = androidx.compose.foundation.BorderStroke(1.dp, CrimsonBorderSubtle),
-            elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp)
+                    .widthIn(max = 520.dp),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                ) {
                 // Header
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -106,14 +135,13 @@ fun SettingsDialog(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(RonovaCrimson.copy(alpha = 0.16f))
-                            .border(1.dp, RonovaCrimson.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                            .background(RonovaCrimson.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Settings,
                             contentDescription = null,
-                            tint = RonovaCrimson,
+                            tint = HorizonFlare,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -133,7 +161,7 @@ fun SettingsDialog(
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = CrimsonBorderSubtle)
+                HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
 
                 Column(
                     modifier = Modifier
@@ -153,8 +181,7 @@ fun SettingsDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(ElevatedCrimsonSlate)
-                                .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.04f))
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -181,7 +208,6 @@ fun SettingsDialog(
                                         .size(12.dp)
                                         .clip(CircleShape)
                                         .background(AbyssObsidian)
-                                        .border(1.dp, CrimsonBorderSubtle, CircleShape)
                                 )
                                 Box(
                                     modifier = Modifier
@@ -193,7 +219,7 @@ fun SettingsDialog(
                         }
                     }
 
-                    HorizontalDivider(color = CrimsonBorderSubtle.copy(alpha = 0.7f))
+                    HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
 
                     // 2. Language & Direction Section
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -216,12 +242,7 @@ fun SettingsDialog(
                                     .heightIn(min = 52.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(
-                                        if (isSelected) RonovaCrimson.copy(alpha = 0.14f) else ElevatedCrimsonSlate.copy(alpha = 0.55f)
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isSelected) RonovaCrimson.copy(alpha = 0.65f) else CrimsonBorderSubtle,
-                                        shape = RoundedCornerShape(12.dp)
+                                        if (isSelected) RonovaCrimson.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f)
                                     )
                                     .clickable { selectedLanguage = lang }
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -260,26 +281,21 @@ fun SettingsDialog(
                         }
                     }
 
-                    HorizontalDivider(color = CrimsonBorderSubtle.copy(alpha = 0.7f))
+                    HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
 
                     // 3. Reasoning Section
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader(
                             icon = Icons.Default.Psychology,
                             title = "REASONING",
-                            tint = GazeGold
+                            tint = HorizonFlare
                         )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 56.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(ElevatedCrimsonSlate)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (thinkingEnabled) GazeGold.copy(alpha = 0.45f) else CrimsonBorderSubtle,
-                                    shape = RoundedCornerShape(12.dp)
-                                )
+                                .background(Color.White.copy(alpha = 0.04f))
                                 .clickable { thinkingEnabled = !thinkingEnabled }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -307,19 +323,122 @@ fun SettingsDialog(
                                 checked = thinkingEnabled,
                                 onCheckedChange = { thinkingEnabled = it },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = AbyssObsidian,
-                                    checkedTrackColor = GazeGold,
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = RonovaCrimson,
                                     uncheckedThumbColor = MutedAsh,
-                                    uncheckedTrackColor = SmokedCrimsonSlate,
-                                    uncheckedBorderColor = CrimsonBorderSubtle
+                                    uncheckedTrackColor = Color.White.copy(alpha = 0.08f),
+                                    uncheckedBorderColor = Color.Transparent
                                 )
                             )
                         }
                     }
 
-                    HorizontalDivider(color = CrimsonBorderSubtle.copy(alpha = 0.7f))
+                    HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
 
-                    // 4. Diagnostics / Ronova Log Section
+                    // 4. Local Identity (Memory Profile) for Ronova Server
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SectionHeader(
+                            icon = Icons.Default.Person,
+                            title = "LOCAL IDENTITY (MEMORY PROFILE)",
+                            tint = HorizonFlare
+                        )
+                        Text(
+                            text = "Isolates long-term memory per user on Ronova Server (sent via X-Ronova-User & X-Ronova-Pin).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedAsh
+                        )
+                        TextField(
+                            value = ronovaUsername,
+                            onValueChange = { raw ->
+                                ronovaUsername = RonovaServerClient.sanitizeUsername(raw)
+                            },
+                            label = { Text("Username") },
+                            placeholder = { Text("e.g. ronova_user") },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = MutedAsh
+                                )
+                            },
+                            supportingText = {
+                                Text(
+                                    text = "Letters, numbers, _ and - only",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MutedAsh
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.White.copy(alpha = 0.05f),
+                                unfocusedContainerColor = Color.White.copy(alpha = 0.04f),
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                                errorIndicatorColor = Color.Transparent,
+                                focusedLabelColor = HorizonFlare,
+                                unfocusedLabelColor = MutedAsh,
+                                focusedTextColor = PaleSilverIvory,
+                                unfocusedTextColor = PaleSilverIvory,
+                                focusedPlaceholderColor = MutedAsh,
+                                unfocusedPlaceholderColor = MutedAsh
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_ronova_username_input")
+                        )
+                        TextField(
+                            value = ronovaPin,
+                            onValueChange = { ronovaPin = it },
+                            label = { Text("PIN / Passcode") },
+                            placeholder = { Text("Enter server PIN") },
+                            singleLine = true,
+                            visualTransformation = if (isPinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = MutedAsh
+                                )
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { isPinVisible = !isPinVisible },
+                                    modifier = Modifier.testTag("settings_ronova_pin_visibility_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPinVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (isPinVisible) "Hide PIN" else "Show PIN",
+                                        tint = MutedAsh
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.White.copy(alpha = 0.05f),
+                                unfocusedContainerColor = Color.White.copy(alpha = 0.04f),
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                                errorIndicatorColor = Color.Transparent,
+                                focusedLabelColor = HorizonFlare,
+                                unfocusedLabelColor = MutedAsh,
+                                focusedTextColor = PaleSilverIvory,
+                                unfocusedTextColor = PaleSilverIvory,
+                                focusedPlaceholderColor = MutedAsh,
+                                unfocusedPlaceholderColor = MutedAsh
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_ronova_pin_input")
+                        )
+                    }
+
+                    HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
+
+                    // 5. Diagnostics / Ronova Log Section
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader(
                             icon = Icons.Default.BugReport,
@@ -331,8 +450,7 @@ fun SettingsDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 56.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(ElevatedCrimsonSlate)
-                                .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.04f))
                                 .clickable { isDiagnosticsOpen = true }
                                 .padding(horizontal = 14.dp, vertical = 12.dp)
                                 .testTag("open_ronova_log_button"),
@@ -363,10 +481,10 @@ fun SettingsDialog(
                     }
                 }
 
-                HorizontalDivider(color = CrimsonBorderSubtle)
-                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                // Footer Buttons
+                // Pinned Footer Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -391,6 +509,7 @@ fun SettingsDialog(
                                     defaultThinkingEnabled = thinkingEnabled
                                 )
                             )
+                            onSaveRonovaCredentials?.invoke(ronovaUsername, ronovaPin)
                             onDismiss()
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -409,6 +528,7 @@ fun SettingsDialog(
                     }
                 }
             }
+        }
         }
     }
 }
