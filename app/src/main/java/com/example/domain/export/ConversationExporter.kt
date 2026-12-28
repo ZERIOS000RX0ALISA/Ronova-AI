@@ -51,13 +51,13 @@ object ConversationExporter {
     private val MULTI_UNDERSCORE = Regex("_+")
 
     private val TOOL_BLOCK_REGEX = Regex(
-        pattern = "(?is)<tool_call>([\\s\\S]*?)</tool_call>|<tool_response>([\\s\\S]*?)</tool_response>|```(?:tool|tool_call|miyo|json_tool)\\s*([\\s\\S]*?)```"
+        pattern = "(?is)<tool_call>([\\s\\S]*?)</tool_call>|<tool_response>([\\s\\S]*?)</tool_response>|```(?:tool|tool_call|silverplace|miyo|json_tool)\\s*([\\s\\S]*?)```"
     )
-    private val MIYO_LINE_REGEX = Regex(
-        pattern = "(?im)^\\s*(?:[-*]\\s*)?(?:\\[?(?:miyo_search|miyo\\s*memory|miyo\\s*search|tool\\s*call|tool\\s*result|retrieved\\s*sources?)\\]?|miyo_search\\s*\\().+$"
+    private val SILVERPLACE_LINE_REGEX = Regex(
+        pattern = "(?im)^\\s*(?:[-*]\\s*)?(?:\\[?(?:silverplace(?:_search|_map|_read|\\s*memory|\\s*search|\\s*map)?|miyo_search|miyo\\s*memory|miyo\\s*search|tool\\s*call|tool\\s*result|retrieved\\s*sources?)\\]?|(?:silverplace_search|silverplace_map|silverplace_read|miyo_search)\\s*\\().+$"
     )
     private val SOURCES_SECTION_REGEX = Regex(
-        pattern = "(?is)(?:^|\\n)(?:#{1,4}\\s*)?(?:Sources|Retrieved Sources|Miyo Sources)\\s*:\\s*\\n((?:\\s*[-*\\d.]+.+\\n?)+)"
+        pattern = "(?is)(?:^|\\n)(?:#{1,4}\\s*)?(?:Sources|Retrieved Sources|SilverPlace Sources|Miyo Sources)\\s*:\\s*\\n((?:\\s*[-*\\d.]+.+\\n?)+)"
     )
 
     fun sanitizeFileNameStem(rawTitle: String, maxChars: Int = 60): String {
@@ -107,7 +107,7 @@ object ConversationExporter {
         )
     }
 
-    internal fun extractToolAndMiyoSteps(
+    internal fun extractToolAndSilverPlaceSteps(
         reasoning: String?,
         content: String
     ): List<String> {
@@ -119,7 +119,7 @@ object ConversationExporter {
                 val raw = match.value.trim()
                 if (raw.isNotEmpty()) steps.add(raw)
             }
-            MIYO_LINE_REGEX.findAll(source).forEach { match ->
+            SILVERPLACE_LINE_REGEX.findAll(source).forEach { match ->
                 val line = match.value.trim()
                 if (line.isNotEmpty()) steps.add(line)
             }
@@ -163,7 +163,7 @@ object ConversationExporter {
                 ?.takeIf { it.isNotBlank() && it != "null" }
             val duration = activeAnswer?.thoughtDurationSeconds ?: message.thoughtDurationSeconds
             val body = activeAnswer?.content?.takeIf { it.isNotEmpty() } ?: message.content
-            val toolSteps = extractToolAndMiyoSteps(reasoning, body)
+            val toolSteps = extractToolAndSilverPlaceSteps(reasoning, body)
             ResolvedMessageParts(
                 roleLabel = "ASSISTANT",
                 markdownHeading = "Assistant",
@@ -257,7 +257,7 @@ object ConversationExporter {
                 }
                 if (combinedToolEntries.isNotEmpty()) {
                     appendLine("<details>")
-                    appendLine("<summary>Tool Calls / Miyo Steps (${combinedToolEntries.size})</summary>")
+                    appendLine("<summary>Tool Calls / SilverPlace Steps (${combinedToolEntries.size})</summary>")
                     appendLine()
                     combinedToolEntries.forEach { step ->
                         appendLine("```text")
@@ -565,7 +565,7 @@ object ConversationExporter {
                     val totalToolCount = parts.toolEvents.size + parts.toolSteps.size
                     if (totalToolCount > 0) {
                         appendLine("<details class=\"tool-block\">")
-                        appendLine("<summary>Tool Calls / Miyo Steps ($totalToolCount)</summary>")
+                        appendLine("<summary>Tool Calls / SilverPlace Steps ($totalToolCount)</summary>")
                         appendLine("<div class=\"details-body\" dir=\"ltr\">")
                         parts.toolEvents.forEach { event ->
                             val stateClass = event.state.code

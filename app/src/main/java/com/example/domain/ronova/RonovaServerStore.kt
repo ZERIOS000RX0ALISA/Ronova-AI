@@ -9,9 +9,17 @@ import com.example.data.security.KeystoreSecurityHelper
 import com.example.domain.collam.CollamJsonParser
 import com.example.domain.collam.CollamProposal
 import com.example.domain.collam.StudioImageItem
+import com.example.domain.mozart.MozartEngineStatus
+import com.example.domain.mozart.MozartJsonParser
+import com.example.domain.mozart.MozartProposal
+import com.example.domain.mozart.MozartTrackItem
 import com.example.domain.safety.SafetyMode
 import com.example.domain.safety.SafetyStatusResponse
+import com.example.domain.workspaces.IndexingStatusResponse
+import com.example.domain.workspaces.PendingDeleteAction
+import com.example.domain.workspaces.PendingDeleteType
 import com.example.domain.workspaces.WorkspaceJsonParser
+import com.example.domain.workspaces.WorkspaceMapEntry
 import com.example.domain.workspaces.WorkspaceMetadata
 import com.example.domain.workspaces.WorkspaceSourceItem
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,6 +74,10 @@ data class RonovaServerState(
     val messageToolEvents: Map<String, List<RonovaToolEvent>> = emptyMap(),
     val messageCollamProposals: Map<String, CollamProposal> = emptyMap(),
     val messageCollamResults: Map<String, List<StudioImageItem>> = emptyMap(),
+    val messageMozartProposals: Map<String, MozartProposal> = emptyMap(),
+    val messageMozartTracks: Map<String, MozartTrackItem> = emptyMap(),
+    val mozartLibraryTracks: List<MozartTrackItem> = emptyList(),
+    val mozartEngineStatus: MozartEngineStatus? = null,
     val messagePerformanceMetrics: Map<String, MessagePerformanceMetrics> = emptyMap(),
     val endpointProfileId: String = DEFAULT_RONOVA_ENDPOINT_ID,
     val lastSyncedAtMs: Long = 0L,
@@ -75,7 +87,10 @@ data class RonovaServerState(
     val isSafetySynced: Boolean = false,
     val activeWorkspaceId: String = "",
     val workspaceMetadataById: Map<String, WorkspaceMetadata> = emptyMap(),
-    val workspaceSourcesById: Map<String, List<WorkspaceSourceItem>> = emptyMap()
+    val workspaceSourcesById: Map<String, List<WorkspaceSourceItem>> = emptyMap(),
+    val workspaceMapsById: Map<String, List<WorkspaceMapEntry>> = emptyMap(),
+    val indexingStatus: IndexingStatusResponse? = null,
+    val pendingDeletes: List<PendingDeleteAction> = emptyList()
 ) {
     fun telemetryForModel(modelName: String): RonovaUsageTelemetry {
         val clean = modelName.trim()
@@ -114,6 +129,11 @@ data class RonovaServerState(
     fun sourcesForWorkspace(workspaceId: String): List<WorkspaceSourceItem> {
         if (workspaceId.isBlank()) return emptyList()
         return workspaceSourcesById[workspaceId].orEmpty()
+    }
+
+    fun mapEntriesForWorkspace(workspaceId: String): List<WorkspaceMapEntry> {
+        if (workspaceId.isBlank()) return emptyList()
+        return workspaceMapsById[workspaceId].orEmpty()
     }
 
     companion object {
@@ -182,6 +202,9 @@ class RonovaServerStore(
         val messageToolEvents = decodeMessageToolEvents(prefs.getString(KEY_MESSAGE_TOOL_EVENTS_JSON, null))
         val messageCollamProposals = decodeMessageCollamProposals(prefs.getString(KEY_MESSAGE_COLLAM_PROPOSALS_JSON, null))
         val messageCollamResults = decodeMessageCollamResults(prefs.getString(KEY_MESSAGE_COLLAM_RESULTS_JSON, null))
+        val messageMozartProposals = decodeMessageMozartProposals(prefs.getString(KEY_MESSAGE_MOZART_PROPOSALS_JSON, null))
+        val messageMozartTracks = decodeMessageMozartTracks(prefs.getString(KEY_MESSAGE_MOZART_TRACKS_JSON, null))
+        val mozartLibraryTracks = decodeMozartLibraryTracks(prefs.getString(KEY_MOZART_LIBRARY_TRACKS_JSON, null))
         val messagePerformanceMetrics = decodeMessagePerformanceMetrics(
             prefs.getString(KEY_MESSAGE_PERFORMANCE_METRICS_JSON, null)
         )
@@ -201,6 +224,8 @@ class RonovaServerStore(
         val activeWorkspaceId = prefs.getString(KEY_ACTIVE_WORKSPACE_ID, "") ?: ""
         val workspaceMetadataById = decodeWorkspaceMetadataMap(prefs.getString(KEY_WORKSPACE_METADATA_JSON, null))
         val workspaceSourcesById = decodeWorkspaceSourcesMap(prefs.getString(KEY_WORKSPACE_SOURCES_JSON, null))
+        val workspaceMapsById = decodeWorkspaceMapsMap(prefs.getString(KEY_WORKSPACE_MAPS_JSON, null))
+        val pendingDeletes = decodePendingDeletes(prefs.getString(KEY_PENDING_DELETES_JSON, null))
         return RonovaServerState(
             serverBaseUrl = baseUrl,
             isConnected = isConnected,
@@ -226,6 +251,9 @@ class RonovaServerStore(
             messageToolEvents = messageToolEvents,
             messageCollamProposals = messageCollamProposals,
             messageCollamResults = messageCollamResults,
+            messageMozartProposals = messageMozartProposals,
+            messageMozartTracks = messageMozartTracks,
+            mozartLibraryTracks = mozartLibraryTracks,
             messagePerformanceMetrics = messagePerformanceMetrics,
             endpointProfileId = RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID,
             lastSyncedAtMs = lastSyncedAtMs,
@@ -235,7 +263,9 @@ class RonovaServerStore(
             isSafetySynced = false,
             activeWorkspaceId = activeWorkspaceId,
             workspaceMetadataById = workspaceMetadataById,
-            workspaceSourcesById = workspaceSourcesById
+            workspaceSourcesById = workspaceSourcesById,
+            workspaceMapsById = workspaceMapsById,
+            pendingDeletes = pendingDeletes
         )
     }
 
@@ -483,6 +513,73 @@ class RonovaServerStore(
         _state.value = _state.value.copy(messageCollamResults = updated)
     }
 
+    fun saveMessageMozartProposal(messageId: String, proposal: MozartProposal) {
+        if (messageId.isBlank()) return
+        val updated = LinkedHashMap<String, MozartProposal>(_state.value.messageMozartProposals).apply {
+            remove(messageId)
+            put(messageId, proposal)
+        }
+        while (updated.size > MAX_PERSISTED_TOOL_EVENT_MESSAGES) {
+            val oldestKey = updated.keys.firstOrNull() ?: break
+            updated.remove(oldestKey)
+        }
+        val snapshot = updated.toMap()
+        prefs.edit()
+            .putString(KEY_MESSAGE_MOZART_PROPOSALS_JSON, encodeMessageMozartProposals(snapshot))
+            .apply()
+        _state.value = _state.value.copy(messageMozartProposals = snapshot)
+    }
+
+    fun saveMessageMozartTrack(messageId: String, track: MozartTrackItem) {
+        if (messageId.isBlank()) return
+        val updated = LinkedHashMap<String, MozartTrackItem>(_state.value.messageMozartTracks).apply {
+            remove(messageId)
+            put(messageId, track)
+        }
+        while (updated.size > MAX_PERSISTED_TOOL_EVENT_MESSAGES) {
+            val oldestKey = updated.keys.firstOrNull() ?: break
+            updated.remove(oldestKey)
+        }
+        val snapshot = updated.toMap()
+        prefs.edit()
+            .putString(KEY_MESSAGE_MOZART_TRACKS_JSON, encodeMessageMozartTracks(snapshot))
+            .apply()
+        _state.value = _state.value.copy(messageMozartTracks = snapshot)
+    }
+
+    fun saveMozartLibraryTracks(tracks: List<MozartTrackItem>) {
+        val cleaned = tracks.distinctBy { it.id }.sortedByDescending { it.timestampMs }
+        prefs.edit()
+            .putString(KEY_MOZART_LIBRARY_TRACKS_JSON, encodeMozartLibraryTracks(cleaned))
+            .apply()
+        _state.value = _state.value.copy(mozartLibraryTracks = cleaned)
+    }
+
+    fun upsertMozartLibraryTrack(track: MozartTrackItem) {
+        val merged = (listOf(track) + _state.value.mozartLibraryTracks)
+            .distinctBy { it.id }
+            .sortedByDescending { it.timestampMs }
+        saveMozartLibraryTracks(merged)
+    }
+
+    fun removeMozartLibraryTrack(trackId: String) {
+        if (trackId.isBlank()) return
+        val updatedLibrary = _state.value.mozartLibraryTracks.filterNot { it.id == trackId }
+        val updatedMsgTracks = _state.value.messageMozartTracks.filterValues { it.id != trackId }
+        prefs.edit()
+            .putString(KEY_MOZART_LIBRARY_TRACKS_JSON, encodeMozartLibraryTracks(updatedLibrary))
+            .putString(KEY_MESSAGE_MOZART_TRACKS_JSON, encodeMessageMozartTracks(updatedMsgTracks))
+            .apply()
+        _state.value = _state.value.copy(
+            mozartLibraryTracks = updatedLibrary,
+            messageMozartTracks = updatedMsgTracks
+        )
+    }
+
+    fun saveMozartEngineStatus(status: MozartEngineStatus?) {
+        _state.value = _state.value.copy(mozartEngineStatus = status)
+    }
+
     fun saveMessagePerformanceMetrics(
         messageId: String?,
         answerId: String?,
@@ -556,15 +653,18 @@ class RonovaServerStore(
         if (workspaceId.isBlank()) return
         val updatedMeta = _state.value.workspaceMetadataById - workspaceId
         val updatedSources = _state.value.workspaceSourcesById - workspaceId
+        val updatedMaps = _state.value.workspaceMapsById - workspaceId
         val nextActive = if (_state.value.activeWorkspaceId == workspaceId) "" else _state.value.activeWorkspaceId
         prefs.edit()
             .putString(KEY_WORKSPACE_METADATA_JSON, encodeWorkspaceMetadataMap(updatedMeta))
             .putString(KEY_WORKSPACE_SOURCES_JSON, encodeWorkspaceSourcesMap(updatedSources))
+            .putString(KEY_WORKSPACE_MAPS_JSON, encodeWorkspaceMapsMap(updatedMaps))
             .putString(KEY_ACTIVE_WORKSPACE_ID, nextActive)
             .apply()
         _state.value = _state.value.copy(
             workspaceMetadataById = updatedMeta,
             workspaceSourcesById = updatedSources,
+            workspaceMapsById = updatedMaps,
             activeWorkspaceId = nextActive
         )
     }
@@ -582,6 +682,81 @@ class RonovaServerStore(
             .putString(KEY_WORKSPACE_SOURCES_JSON, encodeWorkspaceSourcesMap(updated))
             .apply()
         _state.value = _state.value.copy(workspaceSourcesById = updated)
+    }
+
+    fun saveWorkspaceMap(workspaceId: String, entries: List<WorkspaceMapEntry>) {
+        if (workspaceId.isBlank()) return
+        val updated = _state.value.workspaceMapsById.toMutableMap().apply {
+            if (entries.isEmpty()) {
+                remove(workspaceId)
+            } else {
+                put(workspaceId, entries)
+            }
+        }.toMap()
+        prefs.edit()
+            .putString(KEY_WORKSPACE_MAPS_JSON, encodeWorkspaceMapsMap(updated))
+            .apply()
+        _state.value = _state.value.copy(workspaceMapsById = updated)
+    }
+
+    fun migrateWorkspaceData(
+        oldWorkspaceId: String,
+        newWorkspaceId: String,
+        updatedMetadata: WorkspaceMetadata? = null
+    ) {
+        val cleanOld = oldWorkspaceId.trim()
+        val cleanNew = newWorkspaceId.trim()
+        if (cleanNew.isEmpty()) return
+
+        val current = _state.value
+        val updatedMeta = current.workspaceMetadataById.toMutableMap()
+        val existingOldMeta = if (cleanOld.isNotEmpty() && cleanOld != cleanNew) {
+            updatedMeta.remove(cleanOld)
+        } else {
+            updatedMeta[cleanNew]
+        }
+        val finalMeta = (updatedMetadata ?: existingOldMeta)?.copy(localWorkspaceId = cleanNew)
+        if (finalMeta != null) {
+            updatedMeta[cleanNew] = finalMeta
+        }
+
+        val updatedSources = current.workspaceSourcesById.toMutableMap()
+        if (cleanOld.isNotEmpty() && cleanOld != cleanNew) {
+            val oldSources = updatedSources.remove(cleanOld).orEmpty()
+            if (oldSources.isNotEmpty()) {
+                val merged = (oldSources.map { it.copy(workspaceId = cleanNew) } + updatedSources[cleanNew].orEmpty())
+                    .distinctBy { it.id }
+                updatedSources[cleanNew] = merged
+            }
+        }
+
+        val updatedMaps = current.workspaceMapsById.toMutableMap()
+        if (cleanOld.isNotEmpty() && cleanOld != cleanNew) {
+            val oldEntries = updatedMaps.remove(cleanOld).orEmpty()
+            if (oldEntries.isNotEmpty()) {
+                updatedMaps[cleanNew] = (oldEntries + updatedMaps[cleanNew].orEmpty())
+                    .distinctBy { "${it.sourceId}:${it.archiveName}:${it.path}:${it.filename}" }
+            }
+        }
+
+        val nextActive = if (cleanOld.isNotEmpty() && current.activeWorkspaceId == cleanOld) {
+            cleanNew
+        } else {
+            current.activeWorkspaceId
+        }
+
+        prefs.edit()
+            .putString(KEY_WORKSPACE_METADATA_JSON, encodeWorkspaceMetadataMap(updatedMeta))
+            .putString(KEY_WORKSPACE_SOURCES_JSON, encodeWorkspaceSourcesMap(updatedSources))
+            .putString(KEY_WORKSPACE_MAPS_JSON, encodeWorkspaceMapsMap(updatedMaps))
+            .putString(KEY_ACTIVE_WORKSPACE_ID, nextActive)
+            .apply()
+        _state.value = current.copy(
+            workspaceMetadataById = updatedMeta.toMap(),
+            workspaceSourcesById = updatedSources.toMap(),
+            workspaceMapsById = updatedMaps.toMap(),
+            activeWorkspaceId = nextActive
+        )
     }
 
     fun recordTurnUsage(
@@ -765,6 +940,42 @@ class RonovaServerStore(
             selfSafetyActive = status.selfSafety,
             isSafetySynced = true
         )
+    }
+
+    fun saveIndexingStatus(status: IndexingStatusResponse?) {
+        _state.value = _state.value.copy(indexingStatus = status)
+    }
+
+    @Synchronized
+    fun enqueuePendingDelete(action: PendingDeleteAction) {
+        if (action.targetId.isBlank()) return
+        val current = _state.value.pendingDeletes
+        val pruned = current.filterNot { existing ->
+            val sameTarget = existing.type == action.type &&
+                existing.targetId == action.targetId &&
+                existing.parentWorkspaceId == action.parentWorkspaceId
+            val redundantChildSource = action.type == PendingDeleteType.WORKSPACE &&
+                existing.type == PendingDeleteType.SOURCE &&
+                existing.parentWorkspaceId == action.targetId
+            sameTarget || redundantChildSource
+        }
+        val updated = pruned + action
+        prefs.edit()
+            .putString(KEY_PENDING_DELETES_JSON, encodePendingDeletes(updated))
+            .apply()
+        _state.value = _state.value.copy(pendingDeletes = updated)
+    }
+
+    @Synchronized
+    fun removePendingDelete(actionId: String) {
+        if (actionId.isBlank()) return
+        val current = _state.value.pendingDeletes
+        val updated = current.filterNot { it.id == actionId }
+        if (updated.size == current.size) return
+        prefs.edit()
+            .putString(KEY_PENDING_DELETES_JSON, encodePendingDeletes(updated))
+            .apply()
+        _state.value = _state.value.copy(pendingDeletes = updated)
     }
 
     fun saveSelection(selection: RonovaUserSelection) {
@@ -1111,6 +1322,67 @@ class RonovaServerStore(
         }.getOrDefault(emptyMap())
     }
 
+    private fun encodeMessageMozartProposals(map: Map<String, MozartProposal>): String {
+        return JSONObject().apply {
+            map.forEach { (messageId, proposal) ->
+                put(messageId, proposal.toJsonObject())
+            }
+        }.toString()
+    }
+
+    private fun decodeMessageMozartProposals(jsonString: String?): Map<String, MozartProposal> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            val map = LinkedHashMap<String, MozartProposal>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val messageId = keys.next()
+                val obj = root.optJSONObject(messageId) ?: continue
+                MozartJsonParser.parseProposalObject(obj)?.let { proposal ->
+                    if (messageId.isNotBlank()) map[messageId] = proposal
+                }
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeMessageMozartTracks(map: Map<String, MozartTrackItem>): String {
+        return JSONObject().apply {
+            map.forEach { (messageId, track) ->
+                put(messageId, track.toJsonObject())
+            }
+        }.toString()
+    }
+
+    private fun decodeMessageMozartTracks(jsonString: String?): Map<String, MozartTrackItem> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            val map = LinkedHashMap<String, MozartTrackItem>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val messageId = keys.next()
+                val obj = root.optJSONObject(messageId) ?: continue
+                MozartJsonParser.parseTrackObject(obj)?.let { track ->
+                    if (messageId.isNotBlank()) map[messageId] = track
+                }
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeMozartLibraryTracks(tracks: List<MozartTrackItem>): String {
+        val arr = JSONArray()
+        tracks.forEach { arr.put(it.toJsonObject()) }
+        return arr.toString()
+    }
+
+    private fun decodeMozartLibraryTracks(jsonString: String?): List<MozartTrackItem> {
+        if (jsonString.isNullOrBlank()) return emptyList()
+        return MozartJsonParser.parseTracksList(jsonString)
+    }
+
     private fun encodeMessagePerformanceMetrics(map: Map<String, MessagePerformanceMetrics>): String {
         return JSONObject().apply {
             map.forEach { (key, metrics) ->
@@ -1194,6 +1466,53 @@ class RonovaServerStore(
         }.getOrDefault(emptyMap())
     }
 
+    private fun encodeWorkspaceMapsMap(map: Map<String, List<WorkspaceMapEntry>>): String {
+        return JSONObject().apply {
+            map.forEach { (wsId, items) ->
+                val arr = JSONArray()
+                items.forEach { arr.put(it.toJsonObject()) }
+                put(wsId, arr)
+            }
+        }.toString()
+    }
+
+    private fun decodeWorkspaceMapsMap(jsonString: String?): Map<String, List<WorkspaceMapEntry>> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            buildMap {
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val wsId = keys.next()
+                    val arr = root.optJSONArray(wsId) ?: continue
+                    val items = WorkspaceJsonParser.parseWorkspaceMap(arr.toString())
+                    if (items.isNotEmpty()) {
+                        put(wsId, items)
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodePendingDeletes(actions: List<PendingDeleteAction>): String {
+        val arr = JSONArray()
+        actions.forEach { arr.put(it.toJsonObject()) }
+        return arr.toString()
+    }
+
+    private fun decodePendingDeletes(jsonString: String?): List<PendingDeleteAction> {
+        if (jsonString.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(jsonString)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    PendingDeleteAction.fromJsonObject(obj)?.let(::add)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     companion object {
         private const val PREFS_NAME = "ronova_server_prefs"
         private const val KEY_SERVER_BASE_URL = "server_base_url"
@@ -1220,6 +1539,9 @@ class RonovaServerStore(
         private const val KEY_MESSAGE_TOOL_EVENTS_JSON = "message_tool_events_json"
         private const val KEY_MESSAGE_COLLAM_PROPOSALS_JSON = "message_collam_proposals_json"
         private const val KEY_MESSAGE_COLLAM_RESULTS_JSON = "message_collam_results_json"
+        private const val KEY_MESSAGE_MOZART_PROPOSALS_JSON = "message_mozart_proposals_json"
+        private const val KEY_MESSAGE_MOZART_TRACKS_JSON = "message_mozart_tracks_json"
+        private const val KEY_MOZART_LIBRARY_TRACKS_JSON = "mozart_library_tracks_json"
         private const val KEY_MESSAGE_PERFORMANCE_METRICS_JSON = "message_performance_metrics_json"
         private const val MAX_PERSISTED_TOOL_EVENT_MESSAGES = 200
         private const val MAX_PERSISTED_PERFORMANCE_METRICS = 2000
@@ -1238,6 +1560,8 @@ class RonovaServerStore(
         private const val KEY_ACTIVE_WORKSPACE_ID = "active_workspace_id"
         private const val KEY_WORKSPACE_METADATA_JSON = "workspace_metadata_json"
         private const val KEY_WORKSPACE_SOURCES_JSON = "workspace_sources_json"
+        private const val KEY_WORKSPACE_MAPS_JSON = "workspace_maps_json"
+        private const val KEY_PENDING_DELETES_JSON = "pending_deletes_json"
 
         @Volatile
         private var instance: RonovaServerStore? = null

@@ -178,8 +178,8 @@ class ConversationExportTest {
         assertTrue(md.contains("```glsl\nvoid main() {}\n```"))
         assertTrue(md.contains("```kotlin\nval x = 42\n```"))
 
-        // Tool Calls / Miyo Steps section extracted cleanly
-        assertTrue(md.contains("<summary>Tool Calls / Miyo Steps"))
+        // Tool Calls / SilverPlace Steps section extracted cleanly
+        assertTrue(md.contains("<summary>Tool Calls / SilverPlace Steps"))
         assertTrue(md.contains("miyo_search(query=\"shader pipeline\", scope=\"workspace\", status=\"hit:1\")"))
         assertTrue(md.contains("<tool_call>{\"name\":\"inspect_ast\",\"args\":{\"file\":\"shader.glsl\"}}</tool_call>"))
     }

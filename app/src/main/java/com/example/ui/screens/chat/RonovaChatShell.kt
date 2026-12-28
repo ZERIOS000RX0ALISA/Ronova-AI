@@ -337,7 +337,7 @@ internal fun RonovaTopBar(
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Chat Options and Miyo Memory",
+                    contentDescription = "Chat Options and SilverPlace Memory",
                     tint = PaleSilverIvory.copy(alpha = 0.85f),
                     modifier = Modifier.size(20.dp)
                 )
@@ -1830,7 +1830,7 @@ internal fun ChatOptionsBottomSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Chat Options & Miyo Memory",
+                        text = "Chat Options & SilverPlace Memory",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = PaleSilverIvory
@@ -1881,13 +1881,13 @@ internal fun ChatOptionsBottomSheet(
                         .padding(end = 10.dp)
                 ) {
                     Text(
-                        text = "Exclude from Miyo memory",
+                        text = "Exclude from SilverPlace memory",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = PaleSilverIvory
                     )
                     Text(
-                        text = "Skip storing or recalling long-term Miyo memory for this chat",
+                        text = "Skip storing or recalling long-term SilverPlace memory for this chat",
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedAsh
                     )

@@ -11,6 +11,7 @@ import com.example.data.model.UnifiedChatRequest
 import com.example.data.model.UnifiedChatResponse
 import com.example.data.model.UnifiedMessage
 import com.example.domain.collam.CollamJsonParser
+import com.example.domain.mozart.MozartJsonParser
 import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerState
 import com.example.domain.ronova.RonovaToolParser
@@ -549,12 +550,21 @@ class OpenAICompatibleAdapter(
                             val parsedTool = RonovaToolParser.parseJson(dataPayload)
                             if (parsedTool != null) {
                                 activeToolIsNonTerminal = parsedTool.state.isNonTerminal
+                                val toolMozartProposal = if (
+                                    parsedTool.tool.equals("mozart_prepare", ignoreCase = true) &&
+                                    !parsedTool.state.isNonTerminal
+                                ) {
+                                    MozartJsonParser.parseProposal(dataPayload)
+                                } else {
+                                    null
+                                }
                                 emit(
                                     StreamChunk(
                                         text = "",
                                         isFinished = false,
                                         rawData = dataPayload,
-                                        toolEvent = parsedTool
+                                        toolEvent = parsedTool,
+                                        mozartProposal = toolMozartProposal
                                     )
                                 )
                             }
@@ -581,6 +591,20 @@ class OpenAICompatibleAdapter(
                                         component = "OpenAICompatibleAdapter"
                                     )
                                 }
+                            }
+                            continue
+                        }
+                        if (eventTypeForFrame.equals("mozart_proposal", ignoreCase = true)) {
+                            val parsedMozart = MozartJsonParser.parseProposal(dataPayload)
+                            if (parsedMozart != null) {
+                                emit(
+                                    StreamChunk(
+                                        text = "",
+                                        isFinished = false,
+                                        rawData = dataPayload,
+                                        mozartProposal = parsedMozart
+                                    )
+                                )
                             }
                             continue
                         }

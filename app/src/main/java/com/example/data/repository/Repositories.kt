@@ -183,6 +183,23 @@ class WorkspaceRepository(
         return entity.toDomain()
     }
 
+    suspend fun replaceWorkspaceId(
+        oldId: String,
+        newId: String,
+        name: String,
+        createdAt: Long = System.currentTimeMillis()
+    ): Workspace {
+        val target = upsertWorkspaceWithId(
+            id = newId,
+            name = name,
+            createdAt = createdAt
+        )
+        if (oldId != newId && oldId != AppDatabase.DEFAULT_WORKSPACE_ID) {
+            workspaceDao.deleteWorkspace(oldId)
+        }
+        return target
+    }
+
     suspend fun deleteWorkspace(id: String) {
         workspaceDao.deleteWorkspace(id)
     }
@@ -343,6 +360,11 @@ class ConversationRepository(
         if (markedForGc.isNotEmpty()) {
             attachmentRepository?.deleteCandidateAttachmentsSafely(markedForGc)
         }
+    }
+
+    suspend fun reassignWorkspaceId(oldWorkspaceId: String, newWorkspaceId: String) {
+        if (oldWorkspaceId.isBlank() || newWorkspaceId.isBlank() || oldWorkspaceId == newWorkspaceId) return
+        conversationDao.reassignWorkspaceId(oldWorkspaceId, newWorkspaceId)
     }
 
     fun getMessages(conversationId: String): Flow<List<Message>> {

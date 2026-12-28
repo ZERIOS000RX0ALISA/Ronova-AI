@@ -1,10 +1,14 @@
 package com.example.ui.screens.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,13 +37,18 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
@@ -48,11 +58,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -79,6 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -89,9 +104,14 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.ReasoningMode
+import com.example.domain.mozart.MozartEngineStatus
+import com.example.domain.ronova.CatalogEntry
 import com.example.domain.ronova.RonovaServerCatalog
 import com.example.domain.ronova.RonovaServerState
+import com.example.domain.ronova.RonovaUserSelection
 import com.example.domain.safety.SafetyMode
+import com.example.domain.workspaces.IndexingEngineInfo
+import com.example.domain.workspaces.IndexingStatusResponse
 import com.example.ui.components.RonovaLogDialog
 import com.example.ui.components.RonovaPresetAvatar
 import com.example.ui.safety.SafetyPinDialog
@@ -108,6 +128,8 @@ import com.example.ui.theme.RonovaMonospaceStyle
 import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.StatusWarningOrange
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -145,6 +167,10 @@ fun SettingsScreen(
     onSyncSafetyStatus: () -> Unit = {},
     onChangeSafetyMode: suspend (targetMode: SafetyMode, safetyPin: String?) -> Result<Unit> = { _, _ -> Result.success(Unit) },
     onSetSafetyPin: suspend (newPin: String, currentPin: String?) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onSyncIndexingStatus: () -> Unit = {},
+    onTriggerGlobalIndexing: suspend () -> Result<Unit> = { Result.success(Unit) },
+    onUpdateIndexingConfig: suspend (engineId: String, activeModel: String?, paths: List<String>?) -> Result<Unit> = { _, _, _ -> Result.success(Unit) },
+    onSyncMozartStatus: () -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -157,10 +183,33 @@ fun SettingsScreen(
     var isSafetyActionSubmitting by remember { mutableStateOf(false) }
     var safetyPinDialogError by remember { mutableStateOf<String?>(null) }
     var safetySectionFeedback by remember { mutableStateOf<String?>(null) }
+    var isGlobalIndexingSubmitting by remember { mutableStateOf(false) }
+    var isPollingGlobalQueue by remember { mutableStateOf(false) }
+    var updatingIndexingEngineId by remember { mutableStateOf<String?>(null) }
+    var indexingSectionFeedback by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(serverState.isConnected, serverState.serverBaseUrl) {
         if (serverState.isConnected) {
             onSyncSafetyStatus()
+            onSyncIndexingStatus()
+            onSyncMozartStatus()
+        }
+    }
+
+    LaunchedEffect(serverState.indexingStatus) {
+        val status = serverState.indexingStatus
+        if (status != null && !status.isIndexing && status.queuedCount == 0) {
+            isPollingGlobalQueue = false
+        }
+    }
+
+    LaunchedEffect(isPollingGlobalQueue, serverState.isConnected) {
+        if (isPollingGlobalQueue && serverState.isConnected) {
+            repeat(60) {
+                delay(3_000L)
+                onSyncIndexingStatus()
+            }
+            isPollingGlobalQueue = false
         }
     }
 
@@ -327,7 +376,7 @@ fun SettingsScreen(
                     icon = Icons.Default.Extension,
                     iconTint = HorizonFlare,
                     title = "Skills & Plugins",
-                    valueText = if (serverState.miyoEnabled) "Miyo ON • Collam" else "Miyo OFF • Collam",
+                    valueText = if (serverState.miyoEnabled) "SilverPlace ON • Collam" else "SilverPlace OFF • Collam",
                     testTag = "settings_row_skills_plugins",
                     onClick = { activeDialog = SettingsSubDialog.SKILLS_PLUGINS }
                 )
@@ -339,6 +388,88 @@ fun SettingsScreen(
                     valueText = "TTS / STT",
                     testTag = "settings_row_voice_audio",
                     onClick = { activeDialog = SettingsSubDialog.VOICE_AUDIO }
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Section: SilverPlace Engines & Mapping
+                SettingsSectionHeader(title = "SILVERPLACE ENGINES & MAPPING")
+
+                SilverPlaceEnginesSection(
+                    isConnected = serverState.isConnected,
+                    indexingStatus = serverState.indexingStatus ?: IndexingStatusResponse(),
+                    isTriggering = isGlobalIndexingSubmitting || isPollingGlobalQueue,
+                    updatingEngineId = updatingIndexingEngineId,
+                    feedbackMessage = indexingSectionFeedback,
+                    onSelectEngineModel = { engineId, modelName ->
+                        indexingSectionFeedback = null
+                        if (!serverState.isConnected) {
+                            indexingSectionFeedback = "Connect to Ronova Server first to update model selection."
+                            return@SilverPlaceEnginesSection
+                        }
+                        coroutineScope.launch {
+                            updatingIndexingEngineId = engineId
+                            onUpdateIndexingConfig(engineId, modelName, null)
+                                .onSuccess {
+                                    updatingIndexingEngineId = null
+                                }
+                                .onFailure { err ->
+                                    updatingIndexingEngineId = null
+                                    indexingSectionFeedback = err.localizedMessage ?: "Unable to update active model."
+                                }
+                        }
+                    },
+                    onUpdateEnginePaths = { engineId, updatedPaths ->
+                        indexingSectionFeedback = null
+                        if (!serverState.isConnected) {
+                            indexingSectionFeedback = "Connect to Ronova Server first to update model paths."
+                            return@SilverPlaceEnginesSection
+                        }
+                        coroutineScope.launch {
+                            updatingIndexingEngineId = engineId
+                            onUpdateIndexingConfig(engineId, null, updatedPaths)
+                                .onSuccess {
+                                    updatingIndexingEngineId = null
+                                }
+                                .onFailure { err ->
+                                    updatingIndexingEngineId = null
+                                    indexingSectionFeedback = err.localizedMessage ?: "Unable to save model path."
+                                }
+                        }
+                    },
+                    onTriggerGlobalQueue = {
+                        indexingSectionFeedback = null
+                        if (!serverState.isConnected) {
+                            indexingSectionFeedback = "Connect to Ronova Server first to start SilverPlace queue."
+                            return@SilverPlaceEnginesSection
+                        }
+                        coroutineScope.launch {
+                            isGlobalIndexingSubmitting = true
+                            onTriggerGlobalIndexing()
+                                .onSuccess {
+                                    isGlobalIndexingSubmitting = false
+                                    isPollingGlobalQueue = true
+                                    onSyncIndexingStatus()
+                                }
+                                .onFailure { err ->
+                                    isGlobalIndexingSubmitting = false
+                                    indexingSectionFeedback = err.localizedMessage ?: "Unable to start SilverPlace queue."
+                                }
+                        }
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Section: Mozart Music Engine Status
+                SettingsSectionHeader(title = "MOZART MUSIC ENGINE")
+
+                MozartEngineStatusCard(
+                    isConnected = serverState.isConnected,
+                    engineStatus = serverState.mozartEngineStatus,
+                    selectedMusicModel = serverState.selection.music,
+                    catalogMusicModels = serverState.catalog?.musicModels.orEmpty(),
+                    catalogMusicEngines = serverState.catalog?.musicEngines.orEmpty()
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -712,6 +843,680 @@ fun SettingsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun SilverPlaceEnginesSection(
+    isConnected: Boolean,
+    indexingStatus: IndexingStatusResponse,
+    isTriggering: Boolean,
+    updatingEngineId: String?,
+    feedbackMessage: String?,
+    onSelectEngineModel: (engineId: String, model: String) -> Unit,
+    onUpdateEnginePaths: (engineId: String, paths: List<String>) -> Unit,
+    onTriggerGlobalQueue: () -> Unit
+) {
+    val isQueueActive = isTriggering || indexingStatus.isIndexing
+    val queuedCount = indexingStatus.queuedCount
+    var expandedEngineIds by remember { mutableStateOf(emptySet<String>()) }
+    var addPathTargetEngine by remember { mutableStateOf<IndexingEngineInfo?>(null) }
+    var draftPathInput by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .testTag("settings_silverplace_section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        indexingStatus.engines.forEach { engine ->
+            val isExpanded = engine.id in expandedEngineIds
+            IndexingEngineCard(
+                engine = engine,
+                isConnected = isConnected,
+                isExpanded = isExpanded,
+                isSaving = updatingEngineId == engine.id,
+                onToggleExpand = {
+                    expandedEngineIds = if (isExpanded) {
+                        expandedEngineIds - engine.id
+                    } else {
+                        expandedEngineIds + engine.id
+                    }
+                },
+                onSelectModel = { model -> onSelectEngineModel(engine.id, model) },
+                onOpenAddPath = {
+                    draftPathInput = ""
+                    addPathTargetEngine = engine
+                },
+                onRemovePath = { pathToRemove ->
+                    onUpdateEnginePaths(engine.id, engine.resolvedPaths - pathToRemove)
+                }
+            )
+        }
+
+        val triggerInteraction = remember { MutableInteractionSource() }
+        val isPressed by triggerInteraction.collectIsPressedAsState()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isQueueActive) SmokedCrimsonSlate else ElevatedCrimsonSlate)
+                .border(
+                    width = 1.dp,
+                    color = if (!isQueueActive && isPressed) RonovaCrimson else CrimsonBorderSubtle,
+                    shape = RoundedCornerShape(12.dp)
+                )
+                .clickable(
+                    interactionSource = triggerInteraction,
+                    indication = null,
+                    enabled = !isQueueActive,
+                    onClick = onTriggerGlobalQueue
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .testTag("settings_start_indexing_queue_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (isQueueActive) {
+                CircularProgressIndicator(
+                    color = MutedAsh,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (queuedCount > 0) "Indexing ($queuedCount waiting)..." else "Indexing...",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MutedAsh
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = PaleSilverIvory,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "Start SilverPlace Queue Now",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PaleSilverIvory
+                    )
+                    if (queuedCount > 0) {
+                        Text(
+                            text = "$queuedCount ${if (queuedCount == 1) "file" else "files"} waiting across workspaces",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedAsh
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!feedbackMessage.isNullOrBlank()) {
+            Text(
+                text = feedbackMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = StatusErrorCrimson,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .testTag("settings_indexing_feedback_text")
+            )
+        }
+    }
+
+    addPathTargetEngine?.let { target ->
+        AlertDialog(
+            onDismissRequest = { addPathTargetEngine = null },
+            containerColor = SmokedCrimsonSlate,
+            titleContentColor = PaleSilverIvory,
+            textContentColor = PaleSilverIvory,
+            modifier = Modifier.testTag("indexing_add_path_dialog"),
+            title = {
+                Text(
+                    text = "Add Path / Folder",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Add a model file or folder path for ${target.displayLabel}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedAsh
+                    )
+                    OutlinedTextField(
+                        value = draftPathInput,
+                        onValueChange = { draftPathInput = it },
+                        label = { Text("Folder or Model Path") },
+                        placeholder = { Text("/opt/models/${target.modelName}") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = RonovaCrimson,
+                            unfocusedBorderColor = CrimsonBorderSubtle,
+                            focusedLabelColor = RonovaCrimson,
+                            unfocusedLabelColor = MutedAsh,
+                            focusedTextColor = PaleSilverIvory,
+                            unfocusedTextColor = PaleSilverIvory,
+                            focusedContainerColor = ElevatedCrimsonSlate,
+                            unfocusedContainerColor = ElevatedCrimsonSlate,
+                            cursorColor = RonovaCrimson
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("indexing_add_path_input")
+                    )
+                }
+            },
+            confirmButton = {
+                val cleanDraft = draftPathInput.trim()
+                Button(
+                    onClick = {
+                        if (cleanDraft.isNotEmpty()) {
+                            onUpdateEnginePaths(
+                                target.id,
+                                (target.resolvedPaths + cleanDraft).distinct()
+                            )
+                            addPathTargetEngine = null
+                        }
+                    },
+                    enabled = cleanDraft.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElevatedCrimsonSlate,
+                        contentColor = PaleSilverIvory
+                    ),
+                    border = BorderStroke(1.dp, RonovaCrimson),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("indexing_add_path_save_button")
+                ) {
+                    Text("Save", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { addPathTargetEngine = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel", color = MutedAsh)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun IndexingEngineCard(
+    engine: IndexingEngineInfo,
+    isConnected: Boolean,
+    isExpanded: Boolean,
+    isSaving: Boolean,
+    onToggleExpand: () -> Unit,
+    onSelectModel: (String) -> Unit,
+    onOpenAddPath: () -> Unit,
+    onRemovePath: (String) -> Unit
+) {
+    val statusColor = if (engine.isReady) StatusSuccessEmerald else StatusWarningOrange
+    val statusLabel = if (engine.isReady) "Ready" else "Not Found"
+    val resolvedPaths = engine.resolvedPaths
+    val summaryPath = when {
+        resolvedPaths.size > 1 -> "${resolvedPaths.first()} (+${resolvedPaths.size - 1} more)"
+        resolvedPaths.size == 1 -> resolvedPaths.first()
+        isConnected -> "No path configured"
+        else -> "Connect server to inspect"
+    }
+    val headerInteraction = remember { MutableInteractionSource() }
+    val isHeaderPressed by headerInteraction.collectIsPressedAsState()
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        label = "indexing_card_chevron"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isExpanded) ElevatedCrimsonSlate else SmokedCrimsonSlate)
+            .border(
+                width = 1.dp,
+                color = if (isExpanded || isHeaderPressed) RonovaCrimson else CrimsonBorderSubtle,
+                shape = RoundedCornerShape(12.dp)
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(
+                    interactionSource = headerInteraction,
+                    indication = null,
+                    onClick = onToggleExpand
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("settings_indexing_engine_${engine.id}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = engine.displayLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PaleSilverIvory,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = engine.modelName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedAsh,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = summaryPath,
+                    style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
+                    color = MutedAsh,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(statusColor)
+                )
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor
+                )
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (isExpanded) "Collapse ${engine.displayLabel}" else "Expand ${engine.displayLabel}",
+                    tint = MutedAsh,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .rotate(chevronRotation)
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = isExpanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HorizontalDivider(thickness = 0.5.dp, color = CrimsonBorderSubtle)
+
+                if (isSaving) {
+                    LinearProgressIndicator(
+                        color = RonovaCrimson,
+                        trackColor = SmokedCrimsonSlate,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // Active Model Dropdown/Selector
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Active Model",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedAsh
+                    )
+                    var modelMenuExpanded by remember { mutableStateOf(false) }
+                    val selectorInteraction = remember { MutableInteractionSource() }
+                    val isSelectorPressed by selectorInteraction.collectIsPressedAsState()
+                    val availableModels = engine.resolvedAvailableModels
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SmokedCrimsonSlate)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (modelMenuExpanded || isSelectorPressed) RonovaCrimson else CrimsonBorderSubtle,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable(
+                                    interactionSource = selectorInteraction,
+                                    indication = null,
+                                    enabled = !isSaving
+                                ) {
+                                    modelMenuExpanded = true
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("indexing_model_selector_${engine.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = engine.modelName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = PaleSilverIvory,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Select active model",
+                                tint = MutedAsh,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = modelMenuExpanded,
+                            onDismissRequest = { modelMenuExpanded = false },
+                            containerColor = SmokedCrimsonSlate
+                        ) {
+                            if (availableModels.isEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("No models discovered", color = MutedAsh) },
+                                    onClick = { modelMenuExpanded = false },
+                                    enabled = false
+                                )
+                            } else {
+                                availableModels.forEach { candidate ->
+                                    val isCurrent = candidate == engine.modelName
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = candidate,
+                                                color = if (isCurrent) PaleSilverIvory else MutedAsh,
+                                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
+                                            )
+                                        },
+                                        trailingIcon = if (isCurrent) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = StatusSuccessEmerald,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            modelMenuExpanded = false
+                                            if (!isCurrent) {
+                                                onSelectModel(candidate)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("indexing_model_option_${engine.id}_$candidate")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Configured Paths / Folders
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Configured Paths",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedAsh
+                        )
+                        val addPathInteraction = remember { MutableInteractionSource() }
+                        val isAddPathPressed by addPathInteraction.collectIsPressedAsState()
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SmokedCrimsonSlate)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isAddPathPressed) RonovaCrimson else CrimsonBorderSubtle,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable(
+                                    interactionSource = addPathInteraction,
+                                    indication = null,
+                                    enabled = !isSaving,
+                                    onClick = onOpenAddPath
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("indexing_add_path_${engine.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = PaleSilverIvory,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Add Path / Folder",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PaleSilverIvory
+                            )
+                        }
+                    }
+
+                    if (resolvedPaths.isEmpty()) {
+                        Text(
+                            text = "No folders configured yet. Tap + Add Path / Folder to discover models.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedAsh
+                        )
+                    } else {
+                        resolvedPaths.forEachIndexed { index, pathValue ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(SmokedCrimsonSlate)
+                                    .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(8.dp))
+                                    .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = pathValue,
+                                    style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
+                                    color = PaleSilverIvory,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { onRemovePath(pathValue) },
+                                    enabled = !isSaving,
+                                    modifier = Modifier.testTag("indexing_remove_path_${engine.id}_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove path $pathValue",
+                                        tint = MutedAsh,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MozartEngineStatusCard(
+    isConnected: Boolean,
+    engineStatus: MozartEngineStatus?,
+    selectedMusicModel: String,
+    catalogMusicModels: List<CatalogEntry>,
+    catalogMusicEngines: List<CatalogEntry>
+) {
+    val resolvedModelsDir = engineStatus?.modelsDir?.takeIf { it.isNotBlank() }
+        ?: catalogMusicModels.firstOrNull()?.path?.takeIf { it.isNotBlank() }
+        ?: catalogMusicEngines.firstOrNull()?.path?.takeIf { it.isNotBlank() }
+        ?: if (isConnected) "Default server models directory" else "Connect server to inspect"
+
+    val resolvedActiveModel = engineStatus?.activeModel?.takeIf { it.isNotBlank() }
+        ?: selectedMusicModel.takeIf { it.isNotBlank() && !it.equals(RonovaUserSelection.AUTO, ignoreCase = true) }
+        ?: catalogMusicModels.firstOrNull()?.name?.takeIf { it.isNotBlank() }
+        ?: engineStatus?.availableModels?.firstOrNull()?.takeIf { it.isNotBlank() }
+        ?: "acestep-v1.5-xl-turbo"
+
+    val resolvedReady = engineStatus?.isReady
+        ?: (isConnected && (catalogMusicEngines.isNotEmpty() || catalogMusicModels.isNotEmpty()))
+    val resolvedDevice = engineStatus?.device?.takeIf { it.isNotBlank() }
+        ?: if (isConnected) "Auto" else "Offline"
+
+    val statusColor = when {
+        resolvedReady -> StatusSuccessEmerald
+        isConnected -> StatusWarningOrange
+        else -> MutedAsh
+    }
+    val statusLabel = when {
+        resolvedReady -> "Ready"
+        isConnected -> "Standby"
+        else -> "Offline"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(SmokedCrimsonSlate)
+            .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp))
+            .padding(12.dp)
+            .testTag("settings_mozart_engine_card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.MusicNote,
+                contentDescription = "Mozart Music Engine",
+                tint = HorizonFlare,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = engineStatus?.engineName?.ifBlank { "Mozart" } ?: "Mozart",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PaleSilverIvory,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = resolvedActiveModel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MutedAsh,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.testTag("settings_mozart_ready_badge")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(statusColor)
+                )
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor
+                )
+            }
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = CrimsonBorderSubtle)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Device",
+                style = MaterialTheme.typography.labelSmall,
+                color = MutedAsh
+            )
+            Text(
+                text = resolvedDevice,
+                style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
+                color = PaleSilverIvory,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("settings_mozart_device_text")
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Models Dir",
+                style = MaterialTheme.typography.labelSmall,
+                color = MutedAsh,
+                modifier = Modifier.padding(end = 12.dp)
+            )
+            Text(
+                text = resolvedModelsDir,
+                style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
+                color = PaleSilverIvory,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .testTag("settings_mozart_models_dir_text")
+            )
+        }
     }
 }
 
@@ -1311,13 +2116,13 @@ private fun SkillsPluginsDialog(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Miyo",
+                            text = "SilverPlace",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = PaleSilverIvory
                         )
                         Text(
-                            text = "Ronova Server memory & plugin orchestrator",
+                            text = "SilverPlace search, retrieval & archive mapping engine",
                             style = MaterialTheme.typography.bodySmall,
                             color = MutedAsh
                         )
@@ -1325,7 +2130,7 @@ private fun SkillsPluginsDialog(
                     Switch(
                         checked = miyoEnabled,
                         onCheckedChange = onToggleMiyoEnabled,
-                        modifier = Modifier.testTag("skills_miyo_toggle"),
+                        modifier = Modifier.testTag("skills_silverplace_toggle"),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = RonovaCrimson,

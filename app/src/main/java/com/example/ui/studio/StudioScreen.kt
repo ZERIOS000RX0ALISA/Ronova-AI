@@ -1,9 +1,9 @@
 package com.example.ui.studio
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,26 +11,29 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -42,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -51,15 +55,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,11 +77,20 @@ import com.example.domain.collam.CollamUrlHelper
 import com.example.domain.collam.PendingCollamEditIntent
 import com.example.domain.collam.StudioImageCategory
 import com.example.domain.collam.StudioImageItem
+import com.example.domain.mozart.MozartAudioController
+import com.example.domain.mozart.MozartAudioHelper
+import com.example.domain.mozart.MozartClient
+import com.example.domain.mozart.MozartExecutionManager
+import com.example.domain.mozart.MozartLibraryState
+import com.example.domain.mozart.MozartPlaybackState
+import com.example.domain.mozart.MozartTrackItem
+import com.example.domain.mozart.MozartUrlHelper
 import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerStore
 import com.example.domain.safety.SafetyMode
 import com.example.ui.collam.CollamImageViewerDialog
 import com.example.ui.collam.CollamNetworkImage
+import com.example.ui.mozart.MozartInlineAudioPlayerCard
 import com.example.ui.theme.AbyssObsidian
 import com.example.ui.theme.CrimsonBorderSubtle
 import com.example.ui.theme.ElevatedCrimsonSlate
@@ -86,6 +102,7 @@ import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
 import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,11 +115,25 @@ fun StudioScreen(
     onBack: () -> Unit,
     titleOverride: String = "Studio",
     initialCategory: StudioImageCategory = StudioImageCategory.ALL,
-    collamClient: CollamClient = remember { CollamClient() }
+    collamClient: CollamClient = remember { CollamClient() },
+    mozartExecutionManager: MozartExecutionManager? = null,
+    mozartAudioController: MozartAudioController? = null,
+    mozartClient: MozartClient = remember { MozartClient() }
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val serverState by ronovaServerStore.state.collectAsState()
     val studioState by collamExecutionManager.studioState.collectAsState()
     val viewerUpscaleJob by collamExecutionManager.viewerActiveUpscaleJob.collectAsState()
+    val mozartLibraryState by (mozartExecutionManager?.libraryState?.collectAsState()
+        ?: remember { mutableStateOf(MozartLibraryState()) })
+    val playbackState by (mozartAudioController?.playbackState?.collectAsState()
+        ?: remember { mutableStateOf(MozartPlaybackState()) })
+    val audioTracks = remember(mozartLibraryState.tracks, serverState.mozartLibraryTracks) {
+        (mozartLibraryState.tracks + serverState.mozartLibraryTracks)
+            .distinctBy { it.id }
+            .sortedByDescending { it.timestampMs }
+    }
     var selectedImage by remember { mutableStateOf<StudioImageItem?>(null) }
 
     BackHandler(enabled = selectedImage == null) {
@@ -117,6 +148,7 @@ fun StudioScreen(
 
     LaunchedEffect(serverState.serverBaseUrl, serverState.isConnected) {
         collamExecutionManager.refreshStudioImages(ronovaServerStore, isPullToRefresh = false)
+        mozartExecutionManager?.refreshLibraryTracks(ronovaServerStore, isPullToRefresh = false)
     }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -124,12 +156,65 @@ fun StudioScreen(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 collamExecutionManager.reattachActiveJobsIfNeeded(ronovaServerStore)
+                mozartExecutionManager?.reattachActiveJobsIfNeeded(ronovaServerStore)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             collamExecutionManager.clearViewerUpscaleState()
+        }
+    }
+
+    val isAudioCategory = studioState.selectedCategory == StudioImageCategory.AUDIO
+
+    val handleDownloadTrack: (MozartTrackItem) -> Unit = { track ->
+        coroutineScope.launch {
+            val audioUrl = MozartUrlHelper.resolveAudioUrl(serverState.serverBaseUrl, track)
+            mozartClient.downloadAudioBytes(
+                audioUrl = audioUrl,
+                username = serverState.username,
+                pin = serverState.pin
+            ).onSuccess { bytes ->
+                MozartAudioHelper.saveAudioToDownloads(
+                    context = context,
+                    bytes = bytes,
+                    fileName = track.filenameOrDefault(),
+                    mimeType = track.mimeTypeOrDefault()
+                ).onSuccess { msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(
+                        context,
+                        err.localizedMessage ?: "Unable to save audio.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    err.localizedMessage ?: "Unable to download audio.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val handleDeleteTrack: (MozartTrackItem) -> Unit = { track ->
+        coroutineScope.launch {
+            if (mozartExecutionManager != null) {
+                mozartExecutionManager.deleteTrack(track.id, ronovaServerStore)
+            } else {
+                ronovaServerStore.removeMozartLibraryTrack(track.id)
+                if (serverState.serverBaseUrl.isNotBlank()) {
+                    mozartClient.deleteTrack(
+                        baseUrl = serverState.serverBaseUrl,
+                        trackId = track.id,
+                        username = serverState.username,
+                        pin = serverState.pin
+                    )
+                }
+            }
         }
     }
 
@@ -166,12 +251,15 @@ fun StudioScreen(
                             fontWeight = FontWeight.Bold,
                             color = PaleSilverIvory
                         )
-                        Text(
-                            text = if (serverState.isConnected) {
-                                "${studioState.images.size} creations"
-                            } else {
+                        val countSubtitle = when {
+                            !serverState.isConnected && studioState.images.isEmpty() && audioTracks.isEmpty() ->
                                 "Ronova Server offline"
-                            },
+                            isAudioCategory -> "${audioTracks.size} tracks"
+                            audioTracks.isNotEmpty() -> "${studioState.images.size} images • ${audioTracks.size} tracks"
+                            else -> "${studioState.images.size} creations"
+                        }
+                        Text(
+                            text = countSubtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedAsh
                         )
@@ -181,6 +269,10 @@ fun StudioScreen(
                 IconButton(
                     onClick = {
                         collamExecutionManager.refreshStudioImages(
+                            serverStore = ronovaServerStore,
+                            isPullToRefresh = true
+                        )
+                        mozartExecutionManager?.refreshLibraryTracks(
                             serverStore = ronovaServerStore,
                             isPullToRefresh = true
                         )
@@ -202,7 +294,7 @@ fun StudioScreen(
                 .padding(padding)
                 .navigationBarsPadding()
         ) {
-            // Category Filter Chips: All | Generated | Upscaled
+            // Category Filter Chips: All | Generated | Upscaled | Audio
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -216,6 +308,12 @@ fun StudioScreen(
                         selected = isSelected,
                         onClick = {
                             collamExecutionManager.setStudioCategory(category, ronovaServerStore)
+                            if (category == StudioImageCategory.AUDIO || category == StudioImageCategory.ALL) {
+                                mozartExecutionManager?.refreshLibraryTracks(
+                                    serverStore = ronovaServerStore,
+                                    isPullToRefresh = false
+                                )
+                            }
                         },
                         label = {
                             Text(
@@ -244,7 +342,12 @@ fun StudioScreen(
             }
 
             // Error notice
-            studioState.errorMessage?.let { err ->
+            val displayError = if (isAudioCategory) {
+                mozartLibraryState.errorMessage ?: studioState.errorMessage
+            } else {
+                studioState.errorMessage
+            }
+            displayError?.let { err ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -271,9 +374,13 @@ fun StudioScreen(
             }
 
             PullToRefreshBox(
-                isRefreshing = studioState.isRefreshing,
+                isRefreshing = studioState.isRefreshing || mozartLibraryState.isRefreshing,
                 onRefresh = {
                     collamExecutionManager.refreshStudioImages(
+                        serverStore = ronovaServerStore,
+                        isPullToRefresh = true
+                    )
+                    mozartExecutionManager?.refreshLibraryTracks(
                         serverStore = ronovaServerStore,
                         isPullToRefresh = true
                     )
@@ -283,7 +390,67 @@ fun StudioScreen(
                     .fillMaxWidth()
             ) {
                 when {
-                    studioState.isLoading && studioState.images.isEmpty() -> {
+                    isAudioCategory -> {
+                        when {
+                            mozartLibraryState.isLoading && audioTracks.isEmpty() -> {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(color = HorizonFlare)
+                                }
+                            }
+
+                            audioTracks.isEmpty() -> {
+                                StudioEmptyPlaceholder(
+                                    icon = Icons.Default.MusicNote,
+                                    title = if (serverState.isConnected) {
+                                        "No audio tracks yet"
+                                    } else {
+                                        "Connect to Ronova Server"
+                                    },
+                                    subtitle = if (serverState.isConnected) {
+                                        "Generate music with Mozart in chat or pull down to refresh."
+                                    } else {
+                                        "Connect Ronova Server in Settings to view and play generated music tracks."
+                                    },
+                                    testTag = "studio_audio_empty_state"
+                                )
+                            }
+
+                            else -> {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("studio_audio_list")
+                                ) {
+                                    items(audioTracks, key = { it.id }) { track ->
+                                        StudioAudioTrackRow(
+                                            track = track,
+                                            playbackState = playbackState,
+                                            onTogglePlayPause = {
+                                                mozartAudioController?.togglePlayPause(
+                                                    track = track,
+                                                    serverBaseUrl = serverState.serverBaseUrl,
+                                                    username = serverState.username,
+                                                    pin = serverState.pin
+                                                )
+                                            },
+                                            onSeek = { fraction ->
+                                                mozartAudioController?.seekToFraction(track.id, fraction)
+                                            },
+                                            onDownload = { handleDownloadTrack(track) },
+                                            onDelete = { handleDeleteTrack(track) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    studioState.isLoading && studioState.images.isEmpty() && audioTracks.isEmpty() -> {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
@@ -292,58 +459,26 @@ fun StudioScreen(
                         }
                     }
 
-                    studioState.images.isEmpty() -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(32.dp)
-                                .testTag("studio_empty_state"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(Color.White.copy(alpha = 0.05f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Collections,
-                                        contentDescription = null,
-                                        tint = HorizonFlare,
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                }
-                                Text(
-                                    text = if (serverState.isConnected) {
-                                        "No Studio images yet"
-                                    } else {
-                                        "Connect to Ronova Server"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PaleSilverIvory,
-                                    textAlign = TextAlign.Center
-                                )
-                                Text(
-                                    text = if (serverState.isConnected) {
-                                        "Generate images with Collam in chat or pull down to refresh."
-                                    } else {
-                                        "Connect Ronova Server in Settings to view and manage generated images."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MutedAsh,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
+                    studioState.images.isEmpty() &&
+                        !(studioState.selectedCategory == StudioImageCategory.ALL && audioTracks.isNotEmpty()) -> {
+                        StudioEmptyPlaceholder(
+                            icon = Icons.Default.Collections,
+                            title = if (serverState.isConnected) {
+                                "No Studio images yet"
+                            } else {
+                                "Connect to Ronova Server"
+                            },
+                            subtitle = if (serverState.isConnected) {
+                                "Generate images with Collam in chat or pull down to refresh."
+                            } else {
+                                "Connect Ronova Server in Settings to view and manage generated images."
+                            },
+                            testTag = "studio_empty_state"
+                        )
                     }
 
                     else -> {
+                        val showAudioInAll = studioState.selectedCategory == StudioImageCategory.ALL && audioTracks.isNotEmpty()
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -353,6 +488,59 @@ fun StudioScreen(
                                 .fillMaxSize()
                                 .testTag("studio_images_grid")
                         ) {
+                            if (showAudioInAll) {
+                                item(
+                                    key = "studio_audio_section_header",
+                                    span = { GridItemSpan(2) }
+                                ) {
+                                    Text(
+                                        text = "MOZART AUDIO",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp,
+                                        color = MutedAsh,
+                                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                                    )
+                                }
+                                items(
+                                    items = audioTracks,
+                                    key = { "audio_${it.id}" },
+                                    span = { GridItemSpan(2) }
+                                ) { track ->
+                                    StudioAudioTrackRow(
+                                        track = track,
+                                        playbackState = playbackState,
+                                        onTogglePlayPause = {
+                                            mozartAudioController?.togglePlayPause(
+                                                track = track,
+                                                serverBaseUrl = serverState.serverBaseUrl,
+                                                username = serverState.username,
+                                                pin = serverState.pin
+                                            )
+                                        },
+                                        onSeek = { fraction ->
+                                            mozartAudioController?.seekToFraction(track.id, fraction)
+                                        },
+                                        onDownload = { handleDownloadTrack(track) },
+                                        onDelete = { handleDeleteTrack(track) }
+                                    )
+                                }
+                                if (studioState.images.isNotEmpty()) {
+                                    item(
+                                        key = "studio_images_section_header",
+                                        span = { GridItemSpan(2) }
+                                    ) {
+                                        Text(
+                                            text = "COLLAM IMAGES",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.8.sp,
+                                            color = MutedAsh,
+                                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             items(studioState.images, key = { it.id }) { item ->
                                 StudioGridImageTile(
                                     item = item,
@@ -416,9 +604,7 @@ fun StudioScreen(
                     selectedImage = completed
                 }
             },
-            onCancelUpscale = {
-                collamExecutionManager.cancelViewerUpscale(ronovaServerStore)
-            },
+            onCancelUpscale = { collamExecutionManager.cancelViewerUpscale(ronovaServerStore) },
             onDeleteImage = { item ->
                 collamExecutionManager.deleteStudioImage(item.id, ronovaServerStore)
             },
@@ -445,6 +631,131 @@ fun StudioScreen(
                 selectedImage = null
             }
         )
+    }
+}
+
+@Composable
+private fun StudioEmptyPlaceholder(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    testTag: String
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White.copy(alpha = 0.05f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = HorizonFlare,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = PaleSilverIvory,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MutedAsh,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioAudioTrackRow(
+    track: MozartTrackItem,
+    playbackState: MozartPlaybackState,
+    onTogglePlayPause: () -> Unit,
+    onSeek: (Float) -> Unit,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = SmokedCrimsonSlate,
+        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("studio_audio_tile_${track.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MozartInlineAudioPlayerCard(
+                track = track,
+                playbackState = playbackState,
+                onTogglePlayPause = onTogglePlayPause,
+                onSeek = onSeek,
+                onDownload = onDownload,
+                onRegenerate = null
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = track.metadataSummary(),
+                        style = RonovaMonospaceStyle.copy(fontSize = 10.sp),
+                        color = MutedAsh,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (track.model.isNotBlank()) {
+                        Text(
+                            text = track.model,
+                            style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
+                            color = HorizonFlare,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("studio_audio_delete_${track.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Delete audio track",
+                        tint = MutedAsh,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

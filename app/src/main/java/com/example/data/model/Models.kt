@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import com.example.domain.collam.CollamProposal
+import com.example.domain.mozart.MozartProposal
 import com.example.domain.ronova.RonovaToolEvent
 import com.example.domain.safety.SafetyEvent
 import java.util.UUID
@@ -296,6 +297,7 @@ data class StreamChunk(
     val toolEvent: RonovaToolEvent? = null,
     val isHeartbeat: Boolean = false,
     val collamProposal: CollamProposal? = null,
+    val mozartProposal: MozartProposal? = null,
     val safetyEvent: SafetyEvent? = null
 ) {
     val contentDelta: String? get() = text.takeIf { it.isNotEmpty() }

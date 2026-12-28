@@ -63,6 +63,7 @@ enum class SourceIndexStatus(
     val wireKey: String,
     val displayLabel: String
 ) {
+    QUEUED("queued", "Queued"),
     INDEXING("indexing", "Indexing..."),
     INDEXED("indexed", "Indexed"),
     FAILED("failed", "Failed");
@@ -71,7 +72,8 @@ enum class SourceIndexStatus(
         fun fromRaw(raw: String?): SourceIndexStatus {
             val clean = raw?.trim()?.lowercase().orEmpty()
             return when (clean) {
-                "indexing", "pending", "processing", "queued", "uploading" -> INDEXING
+                "queued", "pending" -> QUEUED
+                "indexing", "processing", "uploading", "running", "active" -> INDEXING
                 "failed", "error" -> FAILED
                 else -> INDEXED
             }
@@ -129,6 +131,10 @@ data class WorkspaceSourceItem(
     val errorMessage: String? = null,
     val createdAtMs: Long = 0L
 ) {
+    val isZipArchive: Boolean
+        get() = filename.trim().endsWith(".zip", ignoreCase = true) ||
+            fileType.equals("Archive", ignoreCase = true)
+
     fun toJsonObject(): JSONObject = JSONObject().apply {
         put("id", id)
         put("workspace_id", workspaceId)
@@ -142,6 +148,50 @@ data class WorkspaceSourceItem(
     }
 }
 
+enum class WorkspaceMapEntryType(
+    val wireKey: String,
+    val badgeLabel: String
+) {
+    TEXT("text", "Text"),
+    IMAGE("image", "Image"),
+    OCR("ocr", "OCR");
+
+    companion object {
+        fun fromRaw(raw: String?, filename: String = ""): WorkspaceMapEntryType {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return when {
+                clean == "ocr" || clean.contains("ocr") -> OCR
+                clean == "image" || clean.contains("vision") || clean.contains("img") || clean == "siglip" || clean == "siglip2" -> IMAGE
+                clean == "text" || clean == "markdown" || clean == "code" || clean == "pdf" -> TEXT
+                filename.substringAfterLast('.', "").lowercase() in setOf(
+                    "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"
+                ) -> IMAGE
+                else -> TEXT
+            }
+        }
+    }
+}
+
+data class WorkspaceMapEntry(
+    val id: String = "",
+    val sourceId: String = "",
+    val archiveName: String = "",
+    val filename: String,
+    val path: String = "",
+    val entryType: WorkspaceMapEntryType = WorkspaceMapEntryType.TEXT,
+    val chunkCount: Int = 0
+) {
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        if (id.isNotBlank()) put("id", id)
+        if (sourceId.isNotBlank()) put("source_id", sourceId)
+        if (archiveName.isNotBlank()) put("archive_name", archiveName)
+        put("filename", filename)
+        if (path.isNotBlank()) put("path", path)
+        put("type", entryType.wireKey)
+        put("chunk_count", chunkCount)
+    }
+}
+
 data class RemoteWorkspaceDto(
     val id: String,
     val name: String,
@@ -152,6 +202,105 @@ data class RemoteWorkspaceDto(
     val updatedAtMs: Long = 0L,
     val createdAtMs: Long = 0L
 )
+
+data class IndexingEngineInfo(
+    val id: String,
+    val displayLabel: String,
+    val modelName: String,
+    val path: String = "",
+    val paths: List<String> = emptyList(),
+    val availableModels: List<String> = emptyList(),
+    val isReady: Boolean = false
+) {
+    val resolvedPaths: List<String>
+        get() = (paths + listOfNotNull(path.takeIf { it.isNotBlank() }))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    val resolvedAvailableModels: List<String>
+        get() = (availableModels + listOfNotNull(modelName.takeIf { it.isNotBlank() }))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+}
+
+data class IndexingStatusResponse(
+    val queuedCount: Int = 0,
+    val isIndexing: Boolean = false,
+    val engines: List<IndexingEngineInfo> = defaultEngines()
+) {
+    companion object {
+        fun defaultEngines(): List<IndexingEngineInfo> = listOf(
+            IndexingEngineInfo(
+                id = "text_embedding",
+                displayLabel = "Text Embedding",
+                modelName = "bge-m3"
+            ),
+            IndexingEngineInfo(
+                id = "reranker",
+                displayLabel = "Reranker",
+                modelName = "bge-reranker-v2-m3"
+            ),
+            IndexingEngineInfo(
+                id = "vision_embedding",
+                displayLabel = "Vision Embedding",
+                modelName = "siglip2"
+            ),
+            IndexingEngineInfo(
+                id = "ocr_engine",
+                displayLabel = "OCR Engine",
+                modelName = "tesseract"
+            )
+        )
+    }
+}
+
+enum class PendingDeleteType(val wireKey: String) {
+    CHAT("chat"),
+    SOURCE("source"),
+    WORKSPACE("workspace");
+
+    companion object {
+        fun fromRaw(raw: String?): PendingDeleteType? = entries.firstOrNull {
+            it.wireKey.equals(raw?.trim(), ignoreCase = true)
+        }
+    }
+}
+
+data class PendingDeleteAction(
+    val id: String,
+    val type: PendingDeleteType,
+    val targetId: String,
+    val parentWorkspaceId: String = "",
+    val createdAtMs: Long = System.currentTimeMillis()
+) {
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("type", type.wireKey)
+        put("target_id", targetId)
+        if (parentWorkspaceId.isNotBlank()) {
+            put("parent_workspace_id", parentWorkspaceId)
+        }
+        put("created_at_ms", createdAtMs)
+    }
+
+    companion object {
+        fun fromJsonObject(obj: JSONObject): PendingDeleteAction? {
+            val id = obj.optString("id", "").trim()
+            val type = PendingDeleteType.fromRaw(obj.optString("type", "")) ?: return null
+            val targetId = obj.optString("target_id", "").trim()
+            if (targetId.isEmpty()) return null
+            return PendingDeleteAction(
+                id = id.ifEmpty { "${type.wireKey}:$targetId" },
+                type = type,
+                targetId = targetId,
+                parentWorkspaceId = obj.optString("parent_workspace_id", "").trim(),
+                createdAtMs = obj.optLong("created_at_ms", 0L).coerceAtLeast(0L)
+            )
+        }
+    }
+}
 
 object WorkspaceJsonParser {
     fun parseWorkspaceList(raw: String): List<RemoteWorkspaceDto> {
@@ -198,6 +347,8 @@ object WorkspaceJsonParser {
         val colorRaw = firstNonBlank(obj, "color", "color_key")
         val systemPrompt = firstNonBlank(obj, "system_prompt", "instructions", "systemPrompt")
         val strictIsolation = when {
+            obj.has("strict_isolation") && !obj.isNull("strict_isolation") ->
+                obj.optBoolean("strict_isolation", true)
             obj.has("strict_memory_isolation") && !obj.isNull("strict_memory_isolation") ->
                 obj.optBoolean("strict_memory_isolation", true)
             obj.has("strictMemoryIsolation") && !obj.isNull("strictMemoryIsolation") ->
@@ -318,6 +469,110 @@ object WorkspaceJsonParser {
         }
     }
 
+    fun parseWorkspaceMap(raw: String): List<WorkspaceMapEntry> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return runCatching {
+            val entries = mutableListOf<WorkspaceMapEntry>()
+
+            fun parseEntryObj(
+                obj: JSONObject,
+                defaultSourceId: String = "",
+                defaultArchiveName: String = ""
+            ): WorkspaceMapEntry? {
+                val rawPath = firstNonBlank(obj, "path", "entry_path", "relative_path", "inner_path")
+                val rawName = firstNonBlank(obj, "filename", "file_name", "name", "entry_name", "title")
+                val displayName = rawName.ifEmpty { rawPath.substringAfterLast('/') }.trim()
+                if (displayName.isEmpty()) return null
+                val sourceId = firstNonBlank(obj, "source_id", "archive_id", "parent_id").ifEmpty { defaultSourceId }
+                val archiveName = firstNonBlank(obj, "archive_name", "archive", "zip_name", "parent_name").ifEmpty { defaultArchiveName }
+                val rawType = firstNonBlank(obj, "type", "entry_type", "modality", "kind", "content_type")
+                val chunks = firstNonNegativeInt(obj, "chunk_count", "chunks", "chunks_count", "num_chunks") ?: 0
+                val entryId = firstNonBlank(obj, "id", "entry_id")
+                return WorkspaceMapEntry(
+                    id = entryId,
+                    sourceId = sourceId,
+                    archiveName = archiveName,
+                    filename = displayName,
+                    path = rawPath.ifEmpty { displayName },
+                    entryType = WorkspaceMapEntryType.fromRaw(rawType, displayName),
+                    chunkCount = chunks
+                )
+            }
+
+            fun collectFromArray(
+                arr: JSONArray,
+                defaultSourceId: String = "",
+                defaultArchiveName: String = ""
+            ) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val nested = item.optJSONArray("entries")
+                        ?: item.optJSONArray("files")
+                        ?: item.optJSONArray("children")
+                        ?: item.optJSONArray("items")
+                    if (nested != null) {
+                        val parentSid = firstNonBlank(item, "source_id", "archive_id", "id").ifEmpty { defaultSourceId }
+                        val parentName = firstNonBlank(item, "archive_name", "filename", "name", "zip_name").ifEmpty { defaultArchiveName }
+                        collectFromArray(nested, parentSid, parentName)
+                    } else {
+                        parseEntryObj(item, defaultSourceId, defaultArchiveName)?.let(entries::add)
+                    }
+                }
+            }
+
+            when {
+                trimmed.startsWith("[") -> collectFromArray(JSONArray(trimmed))
+                trimmed.startsWith("{") -> {
+                    val root = JSONObject(trimmed)
+                    val topArr = root.optJSONArray("entries")
+                        ?: root.optJSONArray("files")
+                        ?: root.optJSONArray("items")
+                        ?: root.optJSONArray("archives")
+                        ?: root.optJSONArray("map")
+                        ?: root.optJSONArray("data")
+                    if (topArr != null) {
+                        collectFromArray(topArr)
+                    } else {
+                        val mapObj = root.optJSONObject("archives")
+                            ?: root.optJSONObject("map")
+                            ?: root.optJSONObject("data")
+                            ?: root
+                        val keys = mapObj.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            when (val child = mapObj.opt(key)) {
+                                is JSONArray -> {
+                                    val sid = if (key.endsWith(".zip", ignoreCase = true)) "" else key
+                                    val archName = if (key.endsWith(".zip", ignoreCase = true)) key else ""
+                                    collectFromArray(child, sid, archName)
+                                }
+                                is JSONObject -> {
+                                    val childArr = child.optJSONArray("entries")
+                                        ?: child.optJSONArray("files")
+                                        ?: child.optJSONArray("items")
+                                        ?: child.optJSONArray("children")
+                                    if (childArr != null) {
+                                        val sid = firstNonBlank(child, "source_id", "id").ifEmpty {
+                                            if (key.endsWith(".zip", ignoreCase = true)) "" else key
+                                        }
+                                        val archName = firstNonBlank(child, "archive_name", "filename", "name").ifEmpty {
+                                            if (key.endsWith(".zip", ignoreCase = true)) key else ""
+                                        }
+                                        collectFromArray(childArr, sid, archName)
+                                    } else {
+                                        parseEntryObj(child)?.let(entries::add)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            entries.toList()
+        }.getOrDefault(emptyList())
+    }
+
     fun parseTimestampMs(raw: Any?): Long {
         if (raw == null || raw == JSONObject.NULL) return 0L
         if (raw is Number) {
@@ -349,6 +604,238 @@ object WorkspaceJsonParser {
             if (parsed != null && parsed > 0L) return parsed
         }
         return 0L
+    }
+
+    fun parseIndexingStatus(raw: String): IndexingStatusResponse? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        return runCatching {
+            val root = JSONObject(trimmed)
+            val target = when {
+                root.has("engines") || root.has("models") || root.has("queued_count") ||
+                    root.has("queuedCount") || root.has("text_embedding") -> root
+                root.optJSONObject("data") != null -> root.optJSONObject("data") ?: root
+                root.optJSONObject("status") != null -> root.optJSONObject("status") ?: root
+                else -> root
+            }
+
+            val queuedCount = firstNonNegativeInt(
+                target,
+                "queued_count", "queuedCount", "queued", "pending_count", "pendingCount", "waiting_count", "waitingCount"
+            ) ?: 0
+            val queueStatusText = firstNonBlank(target, "queue_status", "queueStatus", "state", "status")
+            val isIndexing = firstBooleanOrNull(
+                target,
+                "is_indexing", "isIndexing", "indexing", "is_running", "isRunning", "running", "active"
+            ) ?: (queueStatusText.lowercase() in setOf("indexing", "running", "active", "processing"))
+
+            val enginesObj = target.optJSONObject("engines") ?: target.optJSONObject("models")
+            val enginesArr = target.optJSONArray("engines") ?: target.optJSONArray("models")
+
+            fun findEngineJson(vararg aliases: String): JSONObject? {
+                if (enginesObj != null) {
+                    for (alias in aliases) {
+                        enginesObj.optJSONObject(alias)?.let { return it }
+                    }
+                    val keys = enginesObj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        if (aliases.any { it.equals(key, ignoreCase = true) }) {
+                            enginesObj.optJSONObject(key)?.let { return it }
+                        }
+                    }
+                }
+                if (enginesArr != null) {
+                    for (i in 0 until enginesArr.length()) {
+                        val item = enginesArr.optJSONObject(i) ?: continue
+                        val candidateId = firstNonBlank(item, "id", "key", "type", "role", "label", "name", "model")
+                        if (aliases.any { candidateId.equals(it, ignoreCase = true) || candidateId.contains(it, ignoreCase = true) }) {
+                            return item
+                        }
+                    }
+                }
+                for (alias in aliases) {
+                    target.optJSONObject(alias)?.let { return it }
+                }
+                return null
+            }
+
+            fun extractStringList(obj: JSONObject?, vararg keys: String): List<String> {
+                if (obj == null) return emptyList()
+                val collected = linkedSetOf<String>()
+                for (key in keys) {
+                    if (!obj.has(key) || obj.isNull(key)) continue
+                    val raw = obj.opt(key)
+                    when (raw) {
+                        is JSONArray -> {
+                            for (i in 0 until raw.length()) {
+                                when (val entry = raw.opt(i)) {
+                                    is String -> entry.trim().takeIf { it.isNotEmpty() }?.let(collected::add)
+                                    is JSONObject -> firstNonBlank(
+                                        entry,
+                                        "name", "model", "model_name", "id", "path"
+                                    ).takeIf { it.isNotEmpty() }?.let(collected::add)
+                                }
+                            }
+                        }
+                        is String -> {
+                            raw.split(',', ';', '\n')
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                                .forEach(collected::add)
+                        }
+                    }
+                }
+                return collected.toList()
+            }
+
+            fun findTopLevelListForAliases(containerKey: String, vararg aliases: String): List<String> {
+                val container = target.optJSONObject(containerKey) ?: return emptyList()
+                for (alias in aliases) {
+                    if (container.has(alias) && !container.isNull(alias)) {
+                        val arr = container.optJSONArray(alias)
+                        if (arr != null) {
+                            return extractStringList(container, alias)
+                        }
+                    }
+                }
+                val keys = container.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (aliases.any { it.equals(key, ignoreCase = true) }) {
+                        return extractStringList(container, key)
+                    }
+                }
+                return emptyList()
+            }
+
+            fun buildEngine(
+                canonicalId: String,
+                displayLabel: String,
+                defaultModel: String,
+                vararg aliases: String
+            ): IndexingEngineInfo {
+                val obj = findEngineJson(*aliases) ?: return IndexingEngineInfo(
+                    id = canonicalId,
+                    displayLabel = displayLabel,
+                    modelName = defaultModel,
+                    path = "",
+                    paths = emptyList(),
+                    availableModels = listOf(defaultModel),
+                    isReady = false
+                )
+                val modelName = firstNonBlank(
+                    obj,
+                    "active_model", "activeModel", "selected_model", "selectedModel",
+                    "model", "model_name", "modelName", "name", "engine"
+                ).ifEmpty { defaultModel }
+                val singlePath = firstNonBlank(
+                    obj,
+                    "path", "model_path", "modelPath", "binary_path", "binaryPath", "location", "dir", "folder"
+                )
+                val multiPaths = extractStringList(
+                    obj,
+                    "paths", "folders", "dirs", "directories", "search_paths", "searchPaths", "model_paths", "modelPaths"
+                )
+                val topPaths = findTopLevelListForAliases("paths", *aliases) +
+                    findTopLevelListForAliases("folders", *aliases)
+                val mergedPaths = (listOfNotNull(singlePath.takeIf { it.isNotEmpty() }) + multiPaths + topPaths)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+
+                val engineModels = extractStringList(
+                    obj,
+                    "available_models", "availableModels", "discovered_models", "discoveredModels",
+                    "models", "options", "candidates"
+                )
+                val topModels = findTopLevelListForAliases("available_models", *aliases) +
+                    findTopLevelListForAliases("discovered_models", *aliases)
+                val mergedModels = (engineModels + topModels + listOf(modelName))
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+
+                val statusStr = firstNonBlank(obj, "status", "state").lowercase()
+                val ready = firstBooleanOrNull(
+                    obj,
+                    "ready", "is_ready", "isReady", "available", "is_available", "isAvailable", "exists", "found", "loaded", "ok"
+                ) ?: when (statusStr) {
+                    "ready", "ok", "available", "found", "loaded", "active" -> true
+                    "not_found", "not found", "missing", "unavailable", "error", "disabled" -> false
+                    else -> false
+                }
+                return IndexingEngineInfo(
+                    id = canonicalId,
+                    displayLabel = displayLabel,
+                    modelName = modelName,
+                    path = singlePath.ifEmpty { mergedPaths.firstOrNull().orEmpty() },
+                    paths = mergedPaths,
+                    availableModels = mergedModels,
+                    isReady = ready
+                )
+            }
+
+            val engines = listOf(
+                buildEngine(
+                    canonicalId = "text_embedding",
+                    displayLabel = "Text Embedding",
+                    defaultModel = "bge-m3",
+                    "text_embedding", "textEmbedding", "embedding", "text", "Text Embedding", "bge-m3"
+                ),
+                buildEngine(
+                    canonicalId = "reranker",
+                    displayLabel = "Reranker",
+                    defaultModel = "bge-reranker-v2-m3",
+                    "reranker", "rerank", "Reranker", "bge-reranker-v2-m3"
+                ),
+                buildEngine(
+                    canonicalId = "vision_embedding",
+                    displayLabel = "Vision Embedding",
+                    defaultModel = "siglip2",
+                    "vision_embedding", "visionEmbedding", "vision", "Vision Embedding", "siglip2"
+                ),
+                buildEngine(
+                    canonicalId = "ocr_engine",
+                    displayLabel = "OCR Engine",
+                    defaultModel = "tesseract",
+                    "ocr_engine", "ocrEngine", "ocr", "OCR Engine", "tesseract"
+                )
+            )
+
+            IndexingStatusResponse(
+                queuedCount = queuedCount,
+                isIndexing = isIndexing,
+                engines = engines
+            )
+        }.getOrNull()
+    }
+
+    private fun firstNonNegativeInt(obj: JSONObject, vararg keys: String): Int? {
+        for (key in keys) {
+            if (obj.has(key) && !obj.isNull(key)) {
+                val parsed = obj.optInt(key, -1)
+                if (parsed >= 0) return parsed
+            }
+        }
+        return null
+    }
+
+    private fun firstBooleanOrNull(obj: JSONObject, vararg keys: String): Boolean? {
+        for (key in keys) {
+            if (obj.has(key) && !obj.isNull(key)) {
+                val raw = obj.opt(key)
+                if (raw is Boolean) return raw
+                if (raw is Number) return raw.toInt() != 0
+                if (raw is String) {
+                    when (raw.trim().lowercase()) {
+                        "true", "1", "yes" -> return true
+                        "false", "0", "no" -> return false
+                    }
+                }
+            }
+        }
+        return null
     }
 
     private fun firstNonBlank(obj: JSONObject, vararg keys: String): String {

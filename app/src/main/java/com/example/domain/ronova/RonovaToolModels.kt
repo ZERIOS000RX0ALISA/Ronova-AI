@@ -32,7 +32,7 @@ enum class RonovaToolState(val code: String) {
 }
 
 data class RonovaToolEvent(
-    val tool: String = "miyo_search",
+    val tool: String = "silverplace_search",
     val state: RonovaToolState,
     val backend: String? = null,
     val scope: String? = null,
@@ -42,34 +42,45 @@ data class RonovaToolEvent(
     val reason: String? = null,
     val timestampMs: Long = System.currentTimeMillis()
 ) {
+    fun displayToolName(): String = formatToolName(tool)
+
     fun formatSummaryLine(): String {
         val toolLabel = formatToolName(tool)
+        val isMozart = tool.trim().lowercase().startsWith("mozart")
         return when (state) {
             RonovaToolState.RUNNING -> {
-                val target = formatScopeLabel(scope)
-                if (target != null) "Searching $target…" else "Searching memory…"
+                if (isMozart) {
+                    "Preparing music proposal…"
+                } else {
+                    val target = formatScopeLabel(scope)
+                    if (target != null) "Searching $target…" else "Searching memory…"
+                }
             }
             RonovaToolState.ESCALATED -> {
                 val target = formatScopeLabel(scope) ?: "archive"
                 "Expanding to $target…"
             }
             RonovaToolState.SUCCESS -> {
-                val hitPart = when (hits) {
-                    null -> "Complete"
-                    0 -> "0 hits"
-                    1 -> "1 hit"
-                    else -> "$hits hits"
-                }
-                val sourcePart = sources
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .take(3)
-                    .joinToString(", ")
-                if (sourcePart.isNotEmpty()) {
-                    "$hitPart • $sourcePart"
+                if (isMozart) {
+                    "Music proposal ready"
                 } else {
-                    val target = formatScopeLabel(scope)
-                    if (target != null) "$hitPart • $target" else hitPart
+                    val hitPart = when (hits) {
+                        null -> "Complete"
+                        0 -> "0 hits"
+                        1 -> "1 hit"
+                        else -> "$hits hits"
+                    }
+                    val sourcePart = sources
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .take(3)
+                        .joinToString(", ")
+                    if (sourcePart.isNotEmpty()) {
+                        "$hitPart • $sourcePart"
+                    } else {
+                        val target = formatScopeLabel(scope)
+                        if (target != null) "$hitPart • $target" else hitPart
+                    }
                 }
             }
             RonovaToolState.FAILED -> {
@@ -146,9 +157,13 @@ data class RonovaToolEvent(
     }
 
     companion object {
-        private fun formatToolName(rawTool: String): String {
+        fun formatToolName(rawTool: String): String {
             return when (rawTool.trim().lowercase()) {
-                "miyo_search", "miyo", "miyo_archiver", "archiver" -> "Miyo"
+                "silverplace_search", "miyo_search" -> "SilverPlace Search"
+                "silverplace_map", "zip_map", "archive_map" -> "SilverPlace Map"
+                "silverplace_read", "read_file", "archive_read" -> "SilverPlace Read"
+                "silverplace", "silverplace_archiver", "miyo", "miyo_archiver", "archiver" -> "SilverPlace"
+                "mozart_prepare", "mozart", "mozart_generate" -> "Mozart"
                 else -> rawTool.trim().ifEmpty { "Tool" }
             }
         }
@@ -179,7 +194,7 @@ object RonovaToolParser {
     fun parseJsonObject(obj: JSONObject): RonovaToolEvent? {
         val rawState = readOptionalString(obj, "state") ?: return null
         val parsedState = RonovaToolState.fromCode(rawState) ?: return null
-        val tool = readOptionalString(obj, "tool") ?: "miyo_search"
+        val tool = readOptionalString(obj, "tool") ?: "silverplace_search"
         val backend = readOptionalString(obj, "backend")
         val scope = readOptionalString(obj, "scope")
         val query = readOptionalString(obj, "query")

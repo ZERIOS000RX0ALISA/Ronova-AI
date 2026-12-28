@@ -138,6 +138,9 @@ interface ConversationDao {
 
     @Query("DELETE FROM conversations WHERE workspaceId = :workspaceId")
     suspend fun deleteConversationsForWorkspace(workspaceId: String)
+
+    @Query("UPDATE conversations SET workspaceId = :newWorkspaceId WHERE workspaceId = :oldWorkspaceId")
+    suspend fun reassignWorkspaceId(oldWorkspaceId: String, newWorkspaceId: String)
 }
 
 @Dao

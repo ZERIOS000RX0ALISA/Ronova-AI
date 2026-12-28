@@ -13,6 +13,8 @@ import com.example.diagnostics.RonovaLogManager
 import com.example.domain.adapter.ModelAdapter
 import com.example.domain.collam.CollamProposal
 import com.example.domain.collam.extractCollamProposal
+import com.example.domain.mozart.MozartProposal
+import com.example.domain.mozart.extractMozartProposal
 import com.example.domain.ronova.MessagePerformanceMetrics
 import com.example.domain.ronova.PerformanceMetricsCalculator
 import com.example.domain.ronova.RonovaServerStore
@@ -55,6 +57,7 @@ data class RonovaGenerationState(
     val lastHeartbeatAtMs: Long? = null,
     val heartbeatCount: Int = 0,
     val streamingCollamProposal: CollamProposal? = null,
+    val streamingMozartProposal: MozartProposal? = null,
     val activeSafetyEvent: SafetyEvent? = null,
     val safetyConversationId: String? = null
 )
@@ -79,6 +82,10 @@ class RonovaGenerationManager(
     private val _persistedCollamProposalsByMessageId = MutableStateFlow<Map<String, CollamProposal>>(emptyMap())
     val persistedCollamProposalsByMessageId: StateFlow<Map<String, CollamProposal>> =
         _persistedCollamProposalsByMessageId.asStateFlow()
+
+    private val _persistedMozartProposalsByMessageId = MutableStateFlow<Map<String, MozartProposal>>(emptyMap())
+    val persistedMozartProposalsByMessageId: StateFlow<Map<String, MozartProposal>> =
+        _persistedMozartProposalsByMessageId.asStateFlow()
 
     private val _persistedPerformanceMetricsByMessageId = MutableStateFlow<Map<String, MessagePerformanceMetrics>>(emptyMap())
     val persistedPerformanceMetricsByMessageId: StateFlow<Map<String, MessagePerformanceMetrics>> =
@@ -131,7 +138,8 @@ class RonovaGenerationManager(
             toolEventHistory = emptyList(),
             lastHeartbeatAtMs = null,
             heartbeatCount = 0,
-            streamingCollamProposal = null
+            streamingCollamProposal = null,
+            streamingMozartProposal = null
         )
 
         serviceController?.startForeground(profile.selectedModel)
@@ -150,6 +158,7 @@ class RonovaGenerationManager(
             val contentBuffer = StringBuilder()
             val toolHistoryBuffer = mutableListOf<RonovaToolEvent>()
             var latestCollamProposal: CollamProposal? = null
+            var latestMozartProposal: MozartProposal? = null
             var reasoningStartTime: Long? = null
             var thoughtDurationSeconds: Int? = null
             var chunkCount = 0
@@ -181,7 +190,8 @@ class RonovaGenerationManager(
                 val completeAnswer = contentBuffer.toString()
                 val completeReasoning = reasoningBuffer.toString().takeIf { it.isNotEmpty() }
                 val proposalSnapshot = latestCollamProposal ?: extractCollamProposal(completeAnswer)
-                if (completeAnswer.isEmpty() && completeReasoning == null && proposalSnapshot == null) {
+                val mozartSnapshot = latestMozartProposal ?: extractMozartProposal(completeAnswer)
+                if (completeAnswer.isEmpty() && completeReasoning == null && proposalSnapshot == null && mozartSnapshot == null) {
                     return false
                 }
                 answerPersisted = true
@@ -289,6 +299,13 @@ class RonovaGenerationManager(
                         }
                     }
 
+                    if (mozartSnapshot != null) {
+                        ronovaServerStore?.saveMessageMozartProposal(targetMessageId, mozartSnapshot)
+                        _persistedMozartProposalsByMessageId.update { existing ->
+                            existing + (targetMessageId to mozartSnapshot)
+                        }
+                    }
+
                     conversationRepository.updateMessageGenerationStatus(
                         conversationId = conversationId,
                         messageId = userMessageId,
@@ -341,7 +358,8 @@ class RonovaGenerationManager(
                                 toolEventHistory = emptyList(),
                                 lastHeartbeatAtMs = null,
                                 heartbeatCount = 0,
-                                streamingCollamProposal = null
+                                streamingCollamProposal = null,
+                                streamingMozartProposal = null
                             )
                         }
                     }
@@ -452,6 +470,7 @@ class RonovaGenerationManager(
                                     lastHeartbeatAtMs = null,
                                     heartbeatCount = 0,
                                     streamingCollamProposal = null,
+                                    streamingMozartProposal = null,
                                     activeSafetyEvent = safetyEvent,
                                     safetyConversationId = conversationId
                                 )
@@ -496,6 +515,18 @@ class RonovaGenerationManager(
                             }
                         }
 
+                        val mozartChunk = chunk.mozartProposal
+                        if (mozartChunk != null) {
+                            latestMozartProposal = mozartChunk
+                            _state.update {
+                                if (it.generatingForUserMessageId != userMessageId) it
+                                else it.copy(
+                                    isWaitingForFirstToken = false,
+                                    streamingMozartProposal = mozartChunk
+                                )
+                            }
+                        }
+
                         val statusChunk = chunk.statusMessage?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
                         if (statusChunk != null) {
                             _state.update {
@@ -536,6 +567,15 @@ class RonovaGenerationManager(
                                     latestCollamProposal = extracted
                                 }
                             }
+                            if (latestMozartProposal == null &&
+                                (updatedAnswer.contains("mozart_proposal", ignoreCase = true) ||
+                                    updatedAnswer.contains("mozart_prepare", ignoreCase = true) ||
+                                    updatedAnswer.contains("\"bpm\""))
+                            ) {
+                                extractMozartProposal(updatedAnswer)?.let { extracted ->
+                                    latestMozartProposal = extracted
+                                }
+                            }
                             _state.update {
                                 if (it.generatingForUserMessageId != userMessageId) it
                                 else it.copy(
@@ -544,7 +584,8 @@ class RonovaGenerationManager(
                                     streamingAnswerContent = updatedAnswer,
                                     streamingThoughtDurationSeconds = thoughtDurationSeconds,
                                     liveStatusMessage = null,
-                                    streamingCollamProposal = it.streamingCollamProposal ?: latestCollamProposal
+                                    streamingCollamProposal = it.streamingCollamProposal ?: latestCollamProposal,
+                                    streamingMozartProposal = it.streamingMozartProposal ?: latestMozartProposal
                                 )
                             }
                         }
@@ -614,7 +655,8 @@ class RonovaGenerationManager(
                                     toolEventHistory = emptyList(),
                                     lastHeartbeatAtMs = null,
                                     heartbeatCount = 0,
-                                    streamingCollamProposal = null
+                                    streamingCollamProposal = null,
+                                    streamingMozartProposal = null
                                 )
                             }
                         }
@@ -657,7 +699,8 @@ class RonovaGenerationManager(
                             toolEventHistory = emptyList(),
                             lastHeartbeatAtMs = null,
                             heartbeatCount = 0,
-                            streamingCollamProposal = null
+                            streamingCollamProposal = null,
+                            streamingMozartProposal = null
                         )
                     }
                 }
@@ -698,7 +741,8 @@ class RonovaGenerationManager(
                         toolEventHistory = emptyList(),
                         lastHeartbeatAtMs = null,
                         heartbeatCount = 0,
-                        streamingCollamProposal = null
+                        streamingCollamProposal = null,
+                        streamingMozartProposal = null
                     )
                 }
             } catch (e: Exception) {
@@ -739,7 +783,8 @@ class RonovaGenerationManager(
                         toolEventHistory = emptyList(),
                         lastHeartbeatAtMs = null,
                         heartbeatCount = 0,
-                        streamingCollamProposal = null
+                        streamingCollamProposal = null,
+                        streamingMozartProposal = null
                     )
                 }
             } finally {

@@ -10,8 +10,11 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+
+class WorkspaceNotFoundException(message: String) : IOException(message)
 
 class WorkspaceApiClient(
     private val client: OkHttpClient = RonovaServerClient.defaultClient
@@ -65,7 +68,8 @@ class WorkspaceApiClient(
         systemPrompt: String = "",
         strictMemoryIsolation: Boolean = true,
         username: String = "",
-        pin: String = ""
+        pin: String = "",
+        id: String? = null
     ): Result<RemoteWorkspaceDto> = withContext(Dispatchers.IO) {
         val normalizedBase = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
         if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
@@ -77,12 +81,15 @@ class WorkspaceApiClient(
         if (cleanName.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Workspace name cannot be empty."))
         }
+        val cleanId = id?.trim()?.takeIf { it.isNotEmpty() }
         val targetUrl = "$normalizedBase/api/workspaces"
         val payload = JSONObject().apply {
+            cleanId?.let { put("id", it) }
             put("name", cleanName)
             put("icon", iconKey.wireKey)
             put("color", colorKey.wireKey)
             put("system_prompt", systemPrompt.trim())
+            put("strict_isolation", strictMemoryIsolation)
             put("strict_memory_isolation", strictMemoryIsolation)
         }.toString()
 
@@ -108,8 +115,97 @@ class WorkspaceApiClient(
                     )
                     return@withContext Result.failure(IOException(msg))
                 }
-                val parsed = bodyString?.let { WorkspaceJsonParser.parseWorkspaceResponse(it) }
-                    ?: return@withContext Result.failure(IOException("Invalid workspace response from $targetUrl"))
+                val parsed = parseUpsertWorkspaceResponse(
+                    bodyString = bodyString,
+                    fallbackId = cleanId,
+                    fallbackName = cleanName,
+                    iconKey = iconKey,
+                    colorKey = colorKey,
+                    systemPrompt = systemPrompt.trim(),
+                    strictIsolation = strictMemoryIsolation
+                ) ?: return@withContext Result.failure(IOException("Invalid workspace response from $targetUrl"))
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun putWorkspace(
+        baseUrl: String,
+        workspaceId: String,
+        name: String,
+        iconKey: WorkspaceIconKey = WorkspaceIconKey.FOLDER,
+        colorKey: WorkspaceColorKey = WorkspaceColorKey.CHARCOAL,
+        systemPrompt: String = "",
+        strictMemoryIsolation: Boolean = true,
+        username: String = "",
+        pin: String = ""
+    ): Result<RemoteWorkspaceDto> = withContext(Dispatchers.IO) {
+        val normalizedBase = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val cleanId = workspaceId.trim()
+        if (cleanId.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Workspace ID cannot be blank."))
+        }
+        val cleanName = name.trim().ifEmpty { "Workspace" }
+        val targetUrl = "$normalizedBase/api/workspaces/$cleanId"
+        val payload = JSONObject().apply {
+            put("id", cleanId)
+            put("name", cleanName)
+            put("icon", iconKey.wireKey)
+            put("color", colorKey.wireKey)
+            put("system_prompt", systemPrompt.trim())
+            put("strict_isolation", strictMemoryIsolation)
+            put("strict_memory_isolation", strictMemoryIsolation)
+        }.toString()
+
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .put(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(RonovaServerClient.INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/workspaces/$cleanId",
+                        responseBody = bodyString
+                    )
+                    if (response.code == 404) {
+                        return@withContext Result.failure(WorkspaceNotFoundException(msg))
+                    }
+                    return@withContext Result.failure(IOException(msg))
+                }
+                val parsed = parseUpsertWorkspaceResponse(
+                    bodyString = bodyString,
+                    fallbackId = cleanId,
+                    fallbackName = cleanName,
+                    iconKey = iconKey,
+                    colorKey = colorKey,
+                    systemPrompt = systemPrompt.trim(),
+                    strictIsolation = strictMemoryIsolation
+                ) ?: RemoteWorkspaceDto(
+                    id = cleanId,
+                    name = cleanName,
+                    iconKey = iconKey,
+                    colorKey = colorKey,
+                    systemPrompt = systemPrompt.trim(),
+                    strictMemoryIsolation = strictMemoryIsolation,
+                    updatedAtMs = System.currentTimeMillis()
+                )
                 Result.success(parsed)
             }
         } catch (e: Exception) {
@@ -144,7 +240,10 @@ class WorkspaceApiClient(
             iconKey?.let { put("icon", it.wireKey) }
             colorKey?.let { put("color", it.wireKey) }
             systemPrompt?.let { put("system_prompt", it.trim()) }
-            strictMemoryIsolation?.let { put("strict_memory_isolation", it) }
+            strictMemoryIsolation?.let {
+                put("strict_isolation", it)
+                put("strict_memory_isolation", it)
+            }
         }.toString()
 
         val request = Request.Builder()
@@ -167,6 +266,9 @@ class WorkspaceApiClient(
                         path = "/api/workspaces/$cleanId",
                         responseBody = bodyString
                     )
+                    if (response.code == 404) {
+                        return@withContext Result.failure(WorkspaceNotFoundException(msg))
+                    }
                     return@withContext Result.failure(IOException(msg))
                 }
                 val parsed = bodyString?.let { WorkspaceJsonParser.parseWorkspaceResponse(it) }
@@ -269,6 +371,9 @@ class WorkspaceApiClient(
                         path = "/api/workspaces/$cleanId/sources",
                         responseBody = bodyString
                     )
+                    if (response.code == 404) {
+                        return@withContext Result.failure(WorkspaceNotFoundException(msg))
+                    }
                     return@withContext Result.failure(IOException(msg))
                 }
                 Result.success(
@@ -290,7 +395,8 @@ class WorkspaceApiClient(
         mimeType: String,
         bytes: ByteArray,
         username: String = "",
-        pin: String = ""
+        pin: String = "",
+        workspaceName: String? = null
     ): Result<WorkspaceSourceItem> = withContext(Dispatchers.IO) {
         val normalizedBase = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
         if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
@@ -307,14 +413,17 @@ class WorkspaceApiClient(
         val mediaType = runCatching { resolvedMime.toMediaType() }
             .getOrDefault("application/octet-stream".toMediaType())
 
-        val multipartBody = MultipartBody.Builder()
+        val multipartBuilder = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart(
                 name = "file",
                 filename = cleanFilename,
                 body = bytes.toRequestBody(mediaType)
             )
-            .build()
+        workspaceName?.trim()?.takeIf { it.isNotEmpty() }?.let { wsName ->
+            multipartBuilder.addFormDataPart("workspace_name", wsName)
+        }
+        val multipartBody = multipartBuilder.build()
 
         val targetUrl = "$normalizedBase/api/workspaces/$cleanId/sources"
         val request = Request.Builder()
@@ -337,6 +446,9 @@ class WorkspaceApiClient(
                         path = "/api/workspaces/$cleanId/sources",
                         responseBody = bodyString
                     )
+                    if (response.code == 404) {
+                        return@withContext Result.failure(WorkspaceNotFoundException(msg))
+                    }
                     return@withContext Result.failure(IOException(msg))
                 }
                 val parsed = bodyString?.let {
@@ -404,6 +516,309 @@ class WorkspaceApiClient(
         } catch (e: Exception) {
             Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
         }
+    }
+
+    suspend fun fetchWorkspaceMap(
+        baseUrl: String,
+        workspaceId: String,
+        username: String = "",
+        pin: String = ""
+    ): Result<List<WorkspaceMapEntry>> = withContext(Dispatchers.IO) {
+        val normalizedBase = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val cleanId = workspaceId.trim()
+        if (cleanId.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Workspace ID cannot be blank."))
+        }
+        val targetUrl = "$normalizedBase/api/workspaces/$cleanId/map"
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .get()
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(RonovaServerClient.INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/workspaces/$cleanId/map",
+                        responseBody = bodyString
+                    )
+                    if (response.code == 404) {
+                        return@withContext Result.failure(WorkspaceNotFoundException(msg))
+                    }
+                    return@withContext Result.failure(IOException(msg))
+                }
+                Result.success(WorkspaceJsonParser.parseWorkspaceMap(bodyString.orEmpty()))
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun fetchSilverPlaceStatus(
+        baseUrl: String,
+        username: String = "",
+        pin: String = ""
+    ): Result<IndexingStatusResponse> = withContext(Dispatchers.IO) {
+        val normalizedBase = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val targetUrl = "$normalizedBase/api/silverplace/status"
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .get()
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(RonovaServerClient.INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/silverplace/status",
+                        responseBody = bodyString
+                    )
+                    return@withContext Result.failure(IOException(msg))
+                }
+                val parsed = bodyString?.let { WorkspaceJsonParser.parseIndexingStatus(it) }
+                    ?: IndexingStatusResponse()
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun triggerSilverPlace(
+        baseUrl: String,
+        workspaceId: String? = null,
+        username: String = "",
+        pin: String = ""
+    ): Result<IndexingStatusResponse?> = withContext(Dispatchers.IO) {
+        val normalizedBase = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val targetUrl = "$normalizedBase/api/silverplace/trigger"
+        val payload = JSONObject().apply {
+            workspaceId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                put("workspace_id", it)
+            }
+        }.toString()
+
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(RonovaServerClient.INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/silverplace/trigger",
+                        responseBody = bodyString
+                    )
+                    if (response.code == 404) {
+                        return@withContext Result.failure(WorkspaceNotFoundException(msg))
+                    }
+                    return@withContext Result.failure(IOException(msg))
+                }
+                val parsed = bodyString?.let { WorkspaceJsonParser.parseIndexingStatus(it) }
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun updateSilverPlaceConfig(
+        baseUrl: String,
+        engineId: String,
+        activeModel: String? = null,
+        paths: List<String>? = null,
+        username: String = "",
+        pin: String = ""
+    ): Result<IndexingStatusResponse?> = withContext(Dispatchers.IO) {
+        val normalizedBase = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val cleanEngine = engineId.trim()
+        if (cleanEngine.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Engine ID cannot be blank."))
+        }
+        val targetUrl = "$normalizedBase/api/silverplace/config"
+        val payload = JSONObject().apply {
+            put("engine", cleanEngine)
+            put("engine_id", cleanEngine)
+            activeModel?.trim()?.takeIf { it.isNotEmpty() }?.let { model ->
+                put("model", model)
+                put("active_model", model)
+            }
+            if (paths != null) {
+                val cleanPaths = paths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                val arr = JSONArray()
+                cleanPaths.forEach { arr.put(it) }
+                put("paths", arr)
+                put("folders", arr)
+                cleanPaths.firstOrNull()?.let { put("path", it) }
+            }
+        }.toString()
+
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .patch(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(RonovaServerClient.INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/silverplace/config",
+                        responseBody = bodyString
+                    )
+                    return@withContext Result.failure(IOException(msg))
+                }
+                val parsed = bodyString?.let { WorkspaceJsonParser.parseIndexingStatus(it) }
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun deleteChat(
+        baseUrl: String,
+        chatId: String,
+        username: String = "",
+        pin: String = ""
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val normalizedBase = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val cleanChatId = chatId.trim()
+        if (cleanChatId.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Chat ID cannot be blank."))
+        }
+        val targetUrl = "$normalizedBase/api/chats/$cleanChatId"
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .delete()
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(RonovaServerClient.INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful && response.code != 404) {
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/chats/$cleanChatId",
+                        responseBody = bodyString
+                    )
+                    return@withContext Result.failure(IOException(msg))
+                }
+                Result.success(Unit)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    private fun parseUpsertWorkspaceResponse(
+        bodyString: String?,
+        fallbackId: String?,
+        fallbackName: String,
+        iconKey: WorkspaceIconKey,
+        colorKey: WorkspaceColorKey,
+        systemPrompt: String,
+        strictIsolation: Boolean
+    ): RemoteWorkspaceDto? {
+        val raw = bodyString?.trim().orEmpty()
+        if (raw.isEmpty()) {
+            return fallbackId?.let {
+                RemoteWorkspaceDto(
+                    id = it,
+                    name = fallbackName,
+                    iconKey = iconKey,
+                    colorKey = colorKey,
+                    systemPrompt = systemPrompt,
+                    strictMemoryIsolation = strictIsolation,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            }
+        }
+        WorkspaceJsonParser.parseWorkspaceResponse(raw)?.let { return it }
+        return runCatching {
+            val root = JSONObject(raw)
+            val target = root.optJSONObject("workspace")
+                ?: root.optJSONObject("data")
+                ?: root
+            val parsedId = listOf("id", "workspace_id", "uuid")
+                .firstNotNullOfOrNull { key ->
+                    target.optString(key, "").trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                }
+                ?: fallbackId
+                ?: return@runCatching null
+            RemoteWorkspaceDto(
+                id = parsedId,
+                name = fallbackName,
+                iconKey = iconKey,
+                colorKey = colorKey,
+                systemPrompt = systemPrompt,
+                strictMemoryIsolation = strictIsolation,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        }.getOrNull()
     }
 
     private fun Request.Builder.applyRonovaIdentityHeaders(

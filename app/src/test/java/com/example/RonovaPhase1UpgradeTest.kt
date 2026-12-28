@@ -46,6 +46,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
@@ -136,9 +137,24 @@ class RonovaPhase1UpgradeTest {
         val prefs = context.getSharedPreferences("test_phase1_sync_${System.nanoTime()}", Context.MODE_PRIVATE)
         val store = RonovaServerStore(prefs)
         val server = MockWebServer()
-        server.enqueue(MockResponse().setResponseCode(200).setBody("{\"ok\":true}"))
-        server.enqueue(MockResponse().setResponseCode(200).setBody("{\"ok\":true}"))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/api/workspaces" -> MockResponse().setResponseCode(200).setBody("{\"workspaces\":[]}")
+                    else -> MockResponse().setResponseCode(200).setBody("{\"ok\":true}")
+                }
+            }
+        }
         server.start()
+
+        fun awaitChatMetaRequest(): RecordedRequest {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (System.currentTimeMillis() < deadline) {
+                val req = awaitRecordedRequest(server)
+                if (req.path == "/api/v1/memory/chat-meta") return req
+            }
+            throw AssertionError("Timed out waiting for /api/v1/memory/chat-meta request")
+        }
 
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
@@ -167,7 +183,7 @@ class RonovaPhase1UpgradeTest {
             homeVm.updateNewConversationTitle("Renamed Alpha")
             homeVm.saveRenamedConversation()
 
-            val req1 = awaitRecordedRequest(server)
+            val req1 = awaitChatMetaRequest()
             assertEquals("POST", req1.method)
             assertEquals("/api/v1/memory/chat-meta", req1.path)
             assertEquals("alice_01", req1.getHeader("X-Ronova-User"))
@@ -198,7 +214,7 @@ class RonovaPhase1UpgradeTest {
                 pinnedNote = "Always output concise Kotlin."
             )
 
-            val req2 = awaitRecordedRequest(server)
+            val req2 = awaitChatMetaRequest()
             assertEquals("/api/v1/memory/chat-meta", req2.path)
             val body2 = JSONObject(req2.body.readUtf8())
             assertEquals(c1.id, body2.getString("chat_id"))
@@ -637,10 +653,10 @@ class RonovaPhase1UpgradeTest {
         composeTestRule.waitForIdle()
         assertEquals(10, savedTurns)
 
-        // Miyo toggle inside Skills & Plugins
+        // SilverPlace toggle inside Skills & Plugins
         composeTestRule.onNodeWithTag("settings_row_skills_plugins").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("skills_miyo_toggle").performClick()
+        composeTestRule.onNodeWithTag("skills_silverplace_toggle").performClick()
         composeTestRule.waitForIdle()
         assertEquals(false, toggledMiyo)
     }

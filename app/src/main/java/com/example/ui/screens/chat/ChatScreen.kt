@@ -40,6 +40,8 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -156,6 +158,9 @@ import com.example.domain.collam.extractAndStripCollamProposal
 import com.example.domain.collam.stripCollamProposalBlock
 import com.example.domain.export.ExportFormat
 import com.example.domain.export.ExportedConversationFile
+import com.example.domain.mozart.MozartAudioHelper
+import com.example.domain.mozart.extractAndStripMozartProposal
+import com.example.domain.mozart.stripMozartProposalBlock
 import com.example.domain.ronova.MessagePerformanceMetrics
 import com.example.domain.ronova.PerformanceMetricsCalculator
 import com.example.domain.ronova.ReasoningHeadlineExtractor
@@ -169,6 +174,8 @@ import com.example.ui.collam.CollamEditBottomSheet
 import com.example.ui.collam.CollamGenerationCard
 import com.example.ui.collam.CollamImageViewerDialog
 import com.example.ui.components.RonovaLoadingIndicator
+import com.example.ui.mozart.MozartApprovalCard
+import com.example.ui.mozart.MozartGenerationPlayerCard
 import com.example.ui.safety.RonovaSafetyBlockCard
 import com.example.ui.safety.SafetyPinDialog
 import com.example.ui.safety.SafetyPinDialogMode
@@ -701,7 +708,15 @@ fun ChatScreen(
                                             null
                                         }
                                     }
-                                    val displayContent = extractedCollam?.cleanedDisplayText ?: message.content
+                                    val afterCollamText = extractedCollam?.cleanedDisplayText ?: message.content
+                                    val extractedMozart = remember(message.id, afterCollamText) {
+                                        if (isAssistant) {
+                                            extractAndStripMozartProposal(afterCollamText)
+                                        } else {
+                                            null
+                                        }
+                                    }
+                                    val displayContent = extractedMozart?.cleanedDisplayText ?: afterCollamText
                                     val resolvedPerformanceMetrics = remember(
                                         message.id,
                                         message.activeAnswerIndex,
@@ -760,7 +775,17 @@ fun ChatScreen(
                                                 ?: extractedCollam?.proposal
                                             val collamJob = state.collamJobsByMessageId[message.id]
                                             val collamResults = state.messageCollamResults[message.id].orEmpty()
-                                            if (collamProposal != null || collamJob != null || collamResults.isNotEmpty()) {
+                                            val mozartProposal = state.messageMozartProposals[message.id]
+                                                ?: extractedMozart?.proposal
+                                            val mozartJob = state.mozartJobsByMessageId[message.id]
+                                            val mozartTrack = state.messageMozartTracks[message.id] ?: mozartJob?.track
+                                            if (collamProposal != null ||
+                                                collamJob != null ||
+                                                collamResults.isNotEmpty() ||
+                                                mozartProposal != null ||
+                                                mozartJob != null ||
+                                                mozartTrack != null
+                                            ) {
                                                 Column(
                                                     modifier = Modifier
                                                         .widthIn(max = 460.dp)
@@ -829,6 +854,101 @@ fun ChatScreen(
                                                             }
                                                         )
                                                     }
+                                                    if (mozartProposal != null) {
+                                                        MozartApprovalCard(
+                                                            proposal = mozartProposal,
+                                                            isBusy = mozartJob?.isRunning == true,
+                                                            isChatGenerating = state.isGenerating,
+                                                            onExecute = { updated ->
+                                                                viewModel.executeMozartProposal(
+                                                                    anchorMessageId = message.id,
+                                                                    proposal = updated
+                                                                )
+                                                            },
+                                                            onQuickTweak = { instruction, updated ->
+                                                                viewModel.sendMozartQuickTweak(
+                                                                    tweakInstruction = instruction,
+                                                                    proposal = updated
+                                                                )
+                                                            }
+                                                        )
+                                                    }
+                                                    if (mozartJob != null || mozartTrack != null) {
+                                                        MozartGenerationPlayerCard(
+                                                            job = mozartJob,
+                                                            persistedTrack = mozartTrack,
+                                                            playbackState = state.mozartPlaybackState,
+                                                            onTogglePlayPause = { track ->
+                                                                viewModel.togglePlayPauseMozartTrack(track)
+                                                            },
+                                                            onSeekTrack = { trackId, fraction ->
+                                                                viewModel.seekMozartTrack(trackId, fraction)
+                                                            },
+                                                            onDownloadTrack = { track ->
+                                                                coroutineScope.launch {
+                                                                    viewModel.downloadMozartAudioBytes(track)
+                                                                        .onSuccess { bytes ->
+                                                                            MozartAudioHelper.saveAudioToDownloads(
+                                                                                context = context,
+                                                                                bytes = bytes,
+                                                                                fileName = track.filenameOrDefault(),
+                                                                                mimeType = track.mimeTypeOrDefault()
+                                                                            ).onSuccess { msg ->
+                                                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                                            }.onFailure { err ->
+                                                                                Toast.makeText(
+                                                                                    context,
+                                                                                    err.localizedMessage ?: "Failed to save audio.",
+                                                                                    Toast.LENGTH_SHORT
+                                                                                ).show()
+                                                                            }
+                                                                        }
+                                                                        .onFailure { err ->
+                                                                            Toast.makeText(
+                                                                                context,
+                                                                                err.localizedMessage ?: "Failed to download audio.",
+                                                                                Toast.LENGTH_SHORT
+                                                                            ).show()
+                                                                        }
+                                                                }
+                                                            },
+                                                            onRegenerate = mozartProposal?.let { prop ->
+                                                                {
+                                                                    viewModel.executeMozartProposal(
+                                                                        anchorMessageId = message.id,
+                                                                        proposal = prop
+                                                                    )
+                                                                }
+                                                            },
+                                                            onCancelJob = { viewModel.cancelMozartJob(message.id) },
+                                                            onRetryJob = mozartProposal?.let { prop ->
+                                                                {
+                                                                    viewModel.retryMozartJob(
+                                                                        anchorMessageId = message.id,
+                                                                        proposal = prop
+                                                                    )
+                                                                }
+                                                            },
+                                                            onUnlockWithPin = { safetyEvt ->
+                                                                viewModel.clearSafetyUnlockError()
+                                                                pendingSafetyUnlockEvent = safetyEvt
+                                                                pendingSafetyUnlockAction = {
+                                                                    val prop = mozartProposal
+                                                                    if (prop != null) {
+                                                                        viewModel.retryMozartJob(
+                                                                            anchorMessageId = message.id,
+                                                                            proposal = prop
+                                                                        )
+                                                                    } else {
+                                                                        viewModel.clearMozartSafetyEvent(message.id)
+                                                                    }
+                                                                }
+                                                            },
+                                                            onOpenSupportResources = {
+                                                                isSupportResourcesSheetOpen = true
+                                                            }
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -844,13 +964,26 @@ fun ChatScreen(
                                                 stripIncompleteStreamingBlock = true
                                             )
                                         }
-                                        val cleanedStreamingAnswer = remember(state.streamingAnswerContent, liveExtracted) {
+                                        val afterCollamStreaming = remember(state.streamingAnswerContent, liveExtracted) {
                                             liveExtracted?.cleanedDisplayText ?: stripCollamProposalBlock(
                                                 messageContent = state.streamingAnswerContent,
                                                 stripIncompleteStreamingBlock = true
                                             )
                                         }
+                                        val liveMozartExtracted = remember(afterCollamStreaming) {
+                                            extractAndStripMozartProposal(
+                                                messageContent = afterCollamStreaming,
+                                                stripIncompleteStreamingBlock = true
+                                            )
+                                        }
+                                        val cleanedStreamingAnswer = remember(afterCollamStreaming, liveMozartExtracted) {
+                                            liveMozartExtracted?.cleanedDisplayText ?: stripMozartProposalBlock(
+                                                messageContent = afterCollamStreaming,
+                                                stripIncompleteStreamingBlock = true
+                                            )
+                                        }
                                         val liveProposal = state.streamingCollamProposal ?: liveExtracted?.proposal
+                                        val liveMozartProposal = state.streamingMozartProposal ?: liveMozartExtracted?.proposal
                                         Column(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -875,6 +1008,21 @@ fun ChatScreen(
                                                         isBusy = true,
                                                         isChatGenerating = true,
                                                         onExecute = { _, _ -> },
+                                                        onQuickTweak = { _, _ -> }
+                                                    )
+                                                }
+                                            }
+                                            liveMozartProposal?.let { streamingMozart ->
+                                                Column(
+                                                    modifier = Modifier
+                                                        .widthIn(max = 460.dp)
+                                                        .fillMaxWidth(0.95f)
+                                                ) {
+                                                    MozartApprovalCard(
+                                                        proposal = streamingMozart,
+                                                        isBusy = true,
+                                                        isChatGenerating = true,
+                                                        onExecute = {},
                                                         onQuickTweak = { _, _ -> }
                                                     )
                                                 }
@@ -993,7 +1141,7 @@ fun ChatScreen(
         )
     }
 
-    // Chat Options & Per-Chat Miyo Memory Bottom Sheet
+    // Chat Options & Per-Chat SilverPlace Memory Bottom Sheet
     if (isChatOptionsOpen) {
         val currentConv = state.conversation
         ChatOptionsBottomSheet(
@@ -1196,7 +1344,7 @@ fun ChatScreen(
 
 /**
  * Dedicated Collapsible Thinking Box (collapsed by default with live Gemini-style step headlines
- * and optional Miyo live memory status).
+ * and optional SilverPlace live memory status).
  */
 @Composable
 fun ThinkingBox(
@@ -1216,7 +1364,7 @@ fun ThinkingBox(
     val hasReasoningText = reasoningContent.isNotBlank()
     val latestToolEvent = toolEvents.lastOrNull()
     val isToolPending = latestToolEvent?.state?.isNonTerminal == true
-    val isMiyoStatusActive = cleanStatus != null || isToolPending
+    val isSilverPlaceStatusActive = cleanStatus != null || isToolPending
     val extractedHeadline = remember(reasoningContent, isLive) {
         if (isLive) {
             ReasoningHeadlineExtractor.extractLatestHeadline(reasoningContent)
@@ -1227,10 +1375,10 @@ fun ThinkingBox(
     val collapsedHeadline = cleanStatus ?: extractedHeadline
 
     val label = when {
-        !hasReasoningText && latestToolEvent?.state == RonovaToolState.FROZEN -> "Miyo Recovery"
-        !hasReasoningText && latestToolEvent?.state == RonovaToolState.FAILED -> "Miyo Notice"
-        !hasReasoningText && latestToolEvent?.state == RonovaToolState.SUCCESS -> "Miyo Memory"
-        isMiyoStatusActive && !hasReasoningText -> "Miyo Memory..."
+        !hasReasoningText && latestToolEvent?.state == RonovaToolState.FROZEN -> "SilverPlace Recovery"
+        !hasReasoningText && latestToolEvent?.state == RonovaToolState.FAILED -> "SilverPlace Notice"
+        !hasReasoningText && latestToolEvent?.state == RonovaToolState.SUCCESS -> "SilverPlace Memory"
+        isSilverPlaceStatusActive && !hasReasoningText -> "SilverPlace Memory..."
         isLive -> "Thinking..."
         thoughtDurationSeconds != null && thoughtDurationSeconds > 0 -> "Thought for ${thoughtDurationSeconds}s"
         else -> "Thinking process"
@@ -1262,7 +1410,7 @@ fun ThinkingBox(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = if ((isMiyoStatusActive || latestToolEvent != null) && !hasReasoningText) {
+                    imageVector = if ((isSilverPlaceStatusActive || latestToolEvent != null) && !hasReasoningText) {
                         Icons.Default.AutoAwesome
                     } else {
                         Icons.Default.Psychology
@@ -1271,7 +1419,7 @@ fun ThinkingBox(
                     tint = when {
                         latestToolEvent?.state == RonovaToolState.FROZEN && !hasReasoningText -> StatusWarningOrange
                         latestToolEvent?.state == RonovaToolState.FAILED && !hasReasoningText -> StatusErrorCrimson
-                        isMiyoStatusActive -> HorizonFlare
+                        isSilverPlaceStatusActive -> HorizonFlare
                         isLive -> PaleSilverIvory.copy(alpha = 0.85f)
                         else -> warmMutedGray
                     },
@@ -1291,13 +1439,13 @@ fun ThinkingBox(
                             color = when {
                                 latestToolEvent?.state == RonovaToolState.FROZEN && !hasReasoningText -> StatusWarningOrange
                                 latestToolEvent?.state == RonovaToolState.FAILED && !hasReasoningText -> StatusErrorCrimson
-                                isMiyoStatusActive && !hasReasoningText -> HorizonFlare
+                                isSilverPlaceStatusActive && !hasReasoningText -> HorizonFlare
                                 isLive -> PaleSilverIvory.copy(alpha = 0.88f)
                                 else -> warmMutedGray
                             },
                             fontWeight = FontWeight.SemiBold
                         )
-                        if (isLive || isMiyoStatusActive) {
+                        if (isLive || isSilverPlaceStatusActive) {
                             RonovaLoadingIndicator(
                                 size = 16.dp,
                                 modifier = Modifier.padding(start = 2.dp)
@@ -1312,12 +1460,12 @@ fun ThinkingBox(
                                 fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
                             },
                             label = "thinking_step_headline"
-                        ) { (headline, isMiyo) ->
+                        ) { (headline, isSilverPlace) ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                if (isMiyo) {
+                                if (isSilverPlace) {
                                     Icon(
                                         imageVector = Icons.Default.AutoAwesome,
                                         contentDescription = null,
@@ -1331,7 +1479,7 @@ fun ThinkingBox(
                                         textDirection = TextDirection.Content
                                     ),
                                     fontSize = 11.5.sp,
-                                    color = if (isMiyo) PaleSilverIvory.copy(alpha = 0.88f) else PaleSilverIvory.copy(alpha = 0.72f),
+                                    color = if (isSilverPlace) PaleSilverIvory.copy(alpha = 0.88f) else PaleSilverIvory.copy(alpha = 0.72f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.testTag("thinking_step_headline")
@@ -1395,6 +1543,7 @@ fun ThinkingBox(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RonovaToolStatusStrip(
     event: RonovaToolEvent,
@@ -1482,12 +1631,28 @@ private fun RonovaToolStatusStrip(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                val toolBadgeLabel = remember(event.tool) { event.displayToolName() }
+                Text(
+                    text = toolBadgeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    color = MutedAsh,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.CenterVertically)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(ElevatedCrimsonSlate)
+                        .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .testTag("ronova_tool_name_badge")
+                )
                 Text(
                     text = summaryLine,
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -1498,7 +1663,7 @@ private fun RonovaToolStatusStrip(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .weight(1f, fill = false)
+                        .align(Alignment.CenterVertically)
                         .testTag("ronova_tool_status_label")
                 )
                 if (hadPriorFailureOrFreeze && (event.state == RonovaToolState.RUNNING || event.state == RonovaToolState.SUCCESS)) {
@@ -1509,6 +1674,7 @@ private fun RonovaToolStatusStrip(
                         color = HorizonFlare,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
+                            .align(Alignment.CenterVertically)
                             .clip(RoundedCornerShape(4.dp))
                             .background(RonovaCrimson.copy(alpha = 0.16f))
                             .padding(horizontal = 5.dp, vertical = 1.dp)
@@ -2252,7 +2418,7 @@ private fun AssistantStreamingBubble(
                 .fillMaxWidth(0.95f),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Initial gap spinner before any token, Miyo status, or ronova_tool event arrives
+            // Initial gap spinner before any token, SilverPlace status, or ronova_tool event arrives
             if (isWaitingForFirstToken && streamingReasoningContent.isBlank() && !hasLiveStatus && !hasToolEvents) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

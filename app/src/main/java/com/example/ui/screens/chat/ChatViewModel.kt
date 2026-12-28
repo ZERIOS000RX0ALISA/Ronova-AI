@@ -39,6 +39,14 @@ import com.example.domain.export.ExportFormat
 import com.example.domain.export.ExportTraceData
 import com.example.domain.export.ExportedConversationFile
 import com.example.domain.generation.RonovaGenerationManager
+import com.example.domain.mozart.MozartAudioController
+import com.example.domain.mozart.MozartClient
+import com.example.domain.mozart.MozartExecutionManager
+import com.example.domain.mozart.MozartJobState
+import com.example.domain.mozart.MozartPlaybackState
+import com.example.domain.mozart.MozartProposal
+import com.example.domain.mozart.MozartTrackItem
+import com.example.domain.mozart.MozartUrlHelper
 import com.example.domain.ronova.MessagePerformanceMetrics
 import com.example.domain.ronova.RonovaContextWindowBuilder
 import com.example.domain.ronova.RonovaServerClient
@@ -112,6 +120,11 @@ data class ChatUiState(
     val collamJobsByMessageId: Map<String, CollamJobState> = emptyMap(),
     val activeCollamJobIdsByMessageId: Map<String, String> = emptyMap(),
     val messageCollamResults: Map<String, List<StudioImageItem>> = emptyMap(),
+    val streamingMozartProposal: MozartProposal? = null,
+    val messageMozartProposals: Map<String, MozartProposal> = emptyMap(),
+    val mozartJobsByMessageId: Map<String, MozartJobState> = emptyMap(),
+    val messageMozartTracks: Map<String, MozartTrackItem> = emptyMap(),
+    val mozartPlaybackState: MozartPlaybackState = MozartPlaybackState(),
     val uploadedRefIdsByAttachmentId: Map<String, String> = emptyMap(),
     val isRefreshingServerStatus: Boolean = false,
     val serverStatusCheckMessage: String? = null,
@@ -131,7 +144,10 @@ class ChatViewModel(
     private val workspaceRepository: WorkspaceRepository? = null,
     private val ronovaServerClient: RonovaServerClient = RonovaServerClient(),
     private val collamClient: CollamClient = CollamClient(),
-    private val collamExecutionManager: CollamExecutionManager? = null
+    private val collamExecutionManager: CollamExecutionManager? = null,
+    private val mozartClient: MozartClient = MozartClient(),
+    private val mozartExecutionManager: MozartExecutionManager? = null,
+    private val mozartAudioController: MozartAudioController? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
@@ -189,6 +205,7 @@ class ChatViewModel(
         observeGenerationState()
         observePersistedToolEvents()
         observeCollamState()
+        observeMozartState()
         observeRonovaServerState()
         loadConversationAndProfiles()
         observeMessages()
@@ -222,6 +239,24 @@ class ChatViewModel(
         return keys.associateWith { key ->
             (storeResults[key].orEmpty() + managerResults[key].orEmpty()).distinctBy { it.id }
         }
+    }
+
+    private fun mergeMozartProposalsMap(
+        storeProposals: Map<String, MozartProposal>,
+        managerProposals: Map<String, MozartProposal>
+    ): Map<String, MozartProposal> {
+        if (storeProposals.isEmpty()) return managerProposals
+        if (managerProposals.isEmpty()) return storeProposals
+        return storeProposals + managerProposals
+    }
+
+    private fun mergeMozartTracksMap(
+        storeTracks: Map<String, MozartTrackItem>,
+        managerTracks: Map<String, MozartTrackItem>
+    ): Map<String, MozartTrackItem> {
+        if (storeTracks.isEmpty()) return managerTracks
+        if (managerTracks.isEmpty()) return storeTracks
+        return storeTracks + managerTracks
     }
 
     private fun mergePerformanceMetricsMap(
@@ -305,6 +340,50 @@ class ChatViewModel(
         }
     }
 
+    private fun observeMozartState() {
+        viewModelScope.launch {
+            generationManager.persistedMozartProposalsByMessageId.collect { managerProposals ->
+                _uiState.update { state ->
+                    state.copy(
+                        messageMozartProposals = mergeMozartProposalsMap(
+                            storeProposals = state.ronovaServerState.messageMozartProposals,
+                            managerProposals = managerProposals
+                        )
+                    )
+                }
+            }
+        }
+        mozartAudioController?.let { audio ->
+            viewModelScope.launch {
+                audio.playbackState.collect { playback ->
+                    _uiState.update { state ->
+                        state.copy(mozartPlaybackState = playback)
+                    }
+                }
+            }
+        }
+        val execManager = mozartExecutionManager ?: return
+        viewModelScope.launch {
+            execManager.activeJobsByMessageId.collect { jobsMap ->
+                _uiState.update { state ->
+                    state.copy(mozartJobsByMessageId = jobsMap)
+                }
+            }
+        }
+        viewModelScope.launch {
+            execManager.persistedTracksByMessageId.collect { managerTracks ->
+                _uiState.update { state ->
+                    state.copy(
+                        messageMozartTracks = mergeMozartTracksMap(
+                            storeTracks = state.ronovaServerState.messageMozartTracks,
+                            managerTracks = managerTracks
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     private fun observeGenerationState() {
         viewModelScope.launch {
             generationManager.state.collect { genState ->
@@ -347,6 +426,7 @@ class ChatViewModel(
                         activeToolEvent = if (isForThisConv) genState.activeToolEvent else null,
                         streamingToolEventHistory = if (isForThisConv) genState.toolEventHistory else emptyList(),
                         streamingCollamProposal = if (isForThisConv) genState.streamingCollamProposal else null,
+                        streamingMozartProposal = if (isForThisConv) genState.streamingMozartProposal else null,
                         canRetryLastMessage = if (isForThisConv) false else canRetryFromMessages,
                         errorMessage = nextError,
                         activeSafetyEvent = convSafetyEvent,
@@ -420,6 +500,14 @@ class ChatViewModel(
                         messageCollamResults = mergeCollamResultsMap(
                             storeResults = serverState.messageCollamResults,
                             managerResults = collamExecutionManager?.persistedResultsByMessageId?.value.orEmpty()
+                        ),
+                        messageMozartProposals = mergeMozartProposalsMap(
+                            storeProposals = serverState.messageMozartProposals,
+                            managerProposals = generationManager.persistedMozartProposalsByMessageId.value
+                        ),
+                        messageMozartTracks = mergeMozartTracksMap(
+                            storeTracks = serverState.messageMozartTracks,
+                            managerTracks = mozartExecutionManager?.persistedTracksByMessageId?.value.orEmpty()
                         ),
                         connectionHealth = computeConnectionHealth(
                             currentProfile = refreshedProfile,
@@ -1908,8 +1996,105 @@ class ChatViewModel(
         )
     }
 
+    fun executeMozartProposal(
+        anchorMessageId: String,
+        proposal: MozartProposal
+    ) {
+        val manager = mozartExecutionManager ?: return
+        ronovaServerStore?.saveMessageMozartProposal(anchorMessageId, proposal)
+        manager.executeProposal(
+            conversationId = conversationId,
+            anchorMessageId = anchorMessageId,
+            proposal = proposal,
+            serverStore = ronovaServerStore,
+            checkActiveFirst = false
+        )
+    }
+
+    fun retryMozartJob(
+        anchorMessageId: String,
+        proposal: MozartProposal
+    ) {
+        val manager = mozartExecutionManager ?: return
+        ronovaServerStore?.saveMessageMozartProposal(anchorMessageId, proposal)
+        manager.executeProposal(
+            conversationId = conversationId,
+            anchorMessageId = anchorMessageId,
+            proposal = proposal,
+            serverStore = ronovaServerStore,
+            checkActiveFirst = true
+        )
+    }
+
+    fun cancelMozartJob(anchorMessageId: String) {
+        mozartExecutionManager?.cancelJob(
+            anchorMessageId = anchorMessageId,
+            serverStore = ronovaServerStore
+        )
+    }
+
+    fun clearMozartSafetyEvent(anchorMessageId: String) {
+        mozartExecutionManager?.clearJobSafetyEvent(anchorMessageId)
+    }
+
+    fun sendMozartQuickTweak(
+        tweakInstruction: String,
+        proposal: MozartProposal
+    ) {
+        val clean = tweakInstruction.trim()
+        if (clean.isEmpty()) return
+        val state = _uiState.value
+        if (state.isGenerating) return
+        val profile = state.currentProfile
+        if (profile == null) {
+            _uiState.update { it.copy(errorMessage = "No model endpoint configured. Please add or select a model first.") }
+            return
+        }
+        viewModelScope.launch {
+            val userMsg = conversationRepository.createUserMessageWithAttachments(
+                conversationId = conversationId,
+                content = clean,
+                explicitAttachmentIds = emptyList(),
+                promoteDraftAttachments = false,
+                generationStatus = MessageGenerationStatus.GENERATING,
+                metadataOnlyAttachments = emptyList()
+            )
+            val initialQv = userMsg.effectiveQuestionVersions.last()
+            executeStreamForUserMessage(
+                userMessage = userMsg,
+                questionVersion = initialQv,
+                profile = profile
+            )
+        }
+    }
+
+    fun togglePlayPauseMozartTrack(track: MozartTrackItem) {
+        val serverState = ronovaServerStore?.state?.value ?: _uiState.value.ronovaServerState
+        mozartAudioController?.togglePlayPause(
+            track = track,
+            serverBaseUrl = serverState.serverBaseUrl,
+            username = serverState.username,
+            pin = serverState.pin
+        )
+    }
+
+    fun seekMozartTrack(trackId: String, fraction: Float) {
+        mozartAudioController?.seekToFraction(trackId, fraction)
+    }
+
+    suspend fun downloadMozartAudioBytes(track: MozartTrackItem): Result<ByteArray> {
+        val serverState = ronovaServerStore?.state?.value ?: _uiState.value.ronovaServerState
+        val url = MozartUrlHelper.resolveAudioUrl(serverState.serverBaseUrl, track)
+        return mozartClient.downloadAudioBytes(
+            audioUrl = url,
+            username = serverState.username,
+            pin = serverState.pin
+        )
+    }
+
     fun onAppResumed() {
         collamExecutionManager?.reattachActiveJobsIfNeeded(ronovaServerStore)
+        mozartExecutionManager?.reattachActiveJobsIfNeeded(ronovaServerStore)
         syncSafetyStatusNonBlocking()
     }
 

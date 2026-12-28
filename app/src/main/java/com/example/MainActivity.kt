@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -57,8 +58,13 @@ import com.example.diagnostics.RonovaLogManager
 import com.example.domain.collam.CollamExecutionManager
 import com.example.domain.collam.CollamImageHelper
 import com.example.domain.generation.RonovaGenerationManager
+import com.example.domain.mozart.AndroidMozartAudioController
+import com.example.domain.mozart.MozartAudioController
+import com.example.domain.mozart.MozartClient
+import com.example.domain.mozart.MozartExecutionManager
 import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerStore
+import com.example.domain.workspaces.WorkspaceApiClient
 import com.example.ui.dialog.LocalProfileDialog
 import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.screens.addmodel.AddModelScreen
@@ -189,7 +195,9 @@ fun RonovaAppNavigation(
     ronovaServerStore: RonovaServerStore,
     generationManager: RonovaGenerationManager,
     collamExecutionManager: CollamExecutionManager? = null,
-    collamImageLoader: coil.ImageLoader? = null
+    collamImageLoader: coil.ImageLoader? = null,
+    mozartExecutionManager: MozartExecutionManager? = null,
+    mozartAudioController: MozartAudioController? = null
 ) {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val resolvedCollamManager = remember(collamExecutionManager) {
@@ -198,6 +206,14 @@ fun RonovaAppNavigation(
     val resolvedCollamImageLoader = remember(collamImageLoader, ronovaServerStore) {
         collamImageLoader ?: CollamImageHelper.createAuthenticatedImageLoader(appContext, ronovaServerStore)
     }
+    val mozartClient = remember { MozartClient() }
+    val resolvedMozartManager = remember(mozartExecutionManager, mozartClient) {
+        mozartExecutionManager ?: MozartExecutionManager(mozartClient = mozartClient)
+    }
+    val ownedMozartAudioController = remember(mozartAudioController, appContext) {
+        if (mozartAudioController == null) AndroidMozartAudioController(appContext) else null
+    }
+    val resolvedMozartAudioController = mozartAudioController ?: ownedMozartAudioController!!
     val homeViewModel = remember {
         HomeViewModel(
             workspaceRepository = workspaceRepository,
@@ -227,8 +243,23 @@ fun RonovaAppNavigation(
     val ronovaServerState by ronovaServerStore.state.collectAsState()
     val generationState by generationManager.state.collectAsState()
     val ronovaServerClient = remember { RonovaServerClient() }
+    val workspaceApiClient = remember { WorkspaceApiClient() }
     val coroutineScope = rememberCoroutineScope()
     var navigationStartTime by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, resolvedMozartManager, ownedMozartAudioController, ronovaServerStore) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                resolvedMozartManager.reattachActiveJobsIfNeeded(ronovaServerStore)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            ownedMozartAudioController?.release()
+        }
+    }
 
     LaunchedEffect(ronovaServerState.isConnected, ronovaServerState.serverBaseUrl) {
         if (ronovaServerState.isConnected && ronovaServerState.serverBaseUrl.isNotBlank()) {
@@ -239,6 +270,7 @@ fun RonovaAppNavigation(
             ).onSuccess { safetyStatus ->
                 ronovaServerStore.saveSafetyStatus(safetyStatus)
             }
+            resolvedMozartManager.refreshEngineStatus(ronovaServerStore)
         }
     }
 
@@ -591,6 +623,67 @@ fun RonovaAppNavigation(
                             }
                         }
                     },
+                    onSyncIndexingStatus = {
+                        val server = ronovaServerStore.state.value
+                        if (server.isConnected && server.serverBaseUrl.isNotBlank()) {
+                            coroutineScope.launch {
+                                workspaceApiClient.fetchSilverPlaceStatus(
+                                    baseUrl = server.serverBaseUrl,
+                                    username = server.username,
+                                    pin = server.pin
+                                ).onSuccess { status ->
+                                    ronovaServerStore.saveIndexingStatus(status)
+                                }
+                            }
+                        }
+                    },
+                    onTriggerGlobalIndexing = {
+                        val server = ronovaServerStore.state.value
+                        if (!server.isConnected || server.serverBaseUrl.isBlank()) {
+                            Result.failure(IllegalStateException("Ronova Server is not connected."))
+                        } else {
+                            workspaceApiClient.triggerSilverPlace(
+                                baseUrl = server.serverBaseUrl,
+                                workspaceId = null,
+                                username = server.username,
+                                pin = server.pin
+                            ).map { statusOpt ->
+                                statusOpt?.let { ronovaServerStore.saveIndexingStatus(it) }
+                                Unit
+                            }
+                        }
+                    },
+                    onUpdateIndexingConfig = { engineId, activeModel, paths ->
+                        val server = ronovaServerStore.state.value
+                        if (!server.isConnected || server.serverBaseUrl.isBlank()) {
+                            Result.failure(IllegalStateException("Ronova Server is not connected."))
+                        } else {
+                            workspaceApiClient.updateSilverPlaceConfig(
+                                baseUrl = server.serverBaseUrl,
+                                engineId = engineId,
+                                activeModel = activeModel,
+                                paths = paths,
+                                username = server.username,
+                                pin = server.pin
+                            ).map { statusOpt ->
+                                if (statusOpt != null) {
+                                    ronovaServerStore.saveIndexingStatus(statusOpt)
+                                } else {
+                                    workspaceApiClient.fetchSilverPlaceStatus(
+                                        baseUrl = server.serverBaseUrl,
+                                        username = server.username,
+                                        pin = server.pin
+                                    ).onSuccess { refreshed ->
+                                        ronovaServerStore.saveIndexingStatus(refreshed)
+                                    }
+                                }
+                                Unit
+                            }
+                        }
+                    },
+                    onSyncMozartStatus = {
+                        resolvedMozartManager.refreshEngineStatus(ronovaServerStore)
+                    },
                     onBack = {
                         navigateTo(Screen.Chat(screen.returnToConversationId))
                     }
@@ -619,6 +712,9 @@ fun RonovaAppNavigation(
                     returnToConversationId = screen.returnToConversationId,
                     titleOverride = if (screen.isLibraryMode) "Library" else "Studio",
                     initialCategory = StudioImageCategory.ALL,
+                    mozartExecutionManager = resolvedMozartManager,
+                    mozartAudioController = resolvedMozartAudioController,
+                    mozartClient = mozartClient,
                     onEditQueuedForChat = {
                         navigateTo(Screen.Chat(screen.returnToConversationId))
                     },
@@ -679,7 +775,10 @@ fun RonovaAppNavigation(
                         conversationPreviews = homeState.conversationPreviews,
                         pinnedConversationIds = ronovaServerState.pinnedConversationIds,
                         sources = homeState.workspaceSourcesById[targetWorkspace.id].orEmpty(),
+                        mapEntries = homeState.workspaceMapsById[targetWorkspace.id].orEmpty(),
                         isUploadingSource = homeState.isUploadingSource,
+                        isIndexingSources = targetWorkspace.id in homeState.indexingWorkspaceIds,
+                        indexingStatusMessage = homeState.indexingStatusMessage,
                         errorMessage = homeState.workspaceErrorMessage,
                         onBack = {
                             navigateTo(Screen.Workspaces(screen.returnToConversationId))
@@ -727,6 +826,13 @@ fun RonovaAppNavigation(
                         onDeleteSource = { sourceId ->
                             homeViewModel.deleteWorkspaceSource(targetWorkspace.id, sourceId)
                         },
+                        onTriggerIndexing = {
+                            Toast.makeText(appContext, "Starting indexing...", Toast.LENGTH_SHORT).show()
+                            homeViewModel.triggerWorkspaceIndexing(targetWorkspace.id)
+                        },
+                        onClearIndexingStatus = {
+                            homeViewModel.clearIndexingStatusMessage()
+                        },
                         onClearError = {
                             homeViewModel.clearWorkspaceError()
                         },
@@ -750,7 +856,10 @@ fun RonovaAppNavigation(
                         ronovaServerStore = ronovaServerStore,
                         generationManager = generationManager,
                         workspaceRepository = workspaceRepository,
-                        collamExecutionManager = resolvedCollamManager
+                        collamExecutionManager = resolvedCollamManager,
+                        mozartClient = mozartClient,
+                        mozartExecutionManager = resolvedMozartManager,
+                        mozartAudioController = resolvedMozartAudioController
                     )
                 }
                 ChatScreen(

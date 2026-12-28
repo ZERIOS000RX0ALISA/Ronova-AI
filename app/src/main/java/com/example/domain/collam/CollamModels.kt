@@ -217,7 +217,8 @@ internal fun formatCollamProgressBadge(
 enum class StudioImageCategory(val filterQuery: String?, val label: String) {
     ALL(null, "All"),
     GENERATED("generated", "Generated"),
-    UPSCALED("upscaled", "Upscaled")
+    UPSCALED("upscaled", "Upscaled"),
+    AUDIO("audio", "Audio")
 }
 
 data class StudioImageItem(

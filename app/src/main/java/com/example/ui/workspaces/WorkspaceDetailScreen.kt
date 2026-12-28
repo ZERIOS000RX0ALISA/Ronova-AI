@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
@@ -67,6 +70,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,10 +89,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.local.AppDatabase
 import com.example.data.model.Conversation
 import com.example.data.model.Workspace
 import com.example.domain.workspaces.SourceIndexStatus
+import com.example.domain.workspaces.WorkspaceMapEntry
+import com.example.domain.workspaces.WorkspaceMapEntryType
 import com.example.domain.workspaces.WorkspaceMetadata
 import com.example.domain.workspaces.WorkspaceSourceItem
 import com.example.ui.theme.AbyssObsidian
@@ -103,6 +110,7 @@ import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
 import com.example.ui.theme.StatusWarningOrange
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -119,7 +127,10 @@ fun WorkspaceDetailScreen(
     conversationPreviews: Map<String, String>,
     pinnedConversationIds: Set<String>,
     sources: List<WorkspaceSourceItem>,
+    mapEntries: List<WorkspaceMapEntry> = emptyList(),
     isUploadingSource: Boolean = false,
+    isIndexingSources: Boolean = false,
+    indexingStatusMessage: String? = null,
     errorMessage: String? = null,
     onBack: () -> Unit,
     onSelectConversation: (Conversation) -> Unit,
@@ -133,6 +144,8 @@ fun WorkspaceDetailScreen(
     onDeleteWorkspace: () -> Unit,
     onUploadSource: (filename: String, mimeType: String, bytes: ByteArray) -> Unit,
     onDeleteSource: (String) -> Unit,
+    onTriggerIndexing: () -> Unit = {},
+    onClearIndexingStatus: () -> Unit = {},
     onClearError: () -> Unit = {},
     onMicClick: () -> Unit = {},
     onVoiceClick: () -> Unit = {}
@@ -602,61 +615,174 @@ fun WorkspaceDetailScreen(
                 }
 
                 WorkspaceDetailTab.SOURCES -> {
+                    LaunchedEffect(indexingStatusMessage) {
+                        if (!indexingStatusMessage.isNullOrBlank()) {
+                            delay(3_500L)
+                            onClearIndexingStatus()
+                        }
+                    }
+
                     Column(
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        val addSourceInteraction = remember { MutableInteractionSource() }
-                        val isAddSourcePressed by addSourceInteraction.collectIsPressedAsState()
+                        val queuedCount = remember(sources) {
+                            sources.count { it.status == SourceIndexStatus.QUEUED }
+                        }
+                        val hasActiveServerIndexing = remember(sources) {
+                            sources.any { it.status == SourceIndexStatus.INDEXING }
+                        }
+                        val isIndexingActive = isIndexingSources || hasActiveServerIndexing
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(ElevatedCrimsonSlate)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isAddSourcePressed) RonovaCrimson else CrimsonBorderSubtle,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable(
-                                    interactionSource = addSourceInteraction,
-                                    indication = null,
-                                    enabled = !isUploadingSource
-                                ) {
-                                    sourcePickerLauncher.launch(arrayOf("*/*"))
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                                .testTag("workspace_add_sources_button"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (isUploadingSource) {
-                                CircularProgressIndicator(
+                            val addSourceInteraction = remember { MutableInteractionSource() }
+                            val isAddSourcePressed by addSourceInteraction.collectIsPressedAsState()
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ElevatedCrimsonSlate)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isAddSourcePressed) RonovaCrimson else CrimsonBorderSubtle,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable(
+                                        interactionSource = addSourceInteraction,
+                                        indication = null,
+                                        enabled = !isUploadingSource
+                                    ) {
+                                        sourcePickerLauncher.launch(arrayOf("*/*"))
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                                    .testTag("workspace_add_sources_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                if (isUploadingSource) {
+                                    CircularProgressIndicator(
+                                        color = PaleSilverIvory,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Uploading...",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PaleSilverIvory,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = null,
+                                        tint = PaleSilverIvory,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Add sources",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PaleSilverIvory,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            val indexInteraction = remember { MutableInteractionSource() }
+                            val isIndexPressed by indexInteraction.collectIsPressedAsState()
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isIndexingActive) SmokedCrimsonSlate else ElevatedCrimsonSlate)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (!isIndexingActive && isIndexPressed) RonovaCrimson else CrimsonBorderSubtle,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable(
+                                        interactionSource = indexInteraction,
+                                        indication = null,
+                                        enabled = !isIndexingActive,
+                                        onClick = onTriggerIndexing
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                                    .testTag("workspace_index_now_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                if (isIndexingActive) {
+                                    CircularProgressIndicator(
+                                        color = MutedAsh,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Indexing...",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MutedAsh,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        tint = PaleSilverIvory,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (queuedCount > 0) "Index Now ($queuedCount)" else "Index Now",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PaleSilverIvory,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!indexingStatusMessage.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SmokedCrimsonSlate)
+                                    .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp))
+                                    .clickable { onClearIndexingStatus() }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("workspace_indexing_status_pill"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .background(StatusSuccessEmerald)
+                                )
+                                Text(
+                                    text = indexingStatusMessage,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = PaleSilverIvory,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Uploading source...",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = PaleSilverIvory
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = null,
-                                    tint = PaleSilverIvory,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Add sources",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = PaleSilverIvory
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
@@ -689,6 +815,9 @@ fun WorkspaceDetailScreen(
                                 }
                             }
                         } else {
+                            val zipSourcesCount = remember(sources) {
+                                sources.count { it.isZipArchive }
+                            }
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -697,8 +826,16 @@ fun WorkspaceDetailScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 items(sources, key = { it.id }) { source ->
+                                    val entriesForSource = remember(mapEntries, source, zipSourcesCount) {
+                                        resolveMapEntriesForSource(
+                                            source = source,
+                                            allEntries = mapEntries,
+                                            zipSourceCount = zipSourcesCount
+                                        )
+                                    }
                                     WorkspaceSourceRow(
                                         source = source,
+                                        mappedEntries = entriesForSource,
                                         onDelete = { onDeleteSource(source.id) }
                                     )
                                 }
@@ -955,29 +1092,63 @@ private fun WorkspaceChatRow(
     }
 }
 
+private fun resolveMapEntriesForSource(
+    source: WorkspaceSourceItem,
+    allEntries: List<WorkspaceMapEntry>,
+    zipSourceCount: Int
+): List<WorkspaceMapEntry> {
+    if (!source.isZipArchive || allEntries.isEmpty()) return emptyList()
+    val directMatches = allEntries.filter { entry ->
+        (entry.sourceId.isNotBlank() && entry.sourceId == source.id) ||
+            (entry.archiveName.isNotBlank() && entry.archiveName.equals(source.filename, ignoreCase = true))
+    }
+    if (directMatches.isNotEmpty()) return directMatches
+    return if (zipSourceCount == 1) {
+        allEntries.filter { it.sourceId.isBlank() && it.archiveName.isBlank() }
+    } else {
+        emptyList()
+    }
+}
+
 @Composable
 private fun WorkspaceSourceRow(
     source: WorkspaceSourceItem,
+    mappedEntries: List<WorkspaceMapEntry> = emptyList(),
     onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    var isMapExpanded by remember(source.id) { mutableStateOf(false) }
     val icon = sourceFileIcon(source.fileType)
     val statusColor = when (source.status) {
+        SourceIndexStatus.QUEUED -> StatusWarningOrange
         SourceIndexStatus.INDEXED -> StatusSuccessEmerald
         SourceIndexStatus.INDEXING -> StatusWarningOrange
         SourceIndexStatus.FAILED -> StatusErrorCrimson
     }
+    val mapToggleInteraction = remember { MutableInteractionSource() }
+    val isMapTogglePressed by mapToggleInteraction.collectIsPressedAsState()
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isMapExpanded) 180f else 0f,
+        label = "source_map_chevron_${source.id}"
+    )
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(SmokedCrimsonSlate)
+            .border(
+                width = 1.dp,
+                color = if (isMapExpanded) RonovaCrimson else CrimsonBorderSubtle,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .testTag("workspace_source_row_${source.id}")
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(SmokedCrimsonSlate)
-                .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(14.dp))
-                .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
-                .testTag("workspace_source_row_${source.id}"),
+                .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -1076,6 +1247,153 @@ private fun WorkspaceSourceRow(
                 }
             }
         }
+
+        if (source.isZipArchive) {
+            HorizontalDivider(thickness = 0.5.dp, color = CrimsonBorderSubtle)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .background(
+                        if (isMapExpanded || isMapTogglePressed) {
+                            ElevatedCrimsonSlate
+                        } else {
+                            Color.Transparent
+                        }
+                    )
+                    .then(
+                        if (isMapTogglePressed) {
+                            Modifier.border(1.dp, RonovaCrimson)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clickable(
+                        interactionSource = mapToggleInteraction,
+                        indication = null
+                    ) {
+                        isMapExpanded = !isMapExpanded
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .testTag("workspace_source_view_map_${source.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "View Map",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PaleSilverIvory
+                    )
+                    if (mappedEntries.isNotEmpty()) {
+                        Text(
+                            text = "(${mappedEntries.size} ${if (mappedEntries.size == 1) "entry" else "entries"})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedAsh
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (isMapExpanded) "Hide archive map" else "Show archive map",
+                    tint = MutedAsh,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .rotate(chevronRotation)
+                )
+            }
+
+            AnimatedVisibility(visible = isMapExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 12.dp, bottom = 12.dp, top = 4.dp)
+                        .testTag("workspace_source_map_tree_${source.id}"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (mappedEntries.isEmpty()) {
+                        Text(
+                            text = "No mapped archive entries yet. Run Index Now to scan this archive.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedAsh,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    } else {
+                        mappedEntries.forEachIndexed { idx, entry ->
+                            WorkspaceArchiveMapEntryRow(
+                                entry = entry,
+                                modifier = Modifier.testTag("workspace_map_entry_${source.id}_$idx")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceArchiveMapEntryRow(
+    entry: WorkspaceMapEntry,
+    modifier: Modifier = Modifier
+) {
+    val badgeBg = when (entry.entryType) {
+        WorkspaceMapEntryType.TEXT -> ElevatedCrimsonSlate
+        WorkspaceMapEntryType.IMAGE -> Color(0xFF1D2430)
+        WorkspaceMapEntryType.OCR -> Color(0xFF282217)
+    }
+    val badgeText = when (entry.entryType) {
+        WorkspaceMapEntryType.TEXT -> PaleSilverIvory
+        WorkspaceMapEntryType.IMAGE -> Color(0xFF93C5FD)
+        WorkspaceMapEntryType.OCR -> GazeGold
+    }
+    val chunkLabel = "${entry.chunkCount} ${if (entry.chunkCount == 1) "chunk" else "chunks"}"
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(AbyssObsidian)
+            .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = entry.path.ifBlank { entry.filename },
+            style = MaterialTheme.typography.bodySmall.copy(
+                textDirection = TextDirection.Content
+            ),
+            color = PaleSilverIvory,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(badgeBg)
+                .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = entry.entryType.badgeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = badgeText
+            )
+        }
+        Text(
+            text = chunkLabel,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.5.sp,
+            color = MutedAsh
+        )
     }
 }
 

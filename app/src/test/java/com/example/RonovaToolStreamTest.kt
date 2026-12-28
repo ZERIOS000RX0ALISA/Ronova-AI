@@ -376,7 +376,7 @@ class RonovaToolStreamTest {
         )
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("ronova_tool_state_failed").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Miyo failed: Vector index busy").assertIsDisplayed()
+        composeTestRule.onNodeWithText("SilverPlace Search failed: Vector index busy").assertIsDisplayed()
 
         // Automatic fallback running -> success shows Recovered badge + hits + sources
         events = events + RonovaToolEvent(
@@ -395,8 +395,33 @@ class RonovaToolStreamTest {
         )
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("ronova_tool_state_success").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("ronova_tool_name_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithText("SilverPlace Search").assertIsDisplayed()
         composeTestRule.onNodeWithText("2 hits • Auth Spec, Session Notes").assertIsDisplayed()
         composeTestRule.onNodeWithTag("ronova_tool_fallback_badge").assertIsDisplayed()
+
+        // Verify SilverPlace Map & SilverPlace Read badges
+        events = listOf(
+            RonovaToolEvent(
+                tool = "silverplace_map",
+                state = RonovaToolState.SUCCESS,
+                scope = "archive",
+                hits = 5
+            )
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("SilverPlace Map").assertIsDisplayed()
+
+        events = listOf(
+            RonovaToolEvent(
+                tool = "silverplace_read",
+                state = RonovaToolState.SUCCESS,
+                scope = "archive",
+                hits = 1
+            )
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("SilverPlace Read").assertIsDisplayed()
 
         // Frozen state shows distinct controller freeze/recovery indicator
         events = listOf(

@@ -15,19 +15,27 @@ import com.example.diagnostics.LogLevel
 import com.example.diagnostics.RonovaLogManager
 import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerStore
+import com.example.domain.workspaces.PendingDeleteAction
+import com.example.domain.workspaces.PendingDeleteType
 import com.example.domain.workspaces.SourceIndexStatus
 import com.example.domain.workspaces.WorkspaceApiClient
 import com.example.domain.workspaces.WorkspaceColorKey
 import com.example.domain.workspaces.WorkspaceIconKey
+import com.example.domain.workspaces.WorkspaceMapEntry
 import com.example.domain.workspaces.WorkspaceMetadata
+import com.example.domain.workspaces.WorkspaceNotFoundException
 import com.example.domain.workspaces.WorkspaceSourceItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 data class HomeUiState(
     val workspaces: List<Workspace> = emptyList(),
@@ -37,8 +45,11 @@ data class HomeUiState(
     val conversationPreviews: Map<String, String> = emptyMap(),
     val workspaceMetadataById: Map<String, WorkspaceMetadata> = emptyMap(),
     val workspaceSourcesById: Map<String, List<WorkspaceSourceItem>> = emptyMap(),
+    val workspaceMapsById: Map<String, List<WorkspaceMapEntry>> = emptyMap(),
     val isSyncingWorkspaces: Boolean = false,
     val isUploadingSource: Boolean = false,
+    val indexingWorkspaceIds: Set<String> = emptySet(),
+    val indexingStatusMessage: String? = null,
     val workspaceErrorMessage: String? = null,
     val profiles: List<EndpointProfile> = emptyList(),
     val activeProfilesByCategory: Map<String, String> = emptyMap(),
@@ -68,6 +79,8 @@ class HomeViewModel(
     private var conversationsJob: Job? = null
     private var detailConversationsJob: Job? = null
     private var sourcePollingJob: Job? = null
+    private var observedDetailWorkspaceId: String? = null
+    private val pendingDeleteMutex = Mutex()
 
     init {
         initializeData()
@@ -103,6 +116,7 @@ class HomeViewModel(
     }
 
     fun observeDetailWorkspace(workspaceId: String) {
+        observedDetailWorkspaceId = workspaceId
         detailConversationsJob?.cancel()
         detailConversationsJob = viewModelScope.launch {
             conversationRepository.getConversations(workspaceId).collect { convs ->
@@ -137,19 +151,23 @@ class HomeViewModel(
             ronovaServerStore?.let { store ->
                 launch {
                     var lastConnectedUrl = ""
+                    var wasConnected = false
                     store.state.collect { serverState ->
                         _uiState.update { state ->
                             state.copy(
                                 workspaceMetadataById = serverState.workspaceMetadataById,
-                                workspaceSourcesById = serverState.workspaceSourcesById
+                                workspaceSourcesById = serverState.workspaceSourcesById,
+                                workspaceMapsById = serverState.workspaceMapsById
                             )
                         }
-                        if (serverState.isConnected &&
-                            serverState.serverBaseUrl.isNotBlank() &&
-                            serverState.serverBaseUrl != lastConnectedUrl
-                        ) {
-                            lastConnectedUrl = serverState.serverBaseUrl
-                            syncWorkspacesFromServer()
+                        if (serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {
+                            if (!wasConnected || serverState.serverBaseUrl != lastConnectedUrl) {
+                                wasConnected = true
+                                lastConnectedUrl = serverState.serverBaseUrl
+                                syncWorkspacesFromServer()
+                            }
+                        } else {
+                            wasConnected = false
                         }
                     }
                 }
@@ -249,6 +267,10 @@ class HomeViewModel(
         _uiState.update { it.copy(workspaceErrorMessage = null) }
     }
 
+    fun clearIndexingStatusMessage() {
+        _uiState.update { it.copy(indexingStatusMessage = null) }
+    }
+
     fun createWorkspace() {
         val target = _uiState.value.editingWorkspaceTarget
         if (target != null) {
@@ -274,10 +296,9 @@ class HomeViewModel(
         if (cleanName.isEmpty()) return
         val cleanPrompt = systemPrompt.trim()
         viewModelScope.launch {
+            val localId = UUID.randomUUID().toString()
             val serverState = ronovaServerStore?.state?.value
-            var remoteDtoId = ""
-            var updatedAtMs = System.currentTimeMillis()
-            if (serverState != null && serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {
+            val remoteDto = if (serverState != null && serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {
                 workspaceApiClient.createWorkspace(
                     baseUrl = serverState.serverBaseUrl,
                     name = cleanName,
@@ -286,26 +307,33 @@ class HomeViewModel(
                     systemPrompt = cleanPrompt,
                     strictMemoryIsolation = true,
                     username = serverState.username,
-                    pin = serverState.pin
-                ).onSuccess { remote ->
-                    remoteDtoId = remote.id
-                    if (remote.updatedAtMs > 0L) updatedAtMs = remote.updatedAtMs
-                }
+                    pin = serverState.pin,
+                    id = localId
+                ).getOrNull()
+            } else {
+                null
             }
 
-            val created = workspaceRepository.createWorkspace(
-                name = cleanName,
-                createdAt = updatedAtMs
+            val canonicalId = remoteDto?.id?.takeIf { it.isNotBlank() } ?: localId
+            val resolvedName = remoteDto?.name?.takeIf { it.isNotBlank() } ?: cleanName
+            val now = System.currentTimeMillis()
+            val updatedAtMs = remoteDto?.updatedAtMs?.takeIf { it > 0L } ?: now
+            val createdAtMs = remoteDto?.createdAtMs?.takeIf { it > 0L } ?: updatedAtMs
+
+            val created = workspaceRepository.upsertWorkspaceWithId(
+                id = canonicalId,
+                name = resolvedName,
+                createdAt = createdAtMs
             )
             ronovaServerStore?.saveWorkspaceMetadata(
                 WorkspaceMetadata(
                     localWorkspaceId = created.id,
-                    serverWorkspaceId = remoteDtoId,
+                    serverWorkspaceId = remoteDto?.id.orEmpty(),
                     name = created.name,
-                    iconKey = iconKey,
-                    colorKey = colorKey,
-                    systemPrompt = cleanPrompt,
-                    strictMemoryIsolation = true,
+                    iconKey = remoteDto?.iconKey ?: iconKey,
+                    colorKey = remoteDto?.colorKey ?: colorKey,
+                    systemPrompt = remoteDto?.systemPrompt?.ifBlank { cleanPrompt } ?: cleanPrompt,
+                    strictMemoryIsolation = remoteDto?.strictMemoryIsolation ?: true,
                     updatedAtMs = updatedAtMs
                 )
             )
@@ -385,14 +413,7 @@ class HomeViewModel(
             val meta = _uiState.value.workspaceMetadataById[workspace.id]
             val serverState = ronovaServerStore?.state?.value
             val remoteId = meta?.serverWorkspaceId?.takeIf { it.isNotBlank() } ?: workspace.id
-            if (serverState != null && serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {
-                workspaceApiClient.deleteWorkspace(
-                    baseUrl = serverState.serverBaseUrl,
-                    workspaceId = remoteId,
-                    username = serverState.username,
-                    pin = serverState.pin
-                )
-            }
+
             conversationRepository.deleteConversationsForWorkspace(workspace.id)
             workspaceRepository.deleteWorkspace(workspace.id)
             ronovaServerStore?.removeWorkspaceMetadataAndSources(workspace.id)
@@ -402,7 +423,82 @@ class HomeViewModel(
                 selectWorkspace(fallback)
             }
             onDeleted?.invoke()
+
+            if (ronovaServerStore != null) {
+                if (serverState != null && serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {
+                    val result = workspaceApiClient.deleteWorkspace(
+                        baseUrl = serverState.serverBaseUrl,
+                        workspaceId = remoteId,
+                        username = serverState.username,
+                        pin = serverState.pin
+                    )
+                    if (result.isFailure) {
+                        ronovaServerStore.enqueuePendingDelete(
+                            PendingDeleteAction(
+                                id = "ws:$remoteId:${System.nanoTime()}",
+                                type = PendingDeleteType.WORKSPACE,
+                                targetId = remoteId
+                            )
+                        )
+                    }
+                } else {
+                    ronovaServerStore.enqueuePendingDelete(
+                        PendingDeleteAction(
+                            id = "ws:$remoteId:${System.nanoTime()}",
+                            type = PendingDeleteType.WORKSPACE,
+                            targetId = remoteId
+                        )
+                    )
+                }
+            }
         }
+    }
+
+    suspend fun flushPendingDeletes(): Boolean = pendingDeleteMutex.withLock {
+        val store = ronovaServerStore ?: return@withLock true
+        val serverState = store.state.value
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+            return@withLock false
+        }
+        val snapshot = store.state.value.pendingDeletes
+        if (snapshot.isEmpty()) return@withLock true
+
+        var allSucceeded = true
+        for (action in snapshot) {
+            val result = when (action.type) {
+                PendingDeleteType.CHAT -> workspaceApiClient.deleteChat(
+                    baseUrl = serverState.serverBaseUrl,
+                    chatId = action.targetId,
+                    username = serverState.username,
+                    pin = serverState.pin
+                )
+                PendingDeleteType.SOURCE -> {
+                    if (action.parentWorkspaceId.isBlank()) {
+                        Result.success(Unit)
+                    } else {
+                        workspaceApiClient.deleteWorkspaceSource(
+                            baseUrl = serverState.serverBaseUrl,
+                            workspaceId = action.parentWorkspaceId,
+                            sourceId = action.targetId,
+                            username = serverState.username,
+                            pin = serverState.pin
+                        )
+                    }
+                }
+                PendingDeleteType.WORKSPACE -> workspaceApiClient.deleteWorkspace(
+                    baseUrl = serverState.serverBaseUrl,
+                    workspaceId = action.targetId,
+                    username = serverState.username,
+                    pin = serverState.pin
+                )
+            }
+            if (result.isSuccess) {
+                store.removePendingDelete(action.id)
+            } else {
+                allSucceeded = false
+            }
+        }
+        allSucceeded
     }
 
     private suspend fun patchRemoteWorkspaceIfConnected(
@@ -412,30 +508,22 @@ class HomeViewModel(
         val store = ronovaServerStore ?: return
         val serverState = store.state.value
         if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return
+        val resolvedName = metadata.name.ifBlank {
+            workspaceRepository.getWorkspace(localWorkspaceId)?.name
+                ?: _uiState.value.workspaces.firstOrNull { it.id == localWorkspaceId }?.name
+                ?: "Workspace"
+        }
         val remoteId = metadata.serverWorkspaceId.takeIf { it.isNotBlank() }
         if (remoteId == null) {
             if (localWorkspaceId == AppDatabase.DEFAULT_WORKSPACE_ID) return
-            workspaceApiClient.createWorkspace(
-                baseUrl = serverState.serverBaseUrl,
-                name = metadata.name.ifBlank {
-                    _uiState.value.workspaces.firstOrNull { it.id == localWorkspaceId }?.name ?: "Workspace"
-                },
-                iconKey = metadata.iconKey,
-                colorKey = metadata.colorKey,
-                systemPrompt = metadata.systemPrompt,
-                strictMemoryIsolation = metadata.strictMemoryIsolation,
-                username = serverState.username,
-                pin = serverState.pin
-            ).onSuccess { remote ->
-                store.saveWorkspaceMetadata(metadata.copy(serverWorkspaceId = remote.id))
-            }
+            syncLocalWorkspaceToServer(localWorkspaceId = localWorkspaceId, forceCreate = true)
             return
         }
 
-        workspaceApiClient.updateWorkspace(
+        val patchResult = workspaceApiClient.updateWorkspace(
             baseUrl = serverState.serverBaseUrl,
             workspaceId = remoteId,
-            name = metadata.name.takeIf { it.isNotBlank() },
+            name = resolvedName,
             iconKey = metadata.iconKey,
             colorKey = metadata.colorKey,
             systemPrompt = metadata.systemPrompt,
@@ -443,6 +531,9 @@ class HomeViewModel(
             username = serverState.username,
             pin = serverState.pin
         )
+        if (patchResult.exceptionOrNull() is WorkspaceNotFoundException) {
+            syncLocalWorkspaceToServer(localWorkspaceId = localWorkspaceId, forceCreate = true)
+        }
     }
 
     fun syncWorkspacesFromServer() {
@@ -451,43 +542,98 @@ class HomeViewModel(
         if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncingWorkspaces = true) }
-            workspaceApiClient.fetchWorkspaces(
-                baseUrl = serverState.serverBaseUrl,
-                username = serverState.username,
-                pin = serverState.pin
-            ).onSuccess { remoteList ->
-                val currentLocal = _uiState.value.workspaces
-                val existingMeta = store.state.value.workspaceMetadataById
-                for (remote in remoteList) {
-                    val matchedLocal = currentLocal.firstOrNull { localWs ->
-                        existingMeta[localWs.id]?.serverWorkspaceId == remote.id ||
-                            localWs.id == remote.id ||
-                            localWs.name.equals(remote.name, ignoreCase = true)
-                    }
-                    val localWs = if (matchedLocal != null) {
-                        workspaceRepository.updateWorkspaceName(matchedLocal.id, remote.name) ?: matchedLocal
-                    } else {
-                        workspaceRepository.upsertWorkspaceWithId(
-                            id = remote.id,
-                            name = remote.name,
-                            createdAt = remote.createdAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
-                        )
-                    }
-                    store.saveWorkspaceMetadata(
-                        WorkspaceMetadata(
-                            localWorkspaceId = localWs.id,
+            try {
+                // Flush queued offline deletes FIRST so deleted items never reappear on merge
+                flushPendingDeletes()
+
+                val latestServerState = store.state.value
+                if (!latestServerState.isConnected || latestServerState.serverBaseUrl.isBlank()) {
+                    return@launch
+                }
+                val remoteResult = workspaceApiClient.fetchWorkspaces(
+                    baseUrl = latestServerState.serverBaseUrl,
+                    username = latestServerState.username,
+                    pin = latestServerState.pin
+                )
+                val pendingDeletedWorkspaceIds = store.state.value.pendingDeletes
+                    .filter { it.type == PendingDeleteType.WORKSPACE }
+                    .mapTo(mutableSetOf()) { it.targetId }
+                val remoteList = remoteResult.getOrNull()?.filterNot { it.id in pendingDeletedWorkspaceIds }
+                if (remoteList != null) {
+                    val currentLocal = workspaceRepository.allWorkspaces.first()
+                    val existingMeta = store.state.value.workspaceMetadataById
+                    val matchedLocalIds = mutableSetOf<String>()
+                    val syncedRemoteIds = remoteList.mapTo(mutableSetOf()) { it.id }
+
+                    for (remote in remoteList) {
+                        val matchedLocal = currentLocal.firstOrNull { localWs ->
+                            localWs.id !in matchedLocalIds && (
+                                localWs.id == remote.id ||
+                                    existingMeta[localWs.id]?.serverWorkspaceId == remote.id ||
+                                    (localWs.id != AppDatabase.DEFAULT_WORKSPACE_ID &&
+                                        localWs.name.equals(remote.name, ignoreCase = true))
+                                )
+                        }
+                        val targetLocalId = if (matchedLocal != null) {
+                            matchedLocalIds.add(matchedLocal.id)
+                            if (matchedLocal.id == AppDatabase.DEFAULT_WORKSPACE_ID) {
+                                matchedLocal.id
+                            } else {
+                                remote.id
+                            }
+                        } else {
+                            remote.id
+                        }
+                        val prevMeta = matchedLocal?.let { existingMeta[it.id] }
+                        val mergedMeta = WorkspaceMetadata(
+                            localWorkspaceId = targetLocalId,
                             serverWorkspaceId = remote.id,
                             name = remote.name,
                             iconKey = remote.iconKey,
                             colorKey = remote.colorKey,
-                            systemPrompt = remote.systemPrompt,
+                            systemPrompt = remote.systemPrompt.ifBlank { prevMeta?.systemPrompt.orEmpty() },
                             strictMemoryIsolation = remote.strictMemoryIsolation,
-                            updatedAtMs = remote.updatedAtMs.takeIf { it > 0L } ?: localWs.createdAt
+                            updatedAtMs = remote.updatedAtMs.takeIf { it > 0L }
+                                ?: matchedLocal?.createdAt
+                                ?: System.currentTimeMillis()
                         )
-                    )
+                        val createdAt = remote.createdAtMs.takeIf { it > 0L }
+                            ?: matchedLocal?.createdAt
+                            ?: System.currentTimeMillis()
+
+                        if (matchedLocal != null) {
+                            reconcileLocalWorkspaceId(
+                                oldLocalId = matchedLocal.id,
+                                canonicalId = targetLocalId,
+                                name = remote.name,
+                                createdAtMs = createdAt,
+                                updatedMetadata = mergedMeta
+                            )
+                        } else {
+                            val inserted = workspaceRepository.upsertWorkspaceWithId(
+                                id = remote.id,
+                                name = remote.name,
+                                createdAt = createdAt
+                            )
+                            store.saveWorkspaceMetadata(mergedMeta.copy(localWorkspaceId = inserted.id))
+                        }
+                    }
+
+                    // Push any remaining unsynced local workspaces up to ronova-server
+                    val localAfterPull = workspaceRepository.allWorkspaces.first()
+                    for (localWs in localAfterPull) {
+                        if (localWs.id == AppDatabase.DEFAULT_WORKSPACE_ID) continue
+                        val meta = store.state.value.metadataForWorkspace(localWs.id)
+                        val alreadyOnServer = localWs.id in syncedRemoteIds ||
+                            (meta?.serverWorkspaceId?.takeIf { it.isNotBlank() }?.let { it in syncedRemoteIds } == true)
+                        if (!alreadyOnServer) {
+                            syncLocalWorkspaceToServer(localWorkspaceId = localWs.id, forceCreate = true)
+                        }
+                    }
                 }
+            } finally {
+                _uiState.update { it.copy(isSyncingWorkspaces = false) }
             }
-            _uiState.update { it.copy(isSyncingWorkspaces = false) }
         }
     }
 
@@ -497,40 +643,212 @@ class HomeViewModel(
         if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return
         val remoteId = resolveRemoteWorkspaceId(localWorkspaceId)
         viewModelScope.launch {
+            flushPendingDeletes()
             workspaceApiClient.fetchWorkspaceSources(
                 baseUrl = serverState.serverBaseUrl,
                 workspaceId = remoteId,
                 username = serverState.username,
                 pin = serverState.pin
             ).onSuccess { sources ->
-                store.saveWorkspaceSources(localWorkspaceId, sources)
-                if (sources.any { it.status == SourceIndexStatus.INDEXING }) {
+                val pendingDeletedSourceIds = store.state.value.pendingDeletes
+                    .filter {
+                        it.type == PendingDeleteType.SOURCE &&
+                            (it.parentWorkspaceId == remoteId || it.parentWorkspaceId == localWorkspaceId)
+                    }
+                    .mapTo(mutableSetOf()) { it.targetId }
+                val filtered = sources.filterNot { it.id in pendingDeletedSourceIds }
+                store.saveWorkspaceSources(localWorkspaceId, filtered)
+                if (filtered.any { it.status == SourceIndexStatus.INDEXING }) {
                     scheduleSourceIndexingPoll(localWorkspaceId)
+                }
+            }
+            workspaceApiClient.fetchWorkspaceMap(
+                baseUrl = serverState.serverBaseUrl,
+                workspaceId = remoteId,
+                username = serverState.username,
+                pin = serverState.pin
+            ).onSuccess { entries ->
+                store.saveWorkspaceMap(localWorkspaceId, entries)
+            }
+        }
+    }
+
+    private fun scheduleSourceIndexingPoll(
+        localWorkspaceId: String,
+        waitForQueued: Boolean = false
+    ) {
+        sourcePollingJob?.cancel()
+        sourcePollingJob = viewModelScope.launch {
+            var completedNaturally = false
+            try {
+                var consecutiveFailures = 0
+                repeat(120) {
+                    delay(3_000L)
+                    val store = ronovaServerStore ?: return@launch
+                    val serverState = store.state.value
+                    if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return@launch
+                    val remoteId = resolveRemoteWorkspaceId(localWorkspaceId)
+                    val result = workspaceApiClient.fetchWorkspaceSources(
+                        baseUrl = serverState.serverBaseUrl,
+                        workspaceId = remoteId,
+                        username = serverState.username,
+                        pin = serverState.pin
+                    )
+                    result.onSuccess { sources ->
+                        consecutiveFailures = 0
+                        val pendingDeletedSourceIds = store.state.value.pendingDeletes
+                            .filter {
+                                it.type == PendingDeleteType.SOURCE &&
+                                    (it.parentWorkspaceId == remoteId || it.parentWorkspaceId == localWorkspaceId)
+                            }
+                            .mapTo(mutableSetOf()) { it.targetId }
+                        val filtered = sources.filterNot { it.id in pendingDeletedSourceIds }
+                        store.saveWorkspaceSources(localWorkspaceId, filtered)
+                        val stillActive = if (waitForQueued) {
+                            filtered.any { it.status == SourceIndexStatus.QUEUED || it.status == SourceIndexStatus.INDEXING }
+                        } else {
+                            filtered.any { it.status == SourceIndexStatus.INDEXING }
+                        }
+                        if (!stillActive) {
+                            workspaceApiClient.fetchWorkspaceMap(
+                                baseUrl = serverState.serverBaseUrl,
+                                workspaceId = remoteId,
+                                username = serverState.username,
+                                pin = serverState.pin
+                            ).onSuccess { entries ->
+                                store.saveWorkspaceMap(localWorkspaceId, entries)
+                            }
+                            completedNaturally = true
+                            return@launch
+                        }
+                    }.onFailure {
+                        consecutiveFailures += 1
+                        if (consecutiveFailures >= 3) return@launch
+                    }
+                }
+            } finally {
+                if (waitForQueued) {
+                    _uiState.update {
+                        it.copy(
+                            indexingWorkspaceIds = it.indexingWorkspaceIds - localWorkspaceId,
+                            indexingStatusMessage = if (completedNaturally) {
+                                "SilverPlace indexing complete."
+                            } else {
+                                it.indexingStatusMessage
+                            }
+                        )
+                    }
                 }
             }
         }
     }
 
-    private fun scheduleSourceIndexingPoll(localWorkspaceId: String) {
-        sourcePollingJob?.cancel()
-        sourcePollingJob = viewModelScope.launch {
-            repeat(15) {
-                delay(2000L)
-                val store = ronovaServerStore ?: return@launch
-                val serverState = store.state.value
-                if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return@launch
-                val remoteId = resolveRemoteWorkspaceId(localWorkspaceId)
-                val result = workspaceApiClient.fetchWorkspaceSources(
+    fun triggerWorkspaceIndexing(localWorkspaceId: String) {
+        val store = ronovaServerStore ?: return
+        val serverState = store.state.value
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+            _uiState.update { it.copy(workspaceErrorMessage = "Connect to Ronova Server to index sources.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    indexingWorkspaceIds = it.indexingWorkspaceIds + localWorkspaceId,
+                    workspaceErrorMessage = null
+                )
+            }
+            var effectiveLocalId = localWorkspaceId
+            try {
+                var (syncedLocalId, remoteId) = syncLocalWorkspaceToServer(
+                    localWorkspaceId = localWorkspaceId,
+                    forceCreate = false
+                )
+                effectiveLocalId = syncedLocalId
+                if (effectiveLocalId != localWorkspaceId) {
+                    _uiState.update {
+                        it.copy(
+                            indexingWorkspaceIds = (it.indexingWorkspaceIds - localWorkspaceId) + effectiveLocalId
+                        )
+                    }
+                }
+                var triggerResult = workspaceApiClient.triggerSilverPlace(
                     baseUrl = serverState.serverBaseUrl,
                     workspaceId = remoteId,
                     username = serverState.username,
                     pin = serverState.pin
                 )
-                result.onSuccess { sources ->
-                    store.saveWorkspaceSources(localWorkspaceId, sources)
-                    if (sources.none { it.status == SourceIndexStatus.INDEXING }) {
-                        return@launch
+                val firstErr = triggerResult.exceptionOrNull()
+                if (firstErr is WorkspaceNotFoundException ||
+                    firstErr?.message?.contains("404") == true
+                ) {
+                    val resynced = syncLocalWorkspaceToServer(
+                        localWorkspaceId = effectiveLocalId,
+                        forceCreate = true
+                    )
+                    effectiveLocalId = resynced.first
+                    remoteId = resynced.second
+                    triggerResult = workspaceApiClient.triggerSilverPlace(
+                        baseUrl = serverState.serverBaseUrl,
+                        workspaceId = remoteId,
+                        username = serverState.username,
+                        pin = serverState.pin
+                    )
+                }
+
+                triggerResult.onSuccess { statusOpt ->
+                    statusOpt?.let { store.saveIndexingStatus(it) }
+                    _uiState.update {
+                        it.copy(
+                            indexingWorkspaceIds = it.indexingWorkspaceIds + effectiveLocalId,
+                            indexingStatusMessage = "SilverPlace indexing triggered."
+                        )
                     }
+                    val immediateSources = workspaceApiClient.fetchWorkspaceSources(
+                        baseUrl = serverState.serverBaseUrl,
+                        workspaceId = remoteId,
+                        username = serverState.username,
+                        pin = serverState.pin
+                    ).getOrNull()
+                    if (immediateSources != null) {
+                        store.saveWorkspaceSources(effectiveLocalId, immediateSources)
+                        val stillPending = immediateSources.any {
+                            it.status == SourceIndexStatus.QUEUED || it.status == SourceIndexStatus.INDEXING
+                        }
+                        if (stillPending) {
+                            scheduleSourceIndexingPoll(effectiveLocalId, waitForQueued = true)
+                        } else {
+                            workspaceApiClient.fetchWorkspaceMap(
+                                baseUrl = serverState.serverBaseUrl,
+                                workspaceId = remoteId,
+                                username = serverState.username,
+                                pin = serverState.pin
+                            ).onSuccess { entries ->
+                                store.saveWorkspaceMap(effectiveLocalId, entries)
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    indexingWorkspaceIds = it.indexingWorkspaceIds - effectiveLocalId,
+                                    indexingStatusMessage = "SilverPlace indexing complete."
+                                )
+                            }
+                        }
+                    } else {
+                        scheduleSourceIndexingPoll(effectiveLocalId, waitForQueued = true)
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            indexingWorkspaceIds = it.indexingWorkspaceIds - effectiveLocalId - localWorkspaceId,
+                            workspaceErrorMessage = err.message ?: "Unable to start indexing."
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        indexingWorkspaceIds = it.indexingWorkspaceIds - effectiveLocalId - localWorkspaceId,
+                        workspaceErrorMessage = e.message ?: "Unable to start indexing."
+                    )
                 }
             }
         }
@@ -550,28 +868,75 @@ class HomeViewModel(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isUploadingSource = true, workspaceErrorMessage = null) }
-            val remoteId = ensureRemoteWorkspaceId(localWorkspaceId)
-            workspaceApiClient.uploadWorkspaceSource(
-                baseUrl = serverState.serverBaseUrl,
-                workspaceId = remoteId,
-                filename = filename,
-                mimeType = mimeType,
-                bytes = bytes,
-                username = serverState.username,
-                pin = serverState.pin
-            ).onSuccess { uploaded ->
-                val current = store.state.value.sourcesForWorkspace(localWorkspaceId)
-                val updated = (listOf(uploaded) + current.filterNot { it.id == uploaded.id })
-                store.saveWorkspaceSources(localWorkspaceId, updated)
-                if (uploaded.status == SourceIndexStatus.INDEXING) {
-                    scheduleSourceIndexingPoll(localWorkspaceId)
+            try {
+                var (effectiveLocalId, remoteId) = syncLocalWorkspaceToServer(
+                    localWorkspaceId = localWorkspaceId,
+                    forceCreate = false
+                )
+                val wsName = resolveWorkspaceName(effectiveLocalId)
+                var uploadResult = workspaceApiClient.uploadWorkspaceSource(
+                    baseUrl = serverState.serverBaseUrl,
+                    workspaceId = remoteId,
+                    filename = filename,
+                    mimeType = mimeType,
+                    bytes = bytes,
+                    username = serverState.username,
+                    pin = serverState.pin,
+                    workspaceName = wsName
+                )
+
+                val firstError = uploadResult.exceptionOrNull()
+                if (firstError is WorkspaceNotFoundException ||
+                    firstError?.message?.contains("404") == true
+                ) {
+                    val resynced = syncLocalWorkspaceToServer(
+                        localWorkspaceId = effectiveLocalId,
+                        forceCreate = true
+                    )
+                    effectiveLocalId = resynced.first
+                    remoteId = resynced.second
+                    val resyncedName = resolveWorkspaceName(effectiveLocalId)
+                    uploadResult = workspaceApiClient.uploadWorkspaceSource(
+                        baseUrl = serverState.serverBaseUrl,
+                        workspaceId = remoteId,
+                        filename = filename,
+                        mimeType = mimeType,
+                        bytes = bytes,
+                        username = serverState.username,
+                        pin = serverState.pin,
+                        workspaceName = resyncedName
+                    )
                 }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(workspaceErrorMessage = err.message ?: "Unable to upload source file.")
+
+                uploadResult.onSuccess { uploaded ->
+                    val normalizedUploaded = if (uploaded.workspaceId != effectiveLocalId) {
+                        uploaded.copy(workspaceId = effectiveLocalId)
+                    } else {
+                        uploaded
+                    }
+                    val current = store.state.value.sourcesForWorkspace(effectiveLocalId)
+                    val updated = (listOf(normalizedUploaded) + current.filterNot { it.id == normalizedUploaded.id })
+                    store.saveWorkspaceSources(effectiveLocalId, updated)
+                    if (normalizedUploaded.status == SourceIndexStatus.INDEXING) {
+                        scheduleSourceIndexingPoll(effectiveLocalId)
+                    } else if (normalizedUploaded.isZipArchive) {
+                        workspaceApiClient.fetchWorkspaceMap(
+                            baseUrl = serverState.serverBaseUrl,
+                            workspaceId = remoteId,
+                            username = serverState.username,
+                            pin = serverState.pin
+                        ).onSuccess { entries ->
+                            store.saveWorkspaceMap(effectiveLocalId, entries)
+                        }
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(workspaceErrorMessage = err.message ?: "Unable to upload source file.")
+                    }
                 }
+            } finally {
+                _uiState.update { it.copy(isUploadingSource = false) }
             }
-            _uiState.update { it.copy(isUploadingSource = false) }
         }
     }
 
@@ -581,18 +946,34 @@ class HomeViewModel(
         val remoteId = resolveRemoteWorkspaceId(localWorkspaceId)
         val existing = store.state.value.sourcesForWorkspace(localWorkspaceId)
         store.saveWorkspaceSources(localWorkspaceId, existing.filterNot { it.id == sourceId })
-        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+            store.enqueuePendingDelete(
+                PendingDeleteAction(
+                    id = "src:$remoteId:$sourceId",
+                    type = PendingDeleteType.SOURCE,
+                    targetId = sourceId,
+                    parentWorkspaceId = remoteId
+                )
+            )
+            return
+        }
         viewModelScope.launch {
-            workspaceApiClient.deleteWorkspaceSource(
+            val result = workspaceApiClient.deleteWorkspaceSource(
                 baseUrl = serverState.serverBaseUrl,
                 workspaceId = remoteId,
                 sourceId = sourceId,
                 username = serverState.username,
                 pin = serverState.pin
-            ).onFailure { err ->
-                _uiState.update {
-                    it.copy(workspaceErrorMessage = err.message ?: "Unable to remove source.")
-                }
+            )
+            if (result.isFailure) {
+                store.enqueuePendingDelete(
+                    PendingDeleteAction(
+                        id = "src:$remoteId:$sourceId",
+                        type = PendingDeleteType.SOURCE,
+                        targetId = sourceId,
+                        parentWorkspaceId = remoteId
+                    )
+                )
             }
         }
     }
@@ -602,31 +983,138 @@ class HomeViewModel(
         return meta?.serverWorkspaceId?.takeIf { it.isNotBlank() } ?: localWorkspaceId
     }
 
-    private suspend fun ensureRemoteWorkspaceId(localWorkspaceId: String): String {
-        val store = ronovaServerStore ?: return localWorkspaceId
+    private suspend fun resolveWorkspaceName(localWorkspaceId: String): String {
+        val ws = workspaceRepository.getWorkspace(localWorkspaceId)
+        val meta = ronovaServerStore?.state?.value?.metadataForWorkspace(localWorkspaceId)
+        return ws?.name?.takeIf { it.isNotBlank() }
+            ?: meta?.name?.takeIf { it.isNotBlank() }
+            ?: "Workspace"
+    }
+
+    /**
+     * Ensures [localWorkspaceId] exists on ronova-server, returning Pair(effectiveLocalId, remoteId).
+     * When [forceCreate] is false, skips network calls if a non-blank `serverWorkspaceId` is cached.
+     * When the server returns a canonical `id`, reconciles Room + RonovaServerStore to that ID.
+     */
+    private suspend fun syncLocalWorkspaceToServer(
+        localWorkspaceId: String,
+        forceCreate: Boolean
+    ): Pair<String, String> {
+        val store = ronovaServerStore ?: return localWorkspaceId to localWorkspaceId
         val existingMeta = store.state.value.metadataForWorkspace(localWorkspaceId)
         val existingRemote = existingMeta?.serverWorkspaceId?.takeIf { it.isNotBlank() }
-        if (existingRemote != null) return existingRemote
+        if (!forceCreate && existingRemote != null) {
+            return localWorkspaceId to existingRemote
+        }
 
         val serverState = store.state.value
-        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return localWorkspaceId
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+            return localWorkspaceId to (existingRemote ?: localWorkspaceId)
+        }
+
         val ws = workspaceRepository.getWorkspace(localWorkspaceId)
-        val wsName = ws?.name ?: existingMeta?.name ?: "Workspace"
+        val wsName = ws?.name?.takeIf { it.isNotBlank() }
+            ?: existingMeta?.name?.takeIf { it.isNotBlank() }
+            ?: "Workspace"
+        val requestedRemoteId = existingRemote ?: localWorkspaceId
+        val iconKey = existingMeta?.iconKey ?: WorkspaceIconKey.FOLDER
+        val colorKey = existingMeta?.colorKey ?: WorkspaceColorKey.CHARCOAL
+        val systemPrompt = existingMeta?.systemPrompt.orEmpty()
+        val strictIsolation = existingMeta?.strictMemoryIsolation ?: true
+
         val created = workspaceApiClient.createWorkspace(
             baseUrl = serverState.serverBaseUrl,
             name = wsName,
-            iconKey = existingMeta?.iconKey ?: WorkspaceIconKey.FOLDER,
-            colorKey = existingMeta?.colorKey ?: WorkspaceColorKey.CHARCOAL,
-            systemPrompt = existingMeta?.systemPrompt.orEmpty(),
-            strictMemoryIsolation = existingMeta?.strictMemoryIsolation ?: true,
+            iconKey = iconKey,
+            colorKey = colorKey,
+            systemPrompt = systemPrompt,
+            strictMemoryIsolation = strictIsolation,
             username = serverState.username,
-            pin = serverState.pin
-        ).getOrNull() ?: return localWorkspaceId
+            pin = serverState.pin,
+            id = requestedRemoteId
+        ).getOrElse {
+            workspaceApiClient.putWorkspace(
+                baseUrl = serverState.serverBaseUrl,
+                workspaceId = requestedRemoteId,
+                name = wsName,
+                iconKey = iconKey,
+                colorKey = colorKey,
+                systemPrompt = systemPrompt,
+                strictMemoryIsolation = strictIsolation,
+                username = serverState.username,
+                pin = serverState.pin
+            ).getOrNull()
+        } ?: return localWorkspaceId to requestedRemoteId
 
-        val updatedMeta = (existingMeta ?: WorkspaceMetadata(localWorkspaceId = localWorkspaceId, name = wsName))
-            .copy(serverWorkspaceId = created.id)
-        store.saveWorkspaceMetadata(updatedMeta)
-        return created.id
+        val targetLocalId = if (localWorkspaceId == AppDatabase.DEFAULT_WORKSPACE_ID) {
+            localWorkspaceId
+        } else {
+            created.id
+        }
+        val updatedMeta = (existingMeta ?: WorkspaceMetadata(localWorkspaceId = targetLocalId, name = wsName)).copy(
+            localWorkspaceId = targetLocalId,
+            serverWorkspaceId = created.id,
+            name = created.name.ifBlank { wsName },
+            iconKey = created.iconKey,
+            colorKey = created.colorKey,
+            systemPrompt = created.systemPrompt.ifBlank { systemPrompt },
+            strictMemoryIsolation = created.strictMemoryIsolation,
+            updatedAtMs = created.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+        reconcileLocalWorkspaceId(
+            oldLocalId = localWorkspaceId,
+            canonicalId = targetLocalId,
+            name = updatedMeta.name,
+            createdAtMs = created.createdAtMs.takeIf { it > 0L } ?: ws?.createdAt ?: System.currentTimeMillis(),
+            updatedMetadata = updatedMeta
+        )
+        return targetLocalId to created.id
+    }
+
+    private suspend fun reconcileLocalWorkspaceId(
+        oldLocalId: String,
+        canonicalId: String,
+        name: String,
+        createdAtMs: Long,
+        updatedMetadata: WorkspaceMetadata
+    ): Workspace {
+        val store = ronovaServerStore
+        if (oldLocalId == canonicalId || oldLocalId == AppDatabase.DEFAULT_WORKSPACE_ID) {
+            val saved = workspaceRepository.upsertWorkspaceWithId(
+                id = oldLocalId,
+                name = name,
+                createdAt = createdAtMs
+            )
+            store?.saveWorkspaceMetadata(updatedMetadata.copy(localWorkspaceId = oldLocalId))
+            return saved
+        }
+
+        conversationRepository.reassignWorkspaceId(oldLocalId, canonicalId)
+        val canonicalWorkspace = workspaceRepository.replaceWorkspaceId(
+            oldId = oldLocalId,
+            newId = canonicalId,
+            name = name,
+            createdAt = createdAtMs
+        )
+        store?.migrateWorkspaceData(
+            oldWorkspaceId = oldLocalId,
+            newWorkspaceId = canonicalId,
+            updatedMetadata = updatedMetadata.copy(localWorkspaceId = canonicalId)
+        )
+        _uiState.update { state ->
+            if (state.currentWorkspace?.id == oldLocalId) {
+                state.copy(currentWorkspace = canonicalWorkspace)
+            } else {
+                state
+            }
+        }
+        if (observedDetailWorkspaceId == oldLocalId) {
+            observeDetailWorkspace(canonicalId)
+        }
+        if (_uiState.value.currentWorkspace?.id == canonicalId) {
+            observeConversationsForWorkspace(canonicalId)
+        }
+        return canonicalWorkspace
     }
 
     fun createNewChat(onConversationCreated: (Conversation) -> Unit) {
@@ -738,6 +1226,33 @@ class HomeViewModel(
         viewModelScope.launch {
             conversationRepository.deleteConversation(id)
             onDeleted?.invoke()
+            val store = ronovaServerStore ?: return@launch
+            val serverState = store.state.value
+            if (serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {
+                val result = workspaceApiClient.deleteChat(
+                    baseUrl = serverState.serverBaseUrl,
+                    chatId = id,
+                    username = serverState.username,
+                    pin = serverState.pin
+                )
+                if (result.isFailure) {
+                    store.enqueuePendingDelete(
+                        PendingDeleteAction(
+                            id = "chat:$id",
+                            type = PendingDeleteType.CHAT,
+                            targetId = id
+                        )
+                    )
+                }
+            } else {
+                store.enqueuePendingDelete(
+                    PendingDeleteAction(
+                        id = "chat:$id",
+                        type = PendingDeleteType.CHAT,
+                        targetId = id
+                    )
+                )
+            }
         }
     }
 
