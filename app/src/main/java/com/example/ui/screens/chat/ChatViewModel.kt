@@ -27,6 +27,10 @@ import com.example.data.repository.WorkspaceRepository
 import com.example.data.storage.AttachmentImportRequest
 import com.example.domain.adapter.ModelAdapter
 import com.example.domain.adapter.ModelAdapterFactory
+import com.example.domain.audio.AudioApiClient
+import com.example.domain.audio.AudioPlaybackState
+import com.example.domain.audio.TtsAudioPlaybackController
+import com.example.domain.audio.VoiceRecorderController
 import com.example.domain.collam.CollamClient
 import com.example.domain.collam.CollamExecutionManager
 import com.example.domain.collam.CollamJobState
@@ -47,18 +51,27 @@ import com.example.domain.mozart.MozartPlaybackState
 import com.example.domain.mozart.MozartProposal
 import com.example.domain.mozart.MozartTrackItem
 import com.example.domain.mozart.MozartUrlHelper
+import com.example.domain.ronova.CatalogToolItem
 import com.example.domain.ronova.MessagePerformanceMetrics
 import com.example.domain.ronova.RonovaContextWindowBuilder
 import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerState
 import com.example.domain.ronova.RonovaServerStore
+import com.example.domain.ronova.RonovaTimelineEntry
 import com.example.domain.ronova.RonovaToolEvent
+import com.example.domain.ronova.ToolsCatalogParser
+import com.example.domain.ronova.VisionStatusResponse
+import com.example.domain.ronova.WebImageResult
 import com.example.domain.safety.SafetyEvent
 import com.example.domain.safety.SafetyMode
+import com.example.domain.uitools.ClientUiToolsConfig
+import com.example.domain.uitools.ClientUiToolsPreferencesStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -80,10 +93,71 @@ enum class ConnectionHealthStatus {
     DISCONNECTED
 }
 
+/**
+ * Process-scoped in-memory session state for active model tier and reasoning effort.
+ * Initializes to Flash + Low on every cold start (fresh app process launch) and keeps
+ * user tier/effort switches across conversations during the active session without
+ * persisting heavy defaults across restarts.
+ */
+class RonovaSessionModelState(
+    initialCategory: String = ProfileCategory.FLASH,
+    initialReasoningMode: ReasoningMode = ReasoningMode.LOW
+) {
+    data class SessionSelection(
+        val activeCategory: String = ProfileCategory.FLASH,
+        val selectedReasoningMode: ReasoningMode = ReasoningMode.LOW,
+        val selectedProfileId: String? = null,
+        val selectedRonovaModelOverride: String? = null,
+        val enabledTools: Set<String> = emptySet()
+    )
+
+    private val _state = MutableStateFlow(
+        SessionSelection(
+            activeCategory = initialCategory,
+            selectedReasoningMode = initialReasoningMode
+        )
+    )
+    val state: StateFlow<SessionSelection> = _state.asStateFlow()
+
+    val current: SessionSelection
+        get() = _state.value
+
+    fun updateSelection(
+        activeCategory: String = _state.value.activeCategory,
+        selectedReasoningMode: ReasoningMode = _state.value.selectedReasoningMode,
+        selectedProfileId: String? = _state.value.selectedProfileId,
+        selectedRonovaModelOverride: String? = _state.value.selectedRonovaModelOverride
+    ) {
+        _state.value = _state.value.copy(
+            activeCategory = activeCategory,
+            selectedReasoningMode = selectedReasoningMode,
+            selectedProfileId = selectedProfileId,
+            selectedRonovaModelOverride = selectedRonovaModelOverride
+        )
+    }
+
+    fun updateEnabledTools(tools: Set<String>) {
+        _state.value = _state.value.copy(enabledTools = tools)
+    }
+
+    fun resetToColdStart() {
+        _state.value = SessionSelection(
+            activeCategory = ProfileCategory.FLASH,
+            selectedReasoningMode = ReasoningMode.LOW,
+            enabledTools = emptySet()
+        )
+    }
+
+    companion object {
+        val shared = RonovaSessionModelState()
+    }
+}
+
 data class ChatUiState(
     val conversation: Conversation? = null,
     val currentProfile: EndpointProfile? = null,
     val allProfiles: List<EndpointProfile> = emptyList(),
+    val activeCategoryProfiles: Map<String, String> = emptyMap(),
     val messages: List<Message> = emptyList(),
     val inputText: String = "",
     val attachments: List<Attachment> = emptyList(),
@@ -93,24 +167,27 @@ data class ChatUiState(
     val isGenerating: Boolean = false,
     val isWaitingForFirstToken: Boolean = false,
     val isReasoningEnabled: Boolean = true,
-    val selectedReasoningMode: ReasoningMode = ReasoningMode.AUTO,
-    val effectiveReasoningMode: ReasoningMode = ReasoningMode.HIGH,
+    val selectedReasoningMode: ReasoningMode = ReasoningMode.LOW,
+    val effectiveReasoningMode: ReasoningMode = ReasoningMode.LOW,
     val isReasoningActive: Boolean = false,
     val streamingReasoningContent: String = "",
     val streamingAnswerContent: String = "",
     val streamingThoughtDurationSeconds: Int? = null,
-    val activeCategory: String = ProfileCategory.ASTRA,
+    val activeCategory: String = ProfileCategory.FLASH,
     val errorMessage: String? = null,
     val pasteNotice: String? = null,
     val isModelPickerOpen: Boolean = false,
     val isAttachmentMenuOpen: Boolean = false,
     val ronovaServerState: RonovaServerState = RonovaServerState(),
     val isRonovaServerActive: Boolean = false,
+    val isAutoReconnecting: Boolean = false,
     val connectionHealth: ConnectionHealthStatus = ConnectionHealthStatus.DISCONNECTED,
     val liveStatusMessage: String? = null,
     val activeToolEvent: RonovaToolEvent? = null,
     val streamingToolEventHistory: List<RonovaToolEvent> = emptyList(),
+    val streamingTimelineEntries: List<RonovaTimelineEntry> = emptyList(),
     val messageToolEvents: Map<String, List<RonovaToolEvent>> = emptyMap(),
+    val messageTimelines: Map<String, List<RonovaTimelineEntry>> = emptyMap(),
     val messagePerformanceMetrics: Map<String, MessagePerformanceMetrics> = emptyMap(),
     val workspaceName: String = "Default Workspace",
     val excludeFromMemory: Boolean = false,
@@ -130,7 +207,19 @@ data class ChatUiState(
     val serverStatusCheckMessage: String? = null,
     val activeSafetyEvent: SafetyEvent? = null,
     val isSafetyUnlocking: Boolean = false,
-    val safetyUnlockError: String? = null
+    val safetyUnlockError: String? = null,
+    val ttsPlaybackState: AudioPlaybackState = AudioPlaybackState(),
+    val isSttRecording: Boolean = false,
+    val isSttTranscribing: Boolean = false,
+    val sttRecordingElapsedSeconds: Float = 0f,
+    val sttRecordingAmplitude: Float = 0f,
+    val visionStatus: VisionStatusResponse = VisionStatusResponse(),
+    val isTogglingVision: Boolean = false,
+    val toolsCatalog: List<CatalogToolItem> = ToolsCatalogParser.defaultFallbackTools(),
+    val enabledTools: Set<String> = emptySet(),
+    val streamingWebImages: List<WebImageResult> = emptyList(),
+    val messageWebImages: Map<String, List<WebImageResult>> = emptyMap(),
+    val isStudioScope: Boolean = false
 )
 
 class ChatViewModel(
@@ -147,20 +236,48 @@ class ChatViewModel(
     private val collamExecutionManager: CollamExecutionManager? = null,
     private val mozartClient: MozartClient = MozartClient(),
     private val mozartExecutionManager: MozartExecutionManager? = null,
-    private val mozartAudioController: MozartAudioController? = null
+    private val mozartAudioController: MozartAudioController? = null,
+    private val audioApiClient: AudioApiClient = AudioApiClient(),
+    private val ttsPlaybackController: TtsAudioPlaybackController? = null,
+    private val sttRecorderController: VoiceRecorderController? = null,
+    private val sessionModelState: RonovaSessionModelState = RonovaSessionModelState(),
+    private val initialStudioScope: Boolean = false,
+    private val reconnectBackoffDelaysMs: LongArray = DEFAULT_RECONNECT_BACKOFF_MS,
+    private val clientUiToolsStore: ClientUiToolsPreferencesStore? = null,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ChatUiState())
+    private val initialSession = sessionModelState.current
+    private val initialEffectiveReasoning = ReasoningMode.resolveEffectiveForTier(
+        initialSession.selectedReasoningMode,
+        initialSession.activeCategory
+    )
+
+    private val _uiState = MutableStateFlow(
+        ChatUiState(
+            activeCategory = initialSession.activeCategory,
+            selectedReasoningMode = initialSession.selectedReasoningMode,
+            effectiveReasoningMode = initialEffectiveReasoning,
+            isReasoningEnabled = initialEffectiveReasoning.enableThinking,
+            enabledTools = initialSession.enabledTools,
+            isStudioScope = initialStudioScope
+        )
+    )
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
-    private var hasManualReasoningOverride: Boolean = false
-    private var initialTierReasoningApplied: Boolean = false
-    private var selectedRonovaModelOverride: String? = null
+    private var hasManualReasoningOverride: Boolean = true
+    private var initialTierReasoningApplied: Boolean = true
+    private var selectedRonovaModelOverride: String? = initialSession.selectedRonovaModelOverride
     private var waitingFirstTokenStartedAtMs: Long? = null
     private var lastResponseLatencyMs: Long? = null
+    private var lastSyncedVisionAndToolsKey: String? = null
+    private var appliedCatalogDefaultTools: Boolean = false
+    private var autoReconnectJob: Job? = null
+    private var lastTriggeredTransientError: String? = null
 
     companion object {
         private const val HIGH_LATENCY_THRESHOLD_MS = 4_000L
+        val DEFAULT_RECONNECT_BACKOFF_MS = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)
 
         fun defaultReasoningForCategory(category: String): Boolean {
             return !category.equals(ProfileCategory.FLASH, ignoreCase = true)
@@ -172,8 +289,10 @@ class ChatViewModel(
         isRonovaServerActive: Boolean,
         ronovaServerState: RonovaServerState,
         isWaitingForFirstToken: Boolean,
-        errorMessage: String?
+        errorMessage: String?,
+        isAutoReconnecting: Boolean = _uiState.value.isAutoReconnecting
     ): ConnectionHealthStatus {
+        if (isAutoReconnecting) return ConnectionHealthStatus.WEAK_OR_CONNECTING
         if (currentProfile == null) return ConnectionHealthStatus.DISCONNECTED
         if (isRonovaServerActive && !ronovaServerState.isConnected) {
             return ConnectionHealthStatus.DISCONNECTED
@@ -207,8 +326,33 @@ class ChatViewModel(
         observeCollamState()
         observeMozartState()
         observeRonovaServerState()
+        observeVoiceAudioState()
         loadConversationAndProfiles()
         observeMessages()
+    }
+
+    private fun observeVoiceAudioState() {
+        ttsPlaybackController?.let { controller ->
+            viewModelScope.launch {
+                controller.state.collect { playback ->
+                    _uiState.update { it.copy(ttsPlaybackState = playback) }
+                }
+            }
+        }
+        sttRecorderController?.let { recorder ->
+            viewModelScope.launch {
+                recorder.state.collect { capture ->
+                    _uiState.update { current ->
+                        current.copy(
+                            isSttRecording = capture.isRecording,
+                            sttRecordingElapsedSeconds = capture.elapsedSeconds,
+                            sttRecordingAmplitude = capture.amplitude,
+                            errorMessage = capture.errorMessage ?: current.errorMessage
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun mergeToolEventsMap(
@@ -218,6 +362,15 @@ class ChatViewModel(
         if (storeEvents.isEmpty()) return managerEvents
         if (managerEvents.isEmpty()) return storeEvents
         return storeEvents + managerEvents
+    }
+
+    private fun mergeTimelinesMap(
+        storeTimelines: Map<String, List<RonovaTimelineEntry>>,
+        managerTimelines: Map<String, List<RonovaTimelineEntry>>
+    ): Map<String, List<RonovaTimelineEntry>> {
+        if (storeTimelines.isEmpty()) return managerTimelines
+        if (managerTimelines.isEmpty()) return storeTimelines
+        return storeTimelines + managerTimelines
     }
 
     private fun mergeCollamProposalsMap(
@@ -268,6 +421,20 @@ class ChatViewModel(
         return storeMetrics + managerMetrics
     }
 
+    private fun mergeWebImagesMap(
+        storeImages: Map<String, List<WebImageResult>>,
+        managerImages: Map<String, List<WebImageResult>>
+    ): Map<String, List<WebImageResult>> {
+        if (storeImages.isEmpty()) return managerImages
+        if (managerImages.isEmpty()) return storeImages
+        val keys = storeImages.keys + managerImages.keys
+        return keys.associateWith { key ->
+            (storeImages[key].orEmpty() + managerImages[key].orEmpty()).distinctBy {
+                "${it.effectiveFullImageUrl}|${it.sourceUrl}"
+            }
+        }
+    }
+
     private fun observePersistedToolEvents() {
         viewModelScope.launch {
             generationManager.persistedToolEventsByMessageId.collect { managerMap ->
@@ -276,6 +443,30 @@ class ChatViewModel(
                         messageToolEvents = mergeToolEventsMap(
                             storeEvents = state.ronovaServerState.messageToolEvents,
                             managerEvents = managerMap
+                        )
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            generationManager.persistedTimelineByMessageId.collect { managerTimelines ->
+                _uiState.update { state ->
+                    state.copy(
+                        messageTimelines = mergeTimelinesMap(
+                            storeTimelines = state.ronovaServerState.messageTimelines,
+                            managerTimelines = managerTimelines
+                        )
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            generationManager.persistedWebImagesByMessageId.collect { managerImages ->
+                _uiState.update { state ->
+                    state.copy(
+                        messageWebImages = mergeWebImagesMap(
+                            storeImages = state.ronovaServerState.messageWebImages,
+                            managerImages = managerImages
                         )
                     )
                 }
@@ -425,8 +616,10 @@ class ChatViewModel(
                         liveStatusMessage = if (isForThisConv) genState.liveStatusMessage else null,
                         activeToolEvent = if (isForThisConv) genState.activeToolEvent else null,
                         streamingToolEventHistory = if (isForThisConv) genState.toolEventHistory else emptyList(),
+                        streamingTimelineEntries = if (isForThisConv) genState.timelineEntries else emptyList(),
                         streamingCollamProposal = if (isForThisConv) genState.streamingCollamProposal else null,
                         streamingMozartProposal = if (isForThisConv) genState.streamingMozartProposal else null,
+                        streamingWebImages = if (isForThisConv) genState.streamingWebImages else emptyList(),
                         canRetryLastMessage = if (isForThisConv) false else canRetryFromMessages,
                         errorMessage = nextError,
                         activeSafetyEvent = convSafetyEvent,
@@ -435,9 +628,19 @@ class ChatViewModel(
                             isRonovaServerActive = state.isRonovaServerActive,
                             ronovaServerState = state.ronovaServerState,
                             isWaitingForFirstToken = isWaiting,
-                            errorMessage = nextError
+                            errorMessage = nextError,
+                            isAutoReconnecting = state.isAutoReconnecting
                         )
                     )
+                }
+                if (convError != null &&
+                    convError != lastTriggeredTransientError &&
+                    RonovaServerClient.isTransientNetworkMessage(convError)
+                ) {
+                    lastTriggeredTransientError = convError
+                    scheduleSilentAutoReconnect("stream_transient_error")
+                } else if (convError == null) {
+                    lastTriggeredTransientError = null
                 }
             }
         }
@@ -466,11 +669,7 @@ class ChatViewModel(
                     } else {
                         current
                     }
-                    val nextSelectedMode = if (!hasManualReasoningOverride) {
-                        serverState.defaultReasoningMode
-                    } else {
-                        state.selectedReasoningMode
-                    }
+                    val nextSelectedMode = state.selectedReasoningMode
                     val nextEffectiveMode = ReasoningMode.resolveEffectiveForTier(
                         nextSelectedMode,
                         state.activeCategory
@@ -488,6 +687,10 @@ class ChatViewModel(
                         messageToolEvents = mergeToolEventsMap(
                             storeEvents = serverState.messageToolEvents,
                             managerEvents = generationManager.persistedToolEventsByMessageId.value
+                        ),
+                        messageTimelines = mergeTimelinesMap(
+                            storeTimelines = serverState.messageTimelines,
+                            managerTimelines = generationManager.persistedTimelineByMessageId.value
                         ),
                         messagePerformanceMetrics = mergePerformanceMetricsMap(
                             storeMetrics = serverState.messagePerformanceMetrics,
@@ -509,6 +712,10 @@ class ChatViewModel(
                             storeTracks = serverState.messageMozartTracks,
                             managerTracks = mozartExecutionManager?.persistedTracksByMessageId?.value.orEmpty()
                         ),
+                        messageWebImages = mergeWebImagesMap(
+                            storeImages = serverState.messageWebImages,
+                            managerImages = generationManager.persistedWebImagesByMessageId.value
+                        ),
                         connectionHealth = computeConnectionHealth(
                             currentProfile = refreshedProfile,
                             isRonovaServerActive = isRonova,
@@ -517,6 +724,16 @@ class ChatViewModel(
                             errorMessage = state.errorMessage
                         )
                     )
+                }
+                if (serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {
+                    val syncKey = "${serverState.serverBaseUrl}|${serverState.selection.flash}|${serverState.selection.think}|${serverState.selection.astra}"
+                    if (lastSyncedVisionAndToolsKey != syncKey) {
+                        lastSyncedVisionAndToolsKey = syncKey
+                        refreshVisionStatus()
+                        refreshToolsCatalog()
+                    }
+                } else {
+                    lastSyncedVisionAndToolsKey = null
                 }
             }
         }
@@ -597,11 +814,15 @@ class ChatViewModel(
             val wsName = conv?.workspaceId?.let { wsId ->
                 workspaceRepository?.getWorkspace(wsId)?.name
             } ?: _uiState.value.workspaceName
+            val resolvedStudioScope = initialStudioScope ||
+                conv?.workspaceId.equals("studio", ignoreCase = true) ||
+                wsName.equals("Studio", ignoreCase = true)
             val initialMem = ronovaServerStore?.memorySettingsForChat(conversationId)
             _uiState.update {
                 it.copy(
                     conversation = conv,
                     workspaceName = wsName,
+                    isStudioScope = resolvedStudioScope,
                     excludeFromMemory = initialMem?.excludeFromMemory ?: it.excludeFromMemory,
                     pinnedChatNote = initialMem?.pinnedNote ?: it.pinnedChatNote
                 )
@@ -639,17 +860,58 @@ class ChatViewModel(
                 }
             }
 
-            // Observe all saved profiles
+            // Observe active category profile mappings and all saved profiles
+            launch {
+                endpointRepository.activeCategoryProfiles.collect { categoryMap ->
+                    _uiState.update { state ->
+                        val session = sessionModelState.current
+                        val targetCategory = session.activeCategory.ifBlank { state.activeCategory }
+                        val updatedProfile = resolveProfileForTier(
+                            category = targetCategory,
+                            profiles = state.allProfiles,
+                            activeCategoryProfiles = categoryMap,
+                            ronovaState = state.ronovaServerState,
+                            conversationProfileId = state.conversation?.endpointProfileId,
+                            preferredProfileId = session.selectedProfileId
+                        )
+                        val isRonova = ronovaServerStore?.isRonovaServerProfile(updatedProfile) == true
+                        val resolvedProfile = if (updatedProfile != null && isRonova && state.ronovaServerState.serverBaseUrl.isNotBlank()) {
+                            updatedProfile.copy(
+                                category = targetCategory,
+                                baseUrl = RonovaServerClient.buildOpenAiBaseUrl(state.ronovaServerState.serverBaseUrl),
+                                selectedModel = selectedRonovaModelOverride
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: RonovaServerClient.resolveModelForCategory(
+                                        category = targetCategory,
+                                        selection = state.ronovaServerState.selection,
+                                        catalog = state.ronovaServerState.catalog
+                                    )
+                            )
+                        } else {
+                            updatedProfile
+                        }
+                        state.copy(
+                            activeCategoryProfiles = categoryMap,
+                            currentProfile = resolvedProfile ?: state.currentProfile,
+                            isRonovaServerActive = if (resolvedProfile != null) isRonova else state.isRonovaServerActive
+                        )
+                    }
+                }
+            }
+
             endpointRepository.allProfiles.collect { profiles ->
                 _uiState.update { state ->
-                    val rawProfile = profiles.firstOrNull { it.id == state.conversation?.endpointProfileId }
-                        ?: profiles.firstOrNull()
+                    val session = sessionModelState.current
+                    val targetCategory = session.activeCategory.ifBlank { state.activeCategory }
+                    val rawProfile = resolveProfileForTier(
+                        category = targetCategory,
+                        profiles = profiles,
+                        activeCategoryProfiles = state.activeCategoryProfiles,
+                        ronovaState = state.ronovaServerState,
+                        conversationProfileId = state.conversation?.endpointProfileId,
+                        preferredProfileId = session.selectedProfileId
+                    )
                     val isRonova = ronovaServerStore?.isRonovaServerProfile(rawProfile) == true
-                    val targetCategory = if (isRonova && state.isRonovaServerActive) {
-                        state.activeCategory
-                    } else {
-                        rawProfile?.category ?: ProfileCategory.ASTRA
-                    }
                     val resolvedProfile = if (rawProfile != null && isRonova && state.ronovaServerState.serverBaseUrl.isNotBlank()) {
                         rawProfile.copy(
                             category = targetCategory,
@@ -665,12 +927,7 @@ class ChatViewModel(
                     } else {
                         rawProfile
                     }
-                    val nextSelectedMode = if (!hasManualReasoningOverride && !initialTierReasoningApplied && rawProfile != null) {
-                        initialTierReasoningApplied = true
-                        state.ronovaServerState.defaultReasoningMode
-                    } else {
-                        state.selectedReasoningMode
-                    }
+                    val nextSelectedMode = state.selectedReasoningMode
                     val nextEffectiveMode = ReasoningMode.resolveEffectiveForTier(nextSelectedMode, targetCategory)
                     state.copy(
                         allProfiles = profiles,
@@ -691,6 +948,40 @@ class ChatViewModel(
                 }
             }
         }
+    }
+
+    private fun resolveProfileForTier(
+        category: String,
+        profiles: List<EndpointProfile>,
+        activeCategoryProfiles: Map<String, String>,
+        ronovaState: RonovaServerState,
+        conversationProfileId: String?,
+        preferredProfileId: String?
+    ): EndpointProfile? {
+        if (profiles.isEmpty()) return null
+        preferredProfileId?.let { id ->
+            profiles.firstOrNull { it.id == id }?.let { return it }
+        }
+        val mappedId = activeCategoryProfiles[category]
+        val mappedProfile = profiles.firstOrNull { it.id == mappedId }
+            ?: profiles.firstOrNull { it.category.equals(category, ignoreCase = true) }
+        val isMappedNonRonova = mappedProfile != null && ronovaServerStore?.isRonovaServerProfile(mappedProfile) != true
+        val ronovaProfile = profiles.firstOrNull { ronovaServerStore?.isRonovaServerProfile(it) == true }
+        val ronovaTierExplicit = when (category.lowercase()) {
+            ProfileCategory.FLASH -> ronovaState.selection.flash
+            ProfileCategory.SYSTEM -> ronovaState.selection.think
+            else -> ronovaState.selection.astra
+        }.let { it.isNotBlank() && !it.equals(com.example.domain.ronova.RonovaUserSelection.AUTO, ignoreCase = true) }
+
+        if (isMappedNonRonova && !(ronovaState.isConnected && ronovaTierExplicit)) {
+            return mappedProfile
+        }
+        if (ronovaProfile != null && (ronovaState.isConnected || ronovaTierExplicit || mappedProfile == null)) {
+            return ronovaProfile
+        }
+        return mappedProfile
+            ?: profiles.firstOrNull { it.id == conversationProfileId }
+            ?: profiles.firstOrNull()
     }
 
     private fun observeMessages() {
@@ -716,22 +1007,21 @@ class ChatViewModel(
     fun updateInputText(text: String) {
         val previousText = _uiState.value.inputText
         val addedLength = text.length - previousText.length
+        val totalUtf8Bytes = text.toByteArray(Charsets.UTF_8).size
         val lineCount = text.lines().size
 
-        // Auto-Paste-to-File threshold (only when not editing an existing message text in-place):
-        // When user pastes a block exceeding 15 lines or > 800 characters,
-        // automatically convert to a file attachment to keep the chat input clean.
-        if (_uiState.value.editingMessageId == null && (lineCount > 15 || addedLength > 800) && text.trim().isNotEmpty()) {
-            val detectedFileName = when {
-                text.contains("fun ") || text.contains("class ") || text.contains("val ") -> "snippet.kt"
-                text.contains("def ") || text.contains("import ") && text.contains(":\n") -> "snippet.py"
-                text.startsWith("{") || text.startsWith("[") -> "data.json"
-                else -> "pasted_text.txt"
-            }
+        // Auto-Paste-to-File rule (only when not editing an existing message text in-place):
+        // Automatically convert pasted text exceeding 16 lines (or > 800 pasted chars) into a
+        // pasted_text.txt attachment chip to keep the chat input clean.
+        if (_uiState.value.editingMessageId == null &&
+            addedLength > 1 &&
+            (lineCount > 16 || addedLength > 800) &&
+            text.trim().isNotEmpty()
+        ) {
             val attachment = Attachment(
-                name = detectedFileName,
+                name = "pasted_text.txt",
                 mimeType = "text/plain",
-                sizeBytes = text.toByteArray().size.toLong(),
+                sizeBytes = totalUtf8Bytes.toLong(),
                 extractedText = text,
                 lineCount = lineCount,
                 isImage = false
@@ -741,7 +1031,7 @@ class ChatViewModel(
                 it.copy(
                     inputText = "",
                     attachments = it.attachments + attachment,
-                    pasteNotice = "Converted large pasted text ($lineCount lines) to $detectedFileName"
+                    pasteNotice = "Converted large pasted text ($lineCount lines) to pasted_text.txt"
                 )
             }
             return
@@ -751,7 +1041,7 @@ class ChatViewModel(
     }
 
     fun addAttachment(attachment: Attachment) {
-        if (!attachment.base64Data.isNullOrEmpty() || !attachment.extractedText.isNullOrEmpty() || !attachment.uriString.isNullOrEmpty()) {
+        if (!attachment.base64Data.isNullOrEmpty() || attachment.extractedText != null || !attachment.uriString.isNullOrEmpty()) {
             transientSessionAttachments[attachment.id] = attachment
         }
         _uiState.update { it.copy(attachments = it.attachments + attachment, isAttachmentMenuOpen = false) }
@@ -775,6 +1065,210 @@ class ChatViewModel(
 
     fun toggleAttachmentMenu(isOpen: Boolean) {
         _uiState.update { it.copy(isAttachmentMenuOpen = isOpen) }
+        if (isOpen) {
+            refreshToolsCatalog()
+        }
+    }
+
+    fun toggleTool(toolId: String) {
+        val cleanId = toolId.trim()
+        if (cleanId.isEmpty()) return
+        val current = _uiState.value.enabledTools
+        val next = if (cleanId in current) current - cleanId else current + cleanId
+        sessionModelState.updateEnabledTools(next)
+        _uiState.update { it.copy(enabledTools = next) }
+    }
+
+    fun refreshToolsCatalog() {
+        val serverState = ronovaServerStore?.state?.value ?: _uiState.value.ronovaServerState
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return
+        viewModelScope.launch {
+            ronovaServerClient.fetchToolsCatalog(
+                baseUrl = serverState.serverBaseUrl,
+                username = serverState.username,
+                pin = serverState.pin
+            ).onSuccess { catalog ->
+                if (catalog.isNotEmpty()) {
+                    _uiState.update { state ->
+                        val nextEnabled = if (!appliedCatalogDefaultTools && sessionModelState.current.enabledTools.isEmpty()) {
+                            appliedCatalogDefaultTools = true
+                            val defaults = catalog.filter { it.enabledByDefault }.map { it.id }.toSet()
+                            if (defaults.isNotEmpty()) {
+                                sessionModelState.updateEnabledTools(defaults)
+                                defaults
+                            } else {
+                                state.enabledTools
+                            }
+                        } else {
+                            state.enabledTools
+                        }
+                        state.copy(
+                            toolsCatalog = catalog,
+                            enabledTools = nextEnabled
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun refreshVisionStatus() {
+        val serverState = ronovaServerStore?.state?.value ?: _uiState.value.ronovaServerState
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+            _uiState.update { it.copy(visionStatus = VisionStatusResponse()) }
+            return
+        }
+        viewModelScope.launch {
+            ronovaServerClient.fetchVisionStatus(
+                baseUrl = serverState.serverBaseUrl,
+                username = serverState.username,
+                pin = serverState.pin
+            ).onSuccess { status ->
+                _uiState.update { it.copy(visionStatus = status) }
+            }
+        }
+    }
+
+    fun toggleVision(onUnavailable: () -> Unit = {}) {
+        val snapshot = _uiState.value
+        if (snapshot.isTogglingVision) return
+        if (!snapshot.visionStatus.available) {
+            onUnavailable()
+            return
+        }
+        val serverState = ronovaServerStore?.state?.value ?: snapshot.ronovaServerState
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+            onUnavailable()
+            return
+        }
+        val targetEnabled = !snapshot.visionStatus.enabled
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTogglingVision = true) }
+            ronovaServerClient.toggleVision(
+                baseUrl = serverState.serverBaseUrl,
+                enabled = targetEnabled,
+                username = serverState.username,
+                pin = serverState.pin
+            ).onSuccess { updated ->
+                _uiState.update {
+                    it.copy(
+                        visionStatus = updated,
+                        isTogglingVision = false
+                    )
+                }
+                // llama-server may briefly restart to swap mmproj; silently confirm health
+                scheduleSilentAutoReconnect("vision_reload", verifyImmediatelyFirst = true)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Failed to toggle Vision (mmproj)."
+                if (RonovaServerClient.isTransientNetworkMessage(msg)) {
+                    _uiState.update { it.copy(isTogglingVision = false) }
+                    scheduleSilentAutoReconnect("vision_reload_retry")
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isTogglingVision = false,
+                            errorMessage = msg
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun scheduleSilentAutoReconnect(
+        reason: String = "transient_drop",
+        verifyImmediatelyFirst: Boolean = false
+    ) {
+        val snapshot = _uiState.value
+        val serverState = ronovaServerStore?.state?.value ?: snapshot.ronovaServerState
+        val rawUrl = serverState.serverBaseUrl.ifBlank {
+            snapshot.currentProfile?.baseUrl?.removeSuffix("/v1").orEmpty()
+        }
+        val normalizedUrl = RonovaServerClient.normalizeServerBaseUrl(rawUrl)
+        if (normalizedUrl.isBlank()) return
+        if (autoReconnectJob?.isActive == true) return
+
+        autoReconnectJob = viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    isAutoReconnecting = true,
+                    connectionHealth = ConnectionHealthStatus.WEAK_OR_CONNECTING
+                )
+            }
+            val delays = if (verifyImmediatelyFirst) {
+                longArrayOf(0L) + reconnectBackoffDelaysMs
+            } else {
+                reconnectBackoffDelaysMs
+            }
+            var reconnected = false
+            for (waitMs in delays) {
+                if (!isActive) break
+                if (waitMs > 0L) delay(waitMs)
+                val probe = ronovaServerClient.probeServerHealth(
+                    baseUrl = normalizedUrl,
+                    username = serverState.username,
+                    pin = serverState.pin
+                )
+                if (probe.isSuccess) {
+                    lastResponseLatencyMs = probe.getOrNull()
+                    ronovaServerClient.fetchSettingTxt(
+                        baseUrl = normalizedUrl,
+                        username = serverState.username,
+                        pin = serverState.pin
+                    ).onSuccess { catalog ->
+                        ronovaServerStore?.saveConnection(
+                            serverBaseUrl = normalizedUrl,
+                            isConnected = true,
+                            catalog = catalog
+                        )
+                    }
+                    reconnected = true
+                    break
+                }
+            }
+
+            if (reconnected) {
+                generationManager.clearError(conversationId)
+                _uiState.update { state ->
+                    val clearedError = if (RonovaServerClient.isTransientNetworkMessage(state.errorMessage)) {
+                        null
+                    } else {
+                        state.errorMessage
+                    }
+                    val updatedServer = ronovaServerStore?.state?.value ?: state.ronovaServerState
+                    state.copy(
+                        isAutoReconnecting = false,
+                        ronovaServerState = updatedServer,
+                        errorMessage = clearedError,
+                        serverStatusCheckMessage = "Reconnected silently",
+                        connectionHealth = computeConnectionHealth(
+                            currentProfile = state.currentProfile,
+                            isRonovaServerActive = state.isRonovaServerActive,
+                            ronovaServerState = updatedServer,
+                            isWaitingForFirstToken = state.isWaitingForFirstToken,
+                            errorMessage = clearedError,
+                            isAutoReconnecting = false
+                        )
+                    )
+                }
+                refreshVisionStatus()
+                refreshToolsCatalog()
+            } else {
+                _uiState.update { state ->
+                    state.copy(
+                        isAutoReconnecting = false,
+                        connectionHealth = computeConnectionHealth(
+                            currentProfile = state.currentProfile,
+                            isRonovaServerActive = state.isRonovaServerActive,
+                            ronovaServerState = state.ronovaServerState,
+                            isWaitingForFirstToken = state.isWaitingForFirstToken,
+                            errorMessage = state.errorMessage,
+                            isAutoReconnecting = false
+                        )
+                    )
+                }
+            }
+        }
     }
 
     fun handleImagePicked(context: Context, uri: Uri) {
@@ -916,15 +1410,20 @@ class ChatViewModel(
 
                     // Ordinary non-image documents are NOT copied into permanent storage in Stage 1.
                     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: continue
+                    val isPlainText = RonovaContextWindowBuilder.isPlainTextOrCodeAttachment(
+                        fileName = name,
+                        mimeType = resolvedMime,
+                        isImage = false
+                    )
                     val isBinaryDocOrImage = openKind == AttachmentOpenKind.EXTERNAL_DOCUMENT || openKind == AttachmentOpenKind.IMAGE
-                    val textContent = if (!isBinaryDocOrImage) {
-                        try {
+                    val textContent = when {
+                        isPlainText && bytes.size <= RonovaContextWindowBuilder.INLINE_TEXT_ATTACHMENT_MAX_BYTES -> {
                             String(bytes, Charsets.UTF_8)
-                        } catch (_: Exception) {
-                            null
                         }
-                    } else {
-                        null
+                        !isBinaryDocOrImage && bytes.size <= 512 * 1024 -> {
+                            runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
+                        }
+                        else -> null
                     }
                     val encodedBase64 = if (isBinaryDocOrImage) {
                         Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -978,6 +1477,7 @@ class ChatViewModel(
 
     fun setReasoningMode(mode: ReasoningMode) {
         hasManualReasoningOverride = mode != ReasoningMode.AUTO
+        sessionModelState.updateSelection(selectedReasoningMode = mode)
         _uiState.update { state ->
             val effective = ReasoningMode.resolveEffectiveForTier(mode, state.activeCategory)
             state.copy(
@@ -1005,10 +1505,13 @@ class ChatViewModel(
             val state = _uiState.value
             val nextCategory = if (isRonova) state.activeCategory else profile.category
             selectedRonovaModelOverride = null
-            if (!isRonova) {
-                hasManualReasoningOverride = false
-            }
-            val nextSelected = if (!isRonova) state.ronovaServerState.defaultReasoningMode else state.selectedReasoningMode
+            sessionModelState.updateSelection(
+                activeCategory = nextCategory,
+                selectedReasoningMode = state.selectedReasoningMode,
+                selectedProfileId = profile.id,
+                selectedRonovaModelOverride = null
+            )
+            val nextSelected = state.selectedReasoningMode
             val nextEffective = ReasoningMode.resolveEffectiveForTier(nextSelected, nextCategory)
             val effective = if (isRonova && state.ronovaServerState.serverBaseUrl.isNotBlank()) {
                 profile.copy(
@@ -1042,6 +1545,7 @@ class ChatViewModel(
                     )
                 )
             }
+            refreshVisionStatus()
         }
     }
 
@@ -1060,6 +1564,12 @@ class ChatViewModel(
                 selectedModel = cleanModel
             )
         selectedRonovaModelOverride = cleanModel
+        sessionModelState.updateSelection(
+            activeCategory = state.activeCategory,
+            selectedReasoningMode = state.selectedReasoningMode,
+            selectedProfileId = ronovaProfile.id,
+            selectedRonovaModelOverride = cleanModel
+        )
         val resolvedBaseUrl = if (state.ronovaServerState.serverBaseUrl.isNotBlank()) {
             RonovaServerClient.buildOpenAiBaseUrl(state.ronovaServerState.serverBaseUrl)
         } else {
@@ -1090,102 +1600,102 @@ class ChatViewModel(
                 conversationRepository.updateProfile(conversationId, ronovaProfile.id)
             }
         }
+        refreshVisionStatus()
     }
 
     fun switchCategory(category: String) {
-        viewModelScope.launch {
-            val state = _uiState.value
-            val store = ronovaServerStore
-            val ronovaState = state.ronovaServerState
-            hasManualReasoningOverride = false
-            selectedRonovaModelOverride = null
-            val nextSelected = ronovaState.defaultReasoningMode
-            val nextEffective = ReasoningMode.resolveEffectiveForTier(nextSelected, category)
+        val state = _uiState.value
+        val store = ronovaServerStore
+        val ronovaState = state.ronovaServerState
+        selectedRonovaModelOverride = null
+        val nextSelected = state.selectedReasoningMode
+        val nextEffective = ReasoningMode.resolveEffectiveForTier(nextSelected, category)
 
-            if (state.isRonovaServerActive && state.currentProfile != null) {
-                val resolvedModel = RonovaServerClient.resolveModelForCategory(
-                    category = category,
-                    selection = ronovaState.selection,
-                    catalog = ronovaState.catalog
-                )
-                val resolvedBaseUrl = if (ronovaState.serverBaseUrl.isNotBlank()) {
-                    RonovaServerClient.buildOpenAiBaseUrl(ronovaState.serverBaseUrl)
-                } else {
-                    state.currentProfile.baseUrl
-                }
-                _uiState.update {
-                    it.copy(
-                        activeCategory = category,
-                        selectedReasoningMode = nextSelected,
-                        effectiveReasoningMode = nextEffective,
-                        isReasoningEnabled = nextEffective.enableThinking,
-                        currentProfile = state.currentProfile.copy(
-                            category = category,
-                            baseUrl = resolvedBaseUrl,
-                            selectedModel = resolvedModel
-                        ),
-                        isModelPickerOpen = false
-                    )
-                }
-                return@launch
-            }
+        val activeId = state.activeCategoryProfiles[category]
+        val mappedProfile = state.allProfiles.firstOrNull { it.id == activeId }
+            ?: state.allProfiles.firstOrNull { it.category.equals(category, ignoreCase = true) }
+        val isMappedNonRonova = mappedProfile != null && store?.isRonovaServerProfile(mappedProfile) != true
+        val ronovaProfile = state.allProfiles.firstOrNull { store?.isRonovaServerProfile(it) == true }
+            ?: state.currentProfile?.takeIf { state.isRonovaServerActive }
+        val ronovaTierExplicit = when (category.lowercase()) {
+            ProfileCategory.FLASH -> ronovaState.selection.flash
+            ProfileCategory.SYSTEM -> ronovaState.selection.think
+            else -> ronovaState.selection.astra
+        }.let { it.isNotBlank() && !it.equals(com.example.domain.ronova.RonovaUserSelection.AUTO, ignoreCase = true) }
 
-            val activeId = endpointRepository.getActiveProfileForCategory(category)
-            val profile = state.allProfiles.firstOrNull { it.id == activeId }
-                ?: state.allProfiles.firstOrNull { it.category == category }
-                ?: if (ronovaState.isConnected && store != null) {
-                    state.allProfiles.firstOrNull { store.isRonovaServerProfile(it) }
-                } else null
-
-            if (profile != null) {
-                if (store?.isRonovaServerProfile(profile) == true) {
-                    conversationRepository.updateProfile(conversationId, profile.id)
-                    val resolvedModel = RonovaServerClient.resolveModelForCategory(
-                        category = category,
-                        selection = ronovaState.selection,
-                        catalog = ronovaState.catalog
-                    )
-                    val resolvedBaseUrl = if (ronovaState.serverBaseUrl.isNotBlank()) {
-                        RonovaServerClient.buildOpenAiBaseUrl(ronovaState.serverBaseUrl)
-                    } else {
-                        profile.baseUrl
-                    }
-                    _uiState.update {
-                        it.copy(
-                            activeCategory = category,
-                            selectedReasoningMode = nextSelected,
-                            effectiveReasoningMode = nextEffective,
-                            isReasoningEnabled = nextEffective.enableThinking,
-                            currentProfile = profile.copy(
-                                category = category,
-                                baseUrl = resolvedBaseUrl,
-                                selectedModel = resolvedModel
-                            ),
-                            isRonovaServerActive = true,
-                            isModelPickerOpen = false
-                        )
-                    }
-                } else {
-                    selectProfile(profile)
-                }
+        val targetProfile: EndpointProfile?
+        val targetIsRonova: Boolean
+        if (isMappedNonRonova && !(ronovaState.isConnected && ronovaTierExplicit)) {
+            targetProfile = mappedProfile
+            targetIsRonova = false
+        } else if ((state.isRonovaServerActive || ronovaState.isConnected) && ronovaProfile != null) {
+            val resolvedModel = RonovaServerClient.resolveModelForCategory(
+                category = category,
+                selection = ronovaState.selection,
+                catalog = ronovaState.catalog
+            )
+            val resolvedBaseUrl = if (ronovaState.serverBaseUrl.isNotBlank()) {
+                RonovaServerClient.buildOpenAiBaseUrl(ronovaState.serverBaseUrl)
             } else {
-                _uiState.update {
-                    it.copy(
-                        activeCategory = category,
-                        selectedReasoningMode = nextSelected,
-                        effectiveReasoningMode = nextEffective,
-                        isReasoningEnabled = nextEffective.enableThinking,
-                        isModelPickerOpen = false
-                    )
-                }
+                ronovaProfile.baseUrl
+            }
+            targetProfile = ronovaProfile.copy(
+                category = category,
+                baseUrl = resolvedBaseUrl,
+                selectedModel = resolvedModel
+            )
+            targetIsRonova = true
+        } else {
+            targetProfile = mappedProfile ?: state.currentProfile
+            targetIsRonova = targetProfile != null && store?.isRonovaServerProfile(targetProfile) == true
+        }
+
+        sessionModelState.updateSelection(
+            activeCategory = category,
+            selectedReasoningMode = nextSelected,
+            selectedProfileId = targetProfile?.id,
+            selectedRonovaModelOverride = null
+        )
+        lastResponseLatencyMs = null
+        _uiState.update {
+            it.copy(
+                activeCategory = category,
+                selectedReasoningMode = nextSelected,
+                effectiveReasoningMode = nextEffective,
+                isReasoningEnabled = nextEffective.enableThinking,
+                currentProfile = targetProfile,
+                isRonovaServerActive = targetIsRonova,
+                isModelPickerOpen = false,
+                connectionHealth = computeConnectionHealth(
+                    currentProfile = targetProfile,
+                    isRonovaServerActive = targetIsRonova,
+                    ronovaServerState = it.ronovaServerState,
+                    isWaitingForFirstToken = it.isWaitingForFirstToken,
+                    errorMessage = it.errorMessage
+                )
+            )
+        }
+
+        val profileIdToPersist = targetProfile?.id
+        if (!profileIdToPersist.isNullOrBlank() && state.allProfiles.any { it.id == profileIdToPersist }) {
+            viewModelScope.launch {
+                conversationRepository.updateProfile(conversationId, profileIdToPersist)
             }
         }
+        refreshVisionStatus()
     }
 
     fun setWorkspaceName(name: String) {
         val clean = name.trim()
         if (clean.isNotEmpty() && _uiState.value.workspaceName != clean) {
-            _uiState.update { it.copy(workspaceName = clean) }
+            _uiState.update {
+                it.copy(
+                    workspaceName = clean,
+                    isStudioScope = initialStudioScope ||
+                        it.conversation?.workspaceId.equals("studio", ignoreCase = true) ||
+                        clean.equals("Studio", ignoreCase = true)
+                )
+            }
         }
     }
 
@@ -1602,7 +2112,7 @@ class ChatViewModel(
                     }
                     !att.isImage && att.extractedText == null && att.base64Data == null && transient != null -> {
                         att.copy(
-                            uriString = transient.uriString,
+                            uriString = transient.uriString ?: att.uriString,
                             base64Data = transient.base64Data,
                             extractedText = transient.extractedText,
                             serverRefId = cachedRefId
@@ -1610,15 +2120,48 @@ class ChatViewModel(
                     }
                     else -> att.copy(serverRefId = cachedRefId)
                 }
-                if (shouldUploadToRonova && hydrated.isImage && hydrated.serverRefId.isNullOrBlank()) {
-                    val uploadedRef = uploadAttachmentIfConnected(hydrated)
-                    if (!uploadedRef.isNullOrBlank()) {
-                        hydrated.copy(serverRefId = uploadedRef)
+                val withTextHydrated = if (!hydrated.isImage &&
+                    hydrated.extractedText == null &&
+                    RonovaContextWindowBuilder.isPlainTextOrCodeAttachment(hydrated.name, hydrated.mimeType, hydrated.isImage)
+                ) {
+                    val uriStr = hydrated.uriString ?: transient?.uriString
+                    val decodedFromUri = if (!uriStr.isNullOrBlank() && appContext != null) {
+                        runCatching {
+                            appContext.contentResolver.openInputStream(Uri.parse(uriStr))?.use { it.readBytes() }
+                        }.getOrNull()?.takeIf { it.size <= RonovaContextWindowBuilder.INLINE_TEXT_ATTACHMENT_MAX_BYTES }
+                            ?.let { bytes -> String(bytes, Charsets.UTF_8) to bytes.size.toLong() }
+                    } else {
+                        null
+                    }
+                    val decodedFromBase64 = if (decodedFromUri == null && !hydrated.base64Data.isNullOrBlank()) {
+                        runCatching { Base64.decode(hydrated.base64Data, Base64.DEFAULT) }
+                            .getOrNull()
+                            ?.takeIf { it.size <= RonovaContextWindowBuilder.INLINE_TEXT_ATTACHMENT_MAX_BYTES }
+                            ?.let { bytes -> String(bytes, Charsets.UTF_8) to bytes.size.toLong() }
+                    } else {
+                        null
+                    }
+                    val resolved = decodedFromUri ?: decodedFromBase64
+                    if (resolved != null) {
+                        hydrated.copy(
+                            extractedText = resolved.first,
+                            sizeBytes = if (hydrated.sizeBytes > 0) hydrated.sizeBytes else resolved.second
+                        )
                     } else {
                         hydrated
                     }
                 } else {
                     hydrated
+                }
+                if (shouldUploadToRonova && withTextHydrated.isImage && withTextHydrated.serverRefId.isNullOrBlank()) {
+                    val uploadedRef = uploadAttachmentIfConnected(withTextHydrated)
+                    if (!uploadedRef.isNullOrBlank()) {
+                        withTextHydrated.copy(serverRefId = uploadedRef)
+                    } else {
+                        withTextHydrated
+                    }
+                } else {
+                    withTextHydrated
                 }
             }
         }
@@ -1678,6 +2221,17 @@ class ChatViewModel(
             val refIds = (hydratedActiveAttachments.mapNotNull { it.serverRefId?.takeIf { ref -> ref.isNotBlank() } } + extraRefIds)
                 .distinct()
 
+            val resolvedScope = if (
+                uiSnapshot.isStudioScope ||
+                initialStudioScope ||
+                convWorkspaceId.equals("studio", ignoreCase = true) ||
+                uiSnapshot.workspaceName.equals("Studio", ignoreCase = true)
+            ) {
+                "studio"
+            } else {
+                "chat"
+            }
+
             val request = UnifiedChatRequest(
                 messages = unifiedMsgs,
                 model = effectiveProfile.selectedModel,
@@ -1697,7 +2251,10 @@ class ChatViewModel(
                 ronovaMiyoEnabled = if (isRonovaTarget) ronovaState.miyoEnabled else null,
                 ronovaExcludeMemory = if (isRonovaTarget) memSettings.excludeFromMemory else null,
                 ronovaPinnedNote = if (isRonovaTarget) memSettings.pinnedNote.takeIf { it.isNotBlank() } else null,
-                ronovaCollamRefIds = if (isRonovaTarget) refIds else emptyList()
+                ronovaCollamRefIds = if (isRonovaTarget) refIds else emptyList(),
+                ronovaEnabledTools = if (isRonovaTarget) uiSnapshot.enabledTools.toList() else null,
+                ronovaScope = resolvedScope,
+                clientUiToolsConfig = clientUiToolsStore?.config?.value ?: ClientUiToolsConfig()
             )
 
             val adapter = adapterFactory?.invoke(effectiveProfile)
@@ -1811,6 +2368,8 @@ class ChatViewModel(
                                 )
                             )
                         }
+                        refreshVisionStatus()
+                        refreshToolsCatalog()
                     },
                     onFailure = { error ->
                         ronovaServerStore?.markDisconnected(normalizedUrl)
@@ -1906,6 +2465,10 @@ class ChatViewModel(
             storeEvents = ronovaServerStore?.state?.value?.messageToolEvents ?: state.ronovaServerState.messageToolEvents,
             managerEvents = generationManager.persistedToolEventsByMessageId.value
         )
+        val combinedTimelines = mergeTimelinesMap(
+            storeTimelines = ronovaServerStore?.state?.value?.messageTimelines ?: state.ronovaServerState.messageTimelines,
+            managerTimelines = generationManager.persistedTimelineByMessageId.value
+        )
 
         return ConversationExporter.export(
             data = ExportTraceData(
@@ -1913,7 +2476,8 @@ class ChatViewModel(
                 messages = messages,
                 modelName = modelLabel,
                 workspaceName = wsName,
-                toolEventsByMessageId = combinedToolEvents
+                toolEventsByMessageId = combinedToolEvents,
+                timelinesByMessageId = combinedTimelines
             ),
             format = format
         )
@@ -2095,7 +2659,14 @@ class ChatViewModel(
     fun onAppResumed() {
         collamExecutionManager?.reattachActiveJobsIfNeeded(ronovaServerStore)
         mozartExecutionManager?.reattachActiveJobsIfNeeded(ronovaServerStore)
-        syncSafetyStatusNonBlocking()
+        val serverState = ronovaServerStore?.state?.value ?: _uiState.value.ronovaServerState
+        if (serverState.serverBaseUrl.isNotBlank() && !serverState.isConnected) {
+            scheduleSilentAutoReconnect("app_resumed_offline", verifyImmediatelyFirst = true)
+        } else {
+            syncSafetyStatusNonBlocking()
+            refreshVisionStatus()
+            refreshToolsCatalog()
+        }
     }
 
     fun syncSafetyStatusNonBlocking() {
@@ -2453,5 +3024,117 @@ class ChatViewModel(
                 markedImageBytes = pending.markedImageBytes
             )
         }
+    }
+
+    private var ttsFetchJob: Job? = null
+    private var sttTranscribeJob: Job? = null
+
+    fun toggleSpeakMessage(messageId: String, rawText: String) {
+        val cleanText = rawText.trim()
+        if (cleanText.isEmpty()) return
+        val key = "msg:$messageId"
+        val currentPlayback = _uiState.value.ttsPlaybackState
+        if (currentPlayback.activeKey == key && (currentPlayback.isLoading || currentPlayback.isPlaying)) {
+            ttsFetchJob?.cancel()
+            ttsPlaybackController?.stop()
+            return
+        }
+
+        val serverState = ronovaServerStore?.state?.value ?: _uiState.value.ronovaServerState
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Connect to Ronova Server to synthesize speech.") }
+            return
+        }
+
+        ttsFetchJob?.cancel()
+        ttsPlaybackController?.setLoading(key)
+        val activeVoice = serverState.activeVoiceId.ifBlank {
+            serverState.selection.tts.takeIf { !it.equals("Auto", ignoreCase = true) }.orEmpty()
+        }.ifBlank { "auto" }
+
+        ttsFetchJob = viewModelScope.launch {
+            audioApiClient.synthesizeTts(
+                baseUrl = serverState.serverBaseUrl,
+                text = cleanText,
+                voiceId = activeVoice,
+                speed = serverState.ttsSpeed,
+                username = serverState.username,
+                pin = serverState.pin
+            ).onSuccess { bytes ->
+                ttsPlaybackController?.playAudioBytes(key, bytes)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Unable to synthesize speech."
+                ttsPlaybackController?.setError(key, msg)
+                _uiState.update { it.copy(errorMessage = msg) }
+            }
+        }
+    }
+
+    fun startSttRecording() {
+        ttsFetchJob?.cancel()
+        ttsPlaybackController?.stop()
+        _uiState.update { it.copy(errorMessage = null) }
+        sttRecorderController?.startRecording(maxDurationSeconds = 60f)
+    }
+
+    fun stopAndTranscribeStt() {
+        val recorder = sttRecorderController ?: return
+        sttTranscribeJob?.cancel()
+        sttTranscribeJob = viewModelScope.launch {
+            val wavBytes = recorder.stopRecording()
+            if (wavBytes == null || wavBytes.isEmpty()) {
+                return@launch
+            }
+            val serverState = ronovaServerStore?.state?.value ?: _uiState.value.ronovaServerState
+            if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+                _uiState.update { it.copy(errorMessage = "Connect to Ronova Server for voice transcription.") }
+                return@launch
+            }
+            _uiState.update { it.copy(isSttTranscribing = true, errorMessage = null) }
+            audioApiClient.transcribeStt(
+                baseUrl = serverState.serverBaseUrl,
+                audioBytes = wavBytes,
+                sttModel = serverState.activeSttModel.takeIf { it.isNotBlank() },
+                username = serverState.username,
+                pin = serverState.pin
+            ).onSuccess { transcript ->
+                val trimmed = transcript.trim()
+                _uiState.update { state ->
+                    val mergedInput = if (state.inputText.isBlank()) {
+                        trimmed
+                    } else if (state.inputText.endsWith(" ") || state.inputText.endsWith("\n")) {
+                        state.inputText + trimmed
+                    } else {
+                        state.inputText + " " + trimmed
+                    }
+                    state.copy(
+                        inputText = mergedInput,
+                        isSttTranscribing = false
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSttTranscribing = false,
+                        errorMessage = err.localizedMessage ?: "Unable to transcribe speech."
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelSttRecording() {
+        sttTranscribeJob?.cancel()
+        sttRecorderController?.cancelRecording()
+        _uiState.update { it.copy(isSttRecording = false, isSttTranscribing = false) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        autoReconnectJob?.cancel()
+        ttsFetchJob?.cancel()
+        sttTranscribeJob?.cancel()
+        ttsPlaybackController?.stop()
+        sttRecorderController?.cancelRecording()
     }
 }

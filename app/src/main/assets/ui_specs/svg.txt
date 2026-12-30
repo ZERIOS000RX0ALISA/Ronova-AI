@@ -1,0 +1,13 @@
+Fenced Code Block:
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">
+  <rect x="8" y="8" width="224" height="104" rx="12" fill="#141418" stroke="#DC143C" stroke-width="2"/>
+  <text x="120" y="64" fill="#F2F2F7" font-size="14" text-anchor="middle">Example</text>
+</svg>
+```
+
+Rules:
+- Fence language must be `svg`.
+- Always include `xmlns="http://www.w3.org/2000/svg"` and an explicit `viewBox="0 0 W H"`; omit rigid oversized pixel widths so the graphic scales cleanly.
+- Never include `<script>`, `on*` event attributes, `<foreignObject>`, or external URLs.
+- Prefer high-contrast dark-theme palette: crimson `#DC143C`, light ivory `#F2F2F7`, emerald `#10B981`, amber `#F59E0B`, sky `#38BDF8`.

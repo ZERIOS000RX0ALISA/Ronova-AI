@@ -30,13 +30,16 @@ class MozartClient(
         baseUrl: String,
         proposal: MozartProposal,
         chatId: String? = null,
+        selectedModelOverride: String? = null,
         username: String = "",
         pin: String = ""
     ): Flow<MozartStreamEvent> {
         val root = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
-        val payload = proposal.toJsonObject().apply {
-            chatId?.takeIf { it.isNotBlank() }?.let { put("chat_id", it) }
-        }
+        val payload = buildExecutePayload(
+            proposal = proposal,
+            chatId = chatId,
+            selectedModelOverride = selectedModelOverride
+        )
         return streamMozartEndpoint(
             root = root,
             path = "/api/mozart/execute",
@@ -45,6 +48,33 @@ class MozartClient(
             username = username,
             pin = pin
         )
+    }
+
+    internal fun buildExecutePayload(
+        proposal: MozartProposal,
+        chatId: String? = null,
+        selectedModelOverride: String? = null
+    ): JSONObject {
+        val cleanOverride = selectedModelOverride?.trim()?.takeIf {
+            it.isNotEmpty() && !it.equals("Auto", ignoreCase = true)
+        }
+        val effectiveProposal = if (
+            cleanOverride != null &&
+            (proposal.model.isBlank() || proposal.model.equals("Auto", ignoreCase = true))
+        ) {
+            proposal.copy(model = cleanOverride, modelId = cleanOverride)
+        } else {
+            proposal
+        }
+        return effectiveProposal.toJsonObject().apply {
+            cleanOverride?.let { overrideModel ->
+                val current = optString("model", "").trim()
+                if (current.isEmpty() || current.equals("Auto", ignoreCase = true)) {
+                    put("model", overrideModel)
+                }
+            }
+            chatId?.takeIf { it.isNotBlank() }?.let { put("chat_id", it) }
+        }
     }
 
     suspend fun fetchJobStatus(

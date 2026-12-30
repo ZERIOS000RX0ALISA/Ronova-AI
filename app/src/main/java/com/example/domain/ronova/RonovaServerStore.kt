@@ -6,6 +6,8 @@ import com.example.data.model.EndpointProfile
 import com.example.data.model.ReasoningMode
 import com.example.data.model.StreamUsageMetrics
 import com.example.data.security.KeystoreSecurityHelper
+import com.example.domain.audio.AudioCatalogResponse
+import com.example.domain.audio.TtsVoiceItem
 import com.example.domain.collam.CollamJsonParser
 import com.example.domain.collam.CollamProposal
 import com.example.domain.collam.StudioImageItem
@@ -72,8 +74,10 @@ data class RonovaServerState(
     val perModelTelemetry: Map<String, RonovaUsageTelemetry> = emptyMap(),
     val lastActiveModelName: String = "",
     val messageToolEvents: Map<String, List<RonovaToolEvent>> = emptyMap(),
+    val messageTimelines: Map<String, List<RonovaTimelineEntry>> = emptyMap(),
     val messageCollamProposals: Map<String, CollamProposal> = emptyMap(),
     val messageCollamResults: Map<String, List<StudioImageItem>> = emptyMap(),
+    val messageWebImages: Map<String, List<WebImageResult>> = emptyMap(),
     val messageMozartProposals: Map<String, MozartProposal> = emptyMap(),
     val messageMozartTracks: Map<String, MozartTrackItem> = emptyMap(),
     val mozartLibraryTracks: List<MozartTrackItem> = emptyList(),
@@ -90,8 +94,15 @@ data class RonovaServerState(
     val workspaceSourcesById: Map<String, List<WorkspaceSourceItem>> = emptyMap(),
     val workspaceMapsById: Map<String, List<WorkspaceMapEntry>> = emptyMap(),
     val indexingStatus: IndexingStatusResponse? = null,
-    val pendingDeletes: List<PendingDeleteAction> = emptyList()
+    val pendingDeletes: List<PendingDeleteAction> = emptyList(),
+    val audioCatalog: AudioCatalogResponse? = null,
+    val activeVoiceId: String = "",
+    val activeSttModel: String = "",
+    val ttsSpeed: Float = AudioCatalogResponse.DEFAULT_TTS_SPEED
 ) {
+    fun resolveActiveVoiceItem(): TtsVoiceItem? {
+        return audioCatalog?.resolveActiveVoice(activeVoiceId.ifBlank { selection.tts })
+    }
     fun telemetryForModel(modelName: String): RonovaUsageTelemetry {
         val clean = modelName.trim()
         if (clean.isEmpty()) return usageTelemetry
@@ -111,6 +122,11 @@ data class RonovaServerState(
         return messageToolEvents[messageId].orEmpty()
     }
 
+    fun timelineForMessage(messageId: String): List<RonovaTimelineEntry> {
+        if (messageId.isBlank()) return emptyList()
+        return messageTimelines[messageId].orEmpty()
+    }
+
     fun collamProposalForMessage(messageId: String): CollamProposal? {
         if (messageId.isBlank()) return null
         return messageCollamProposals[messageId]
@@ -119,6 +135,11 @@ data class RonovaServerState(
     fun collamResultsForMessage(messageId: String): List<StudioImageItem> {
         if (messageId.isBlank()) return emptyList()
         return messageCollamResults[messageId].orEmpty()
+    }
+
+    fun webImagesForMessage(messageId: String): List<WebImageResult> {
+        if (messageId.isBlank()) return emptyList()
+        return messageWebImages[messageId].orEmpty()
     }
 
     fun metadataForWorkspace(workspaceId: String): WorkspaceMetadata? {
@@ -200,8 +221,10 @@ class RonovaServerStore(
         )
         val lastActiveModelName = prefs.getString(KEY_LAST_ACTIVE_MODEL, "") ?: ""
         val messageToolEvents = decodeMessageToolEvents(prefs.getString(KEY_MESSAGE_TOOL_EVENTS_JSON, null))
+        val messageTimelines = decodeMessageTimelines(prefs.getString(KEY_MESSAGE_TIMELINES_JSON, null))
         val messageCollamProposals = decodeMessageCollamProposals(prefs.getString(KEY_MESSAGE_COLLAM_PROPOSALS_JSON, null))
         val messageCollamResults = decodeMessageCollamResults(prefs.getString(KEY_MESSAGE_COLLAM_RESULTS_JSON, null))
+        val messageWebImages = decodeMessageWebImages(prefs.getString(KEY_MESSAGE_WEB_IMAGES_JSON, null))
         val messageMozartProposals = decodeMessageMozartProposals(prefs.getString(KEY_MESSAGE_MOZART_PROPOSALS_JSON, null))
         val messageMozartTracks = decodeMessageMozartTracks(prefs.getString(KEY_MESSAGE_MOZART_TRACKS_JSON, null))
         val mozartLibraryTracks = decodeMozartLibraryTracks(prefs.getString(KEY_MOZART_LIBRARY_TRACKS_JSON, null))
@@ -226,6 +249,19 @@ class RonovaServerStore(
         val workspaceSourcesById = decodeWorkspaceSourcesMap(prefs.getString(KEY_WORKSPACE_SOURCES_JSON, null))
         val workspaceMapsById = decodeWorkspaceMapsMap(prefs.getString(KEY_WORKSPACE_MAPS_JSON, null))
         val pendingDeletes = decodePendingDeletes(prefs.getString(KEY_PENDING_DELETES_JSON, null))
+        val audioCatalog = prefs.getString(KEY_AUDIO_CATALOG_JSON, null)?.let { AudioCatalogResponse.fromJsonString(it) }
+        val activeVoiceId = (prefs.getString(KEY_ACTIVE_VOICE_ID, null)
+            ?: audioCatalog?.activeVoiceId
+            ?: selection.tts.takeIf { !it.equals("Auto", ignoreCase = true) }
+            ?: "").trim()
+        val activeSttModel = (prefs.getString(KEY_ACTIVE_STT_MODEL, null)
+            ?: audioCatalog?.activeSttModel
+            ?: selection.stt.takeIf { !it.equals("Auto", ignoreCase = true) }
+            ?: "").trim()
+        val ttsSpeed = prefs.getFloat(
+            KEY_TTS_SPEED,
+            audioCatalog?.ttsSpeed ?: AudioCatalogResponse.DEFAULT_TTS_SPEED
+        ).coerceIn(AudioCatalogResponse.MIN_TTS_SPEED, AudioCatalogResponse.MAX_TTS_SPEED)
         return RonovaServerState(
             serverBaseUrl = baseUrl,
             isConnected = isConnected,
@@ -249,8 +285,10 @@ class RonovaServerStore(
             perModelTelemetry = perModelTelemetry,
             lastActiveModelName = lastActiveModelName,
             messageToolEvents = messageToolEvents,
+            messageTimelines = messageTimelines,
             messageCollamProposals = messageCollamProposals,
             messageCollamResults = messageCollamResults,
+            messageWebImages = messageWebImages,
             messageMozartProposals = messageMozartProposals,
             messageMozartTracks = messageMozartTracks,
             mozartLibraryTracks = mozartLibraryTracks,
@@ -265,7 +303,11 @@ class RonovaServerStore(
             workspaceMetadataById = workspaceMetadataById,
             workspaceSourcesById = workspaceSourcesById,
             workspaceMapsById = workspaceMapsById,
-            pendingDeletes = pendingDeletes
+            pendingDeletes = pendingDeletes,
+            audioCatalog = audioCatalog,
+            activeVoiceId = activeVoiceId,
+            activeSttModel = activeSttModel,
+            ttsSpeed = ttsSpeed
         )
     }
 
@@ -464,6 +506,26 @@ class RonovaServerStore(
         return _state.value.toolEventsForMessage(messageId)
     }
 
+    fun saveMessageTimeline(messageId: String, entries: List<RonovaTimelineEntry>) {
+        if (messageId.isBlank() || entries.isEmpty()) return
+        val updated = LinkedHashMap<String, List<RonovaTimelineEntry>>(_state.value.messageTimelines)
+        updated.remove(messageId)
+        updated[messageId] = entries
+        while (updated.size > MAX_PERSISTED_TOOL_EVENT_MESSAGES) {
+            val oldestKey = updated.keys.firstOrNull() ?: break
+            updated.remove(oldestKey)
+        }
+        val snapshot = updated.toMap()
+        prefs.edit()
+            .putString(KEY_MESSAGE_TIMELINES_JSON, encodeMessageTimelines(snapshot))
+            .apply()
+        _state.value = _state.value.copy(messageTimelines = snapshot)
+    }
+
+    fun timelineForMessage(messageId: String): List<RonovaTimelineEntry> {
+        return _state.value.timelineForMessage(messageId)
+    }
+
     fun saveMessageCollamProposal(messageId: String, proposal: CollamProposal) {
         if (messageId.isBlank()) return
         val updated = LinkedHashMap<String, CollamProposal>(_state.value.messageCollamProposals)
@@ -511,6 +573,24 @@ class RonovaServerStore(
             .putString(KEY_MESSAGE_COLLAM_RESULTS_JSON, encodeMessageCollamResults(updated))
             .apply()
         _state.value = _state.value.copy(messageCollamResults = updated)
+    }
+
+    fun saveMessageWebImages(messageId: String, images: List<WebImageResult>) {
+        if (messageId.isBlank() || images.isEmpty()) return
+        val updated = LinkedHashMap<String, List<WebImageResult>>(_state.value.messageWebImages)
+        val merged = (updated[messageId].orEmpty() + images)
+            .distinctBy { "${it.effectiveFullImageUrl}|${it.sourceUrl}" }
+        updated.remove(messageId)
+        updated[messageId] = merged
+        while (updated.size > MAX_PERSISTED_TOOL_EVENT_MESSAGES) {
+            val oldestKey = updated.keys.firstOrNull() ?: break
+            updated.remove(oldestKey)
+        }
+        val snapshot = updated.toMap()
+        prefs.edit()
+            .putString(KEY_MESSAGE_WEB_IMAGES_JSON, encodeMessageWebImages(snapshot))
+            .apply()
+        _state.value = _state.value.copy(messageWebImages = snapshot)
     }
 
     fun saveMessageMozartProposal(messageId: String, proposal: MozartProposal) {
@@ -992,6 +1072,88 @@ class RonovaServerStore(
         _state.value = _state.value.copy(selection = selection)
     }
 
+    fun saveAudioCatalog(catalog: AudioCatalogResponse) {
+        val current = _state.value
+        val resolvedVoiceId = current.activeVoiceId.takeIf { existing ->
+            existing.isNotBlank() && catalog.ttsVoices.any { it.id.equals(existing, ignoreCase = true) }
+        } ?: catalog.activeVoiceId.ifBlank { catalog.ttsVoices.firstOrNull()?.id.orEmpty() }
+        val resolvedSttModel = current.activeSttModel.takeIf { existing ->
+            existing.isNotBlank() && (catalog.sttModels.isEmpty() || catalog.sttModels.any { it.id.equals(existing, ignoreCase = true) })
+        } ?: catalog.activeSttModel.ifBlank { catalog.sttModels.firstOrNull()?.id.orEmpty() }
+        val resolvedSpeed = if (prefs.contains(KEY_TTS_SPEED)) {
+            current.ttsSpeed
+        } else {
+            catalog.ttsSpeed
+        }.coerceIn(AudioCatalogResponse.MIN_TTS_SPEED, AudioCatalogResponse.MAX_TTS_SPEED)
+
+        val normalizedCatalog = catalog.copy(
+            activeVoiceId = resolvedVoiceId,
+            activeSttModel = resolvedSttModel,
+            ttsSpeed = resolvedSpeed
+        )
+        prefs.edit()
+            .putString(KEY_AUDIO_CATALOG_JSON, normalizedCatalog.toJsonObject().toString())
+            .putString(KEY_ACTIVE_VOICE_ID, resolvedVoiceId)
+            .putString(KEY_ACTIVE_STT_MODEL, resolvedSttModel)
+            .putFloat(KEY_TTS_SPEED, resolvedSpeed)
+            .apply()
+
+        _state.value = current.copy(
+            audioCatalog = normalizedCatalog,
+            activeVoiceId = resolvedVoiceId,
+            activeSttModel = resolvedSttModel,
+            ttsSpeed = resolvedSpeed
+        )
+    }
+
+    fun saveActiveVoice(voiceId: String) {
+        val cleanId = voiceId.trim()
+        val updatedCatalog = _state.value.audioCatalog?.copy(activeVoiceId = cleanId)
+        val editor = prefs.edit()
+            .putString(KEY_ACTIVE_VOICE_ID, cleanId)
+            .putString(KEY_SEL_TTS, cleanId.ifBlank { RonovaUserSelection.AUTO })
+        if (updatedCatalog != null) {
+            editor.putString(KEY_AUDIO_CATALOG_JSON, updatedCatalog.toJsonObject().toString())
+        }
+        editor.apply()
+        _state.value = _state.value.copy(
+            activeVoiceId = cleanId,
+            audioCatalog = updatedCatalog,
+            selection = _state.value.selection.copy(tts = cleanId.ifBlank { RonovaUserSelection.AUTO })
+        )
+    }
+
+    fun saveActiveSttModel(sttModelId: String) {
+        val cleanId = sttModelId.trim()
+        val updatedCatalog = _state.value.audioCatalog?.copy(activeSttModel = cleanId)
+        val editor = prefs.edit()
+            .putString(KEY_ACTIVE_STT_MODEL, cleanId)
+            .putString(KEY_SEL_STT, cleanId.ifBlank { RonovaUserSelection.AUTO })
+        if (updatedCatalog != null) {
+            editor.putString(KEY_AUDIO_CATALOG_JSON, updatedCatalog.toJsonObject().toString())
+        }
+        editor.apply()
+        _state.value = _state.value.copy(
+            activeSttModel = cleanId,
+            audioCatalog = updatedCatalog,
+            selection = _state.value.selection.copy(stt = cleanId.ifBlank { RonovaUserSelection.AUTO })
+        )
+    }
+
+    fun saveTtsSpeed(speed: Float) {
+        val clamped = speed.coerceIn(AudioCatalogResponse.MIN_TTS_SPEED, AudioCatalogResponse.MAX_TTS_SPEED)
+        val updatedCatalog = _state.value.audioCatalog?.copy(ttsSpeed = clamped)
+        val editor = prefs.edit().putFloat(KEY_TTS_SPEED, clamped)
+        if (updatedCatalog != null) {
+            editor.putString(KEY_AUDIO_CATALOG_JSON, updatedCatalog.toJsonObject().toString())
+        }
+        editor.apply()
+        _state.value = _state.value.copy(
+            ttsSpeed = clamped,
+            audioCatalog = updatedCatalog
+        )
+    }
+
     fun isRonovaServerProfile(profile: EndpointProfile?): Boolean {
         if (profile == null) return false
         if (profile.id == _state.value.endpointProfileId ||
@@ -1264,6 +1426,39 @@ class RonovaServerStore(
         }.getOrDefault(emptyMap())
     }
 
+    private fun encodeMessageTimelines(map: Map<String, List<RonovaTimelineEntry>>): String {
+        return JSONObject().apply {
+            map.forEach { (messageId, entries) ->
+                val arr = JSONArray()
+                entries.forEach { arr.put(it.toJsonObject()) }
+                put(messageId, arr)
+            }
+        }.toString()
+    }
+
+    private fun decodeMessageTimelines(jsonString: String?): Map<String, List<RonovaTimelineEntry>> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            val map = LinkedHashMap<String, List<RonovaTimelineEntry>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val messageId = keys.next()
+                val arr = root.optJSONArray(messageId) ?: continue
+                val entries = buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        RonovaTimelineEntry.fromJsonObject(obj)?.let { add(it) }
+                    }
+                }
+                if (messageId.isNotBlank() && entries.isNotEmpty()) {
+                    map[messageId] = entries
+                }
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
     private fun encodeMessageCollamProposals(map: Map<String, CollamProposal>): String {
         return JSONObject().apply {
             map.forEach { (messageId, proposal) ->
@@ -1341,6 +1536,34 @@ class RonovaServerStore(
                 val obj = root.optJSONObject(messageId) ?: continue
                 MozartJsonParser.parseProposalObject(obj)?.let { proposal ->
                     if (messageId.isNotBlank()) map[messageId] = proposal
+                }
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeMessageWebImages(map: Map<String, List<WebImageResult>>): String {
+        return JSONObject().apply {
+            map.forEach { (messageId, images) ->
+                val arr = JSONArray()
+                images.forEach { arr.put(it.toJsonObject()) }
+                put(messageId, arr)
+            }
+        }.toString()
+    }
+
+    private fun decodeMessageWebImages(jsonString: String?): Map<String, List<WebImageResult>> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            val map = LinkedHashMap<String, List<WebImageResult>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val messageId = keys.next()
+                val arr = root.optJSONArray(messageId) ?: continue
+                val items = WebImagesParser.parseJsonArray(arr)
+                if (messageId.isNotBlank() && items.isNotEmpty()) {
+                    map[messageId] = items
                 }
             }
             map.toMap()
@@ -1537,8 +1760,10 @@ class RonovaServerStore(
         private const val KEY_PER_MODEL_TELEMETRY_JSON = "per_model_telemetry_json"
         private const val KEY_LAST_ACTIVE_MODEL = "last_active_model_name"
         private const val KEY_MESSAGE_TOOL_EVENTS_JSON = "message_tool_events_json"
+        private const val KEY_MESSAGE_TIMELINES_JSON = "message_process_timelines_json"
         private const val KEY_MESSAGE_COLLAM_PROPOSALS_JSON = "message_collam_proposals_json"
         private const val KEY_MESSAGE_COLLAM_RESULTS_JSON = "message_collam_results_json"
+        private const val KEY_MESSAGE_WEB_IMAGES_JSON = "message_web_images_json"
         private const val KEY_MESSAGE_MOZART_PROPOSALS_JSON = "message_mozart_proposals_json"
         private const val KEY_MESSAGE_MOZART_TRACKS_JSON = "message_mozart_tracks_json"
         private const val KEY_MOZART_LIBRARY_TRACKS_JSON = "mozart_library_tracks_json"
@@ -1562,6 +1787,10 @@ class RonovaServerStore(
         private const val KEY_WORKSPACE_SOURCES_JSON = "workspace_sources_json"
         private const val KEY_WORKSPACE_MAPS_JSON = "workspace_maps_json"
         private const val KEY_PENDING_DELETES_JSON = "pending_deletes_json"
+        private const val KEY_AUDIO_CATALOG_JSON = "audio_catalog_json"
+        private const val KEY_ACTIVE_VOICE_ID = "active_voice_id"
+        private const val KEY_ACTIVE_STT_MODEL = "active_stt_model"
+        private const val KEY_TTS_SPEED = "tts_speed"
 
         @Volatile
         private var instance: RonovaServerStore? = null

@@ -414,9 +414,17 @@ class GeminiAdapter(
                     inlineData.put("data", att.base64Data)
                     inlinePart.put("inlineData", inlineData)
                     partsArray.put(inlinePart)
-                } else if (!att.extractedText.isNullOrEmpty()) {
+                } else if (com.example.domain.ronova.RonovaContextWindowBuilder.shouldInlineTextAttachment(att) ||
+                    (!att.isImage && !att.extractedText.isNullOrEmpty())
+                ) {
                     val textPart = JSONObject()
-                    textPart.put("text", "[Attachment: ${att.name}]\n${att.extractedText}")
+                    textPart.put(
+                        "text",
+                        com.example.domain.ronova.RonovaContextWindowBuilder.formatAttachedFileBlock(
+                            att.name,
+                            att.extractedText.orEmpty()
+                        )
+                    )
                     partsArray.put(textPart)
                 }
             }

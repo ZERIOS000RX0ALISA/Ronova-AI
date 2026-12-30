@@ -72,6 +72,7 @@ import com.example.ui.screens.addmodel.AddModelViewModel
 import com.example.ui.screens.addmodel.ConnectionType
 import com.example.ui.screens.chat.ChatScreen
 import com.example.ui.screens.chat.ChatViewModel
+import com.example.ui.screens.chat.RonovaSessionModelState
 import com.example.ui.screens.home.HomeViewModel
 import com.example.ui.screens.settings.SettingsScreen
 import com.example.ui.screens.settings.UsageAndContextScreen
@@ -83,11 +84,41 @@ import com.example.ui.theme.PaleSilverIvory
 import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaTheme
 import com.example.ui.theme.SmokedCrimsonSlate
+import android.app.Activity
 import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import com.example.agent.RonovaAgentManager
 import com.example.domain.collam.StudioImageCategory
+import com.example.domain.audio.AndroidTtsAudioPlaybackController
+import com.example.domain.audio.AndroidVoiceRecorderController
+import com.example.domain.audio.AudioApiClient
+import com.example.domain.roliva.AndroidRoLiVaAudioHardware
+import com.example.domain.roliva.AndroidRoLiVaAudioRoutingController
+import com.example.domain.roliva.RoLiVaSessionConfig
+import com.example.domain.roliva.RoLiVaSessionManager
+import com.example.ui.agent.AgentScreen
+import com.example.ui.roliva.RoLiVaLiveScreen
+import com.example.ui.screens.settings.PermissionsDiagnosticsScreen
+import com.example.ui.screens.settings.VoiceAudioSettingsScreen
 import com.example.ui.workspaces.WorkspaceDetailScreen
 import com.example.ui.workspaces.WorkspaceEditorDialog
 import com.example.ui.workspaces.WorkspacesScreen
+import com.example.domain.agent.AgentPermissionsHelper
+import com.example.domain.overlay.FloatingOverlayPreferencesStore
+import com.example.domain.overlay.FloatingScheduledAlarmScheduler
+import com.example.domain.rotevia.RoTeViaApiClient
+import com.example.domain.rotevia.RoTeViaLocalStore
+import com.example.domain.rotevia.ShizukuBridge
+import com.example.domain.rotevia.WaitingApprovalPayload
+import com.example.domain.uitools.ClientUiToolsPreferencesStore
+import com.example.domain.uitools.UiToolComponent
+import com.example.localization.LocalAppStrings
+import com.example.localization.RonovaLocalization
+import com.example.overlay.RonovaFloatingOverlayService
+import com.example.rotevia.RoTeViaScheduler
+import com.example.ui.rotevia.RoTeViaAuditLogScreen
+import com.example.ui.rotevia.RoTeViaWriteApprovalCard
+import com.example.ui.rotevia.RonovaSettingsScreen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -101,13 +132,21 @@ sealed class Screen {
         val initialConnectionType: ConnectionType? = null,
         val returnToSettings: Boolean = false
     ) : Screen()
-    data class Chat(val conversationId: String) : Screen()
+    data class Chat(
+        val conversationId: String,
+        val isStudioScope: Boolean = false
+    ) : Screen()
     data class Settings(val returnToConversationId: String) : Screen()
+    data class VoiceAudioSettings(val returnToConversationId: String) : Screen()
+    data class PermissionsDiagnostics(val returnToConversationId: String) : Screen()
+    data class RonovaSettings(val returnToConversationId: String) : Screen()
+    data class RoTeViaAuditLog(val returnToConversationId: String) : Screen()
     data class UsageAndContext(val returnToConversationId: String) : Screen()
     data class Studio(
         val returnToConversationId: String,
         val isLibraryMode: Boolean = false
     ) : Screen()
+    data class Agent(val returnToConversationId: String) : Screen()
     data class Workspaces(val returnToConversationId: String) : Screen()
     data class WorkspaceDetail(
         val workspaceId: String,
@@ -148,20 +187,17 @@ class MainActivity : ComponentActivity() {
             val settings by settingsRepository.settings.collectAsState(initial = AppSettings())
             val configuration = LocalConfiguration.current
             val appLanguage = AppLanguage.fromCode(settings.language)
-            val layoutDirection = when (appLanguage) {
-                AppLanguage.ARABIC -> LayoutDirection.Rtl
-                AppLanguage.ENGLISH -> LayoutDirection.Ltr
-                AppLanguage.SYSTEM -> {
-                    val sysLocale = configuration.locales.get(0) ?: java.util.Locale.getDefault()
-                    if (TextUtilsCompat.getLayoutDirectionFromLocale(sysLocale) == ViewCompat.LAYOUT_DIRECTION_RTL) {
-                        LayoutDirection.Rtl
-                    } else {
-                        LayoutDirection.Ltr
-                    }
-                }
+            val sysLocale = configuration.locales.get(0) ?: java.util.Locale.getDefault()
+            val layoutDirection = RonovaLocalization.resolveLayoutDirection(appLanguage, sysLocale)
+            val appStrings = remember(appLanguage, sysLocale) {
+                RonovaLocalization.setActiveLanguage(appLanguage)
+                RonovaLocalization.stringsFor(appLanguage, sysLocale)
             }
 
-            CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+            CompositionLocalProvider(
+                LocalLayoutDirection provides layoutDirection,
+                LocalAppStrings provides appStrings
+            ) {
                 RonovaTheme(darkTheme = true) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
@@ -176,7 +212,8 @@ class MainActivity : ComponentActivity() {
                             ronovaServerStore = ronovaServerStore,
                             generationManager = generationManager,
                             collamExecutionManager = collamExecutionManager,
-                            collamImageLoader = collamImageLoader
+                            collamImageLoader = collamImageLoader,
+                            sessionModelState = RonovaSessionModelState.shared
                         )
                     }
                 }
@@ -197,9 +234,12 @@ fun RonovaAppNavigation(
     collamExecutionManager: CollamExecutionManager? = null,
     collamImageLoader: coil.ImageLoader? = null,
     mozartExecutionManager: MozartExecutionManager? = null,
-    mozartAudioController: MozartAudioController? = null
+    mozartAudioController: MozartAudioController? = null,
+    sessionModelState: RonovaSessionModelState = remember { RonovaSessionModelState() }
 ) {
-    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val context = LocalContext.current
+    val hostActivity = context as? Activity
+    val appContext = context.applicationContext
     val resolvedCollamManager = remember(collamExecutionManager) {
         collamExecutionManager ?: CollamExecutionManager.getInstance(appContext)
     }
@@ -244,8 +284,77 @@ fun RonovaAppNavigation(
     val generationState by generationManager.state.collectAsState()
     val ronovaServerClient = remember { RonovaServerClient() }
     val workspaceApiClient = remember { WorkspaceApiClient() }
+    val audioApiClient = remember { AudioApiClient() }
+    val ttsPlaybackController = remember(appContext) { AndroidTtsAudioPlaybackController(appContext) }
+    val sttRecorderController = remember { AndroidVoiceRecorderController() }
+    val rolivaSessionManager = remember(appContext) {
+        RoLiVaSessionManager(
+            hardware = AndroidRoLiVaAudioHardware(appContext),
+            routingController = AndroidRoLiVaAudioRoutingController(appContext)
+        )
+    }
+    val rolivaState by rolivaSessionManager.uiState.collectAsState()
+    val ronovaAgentManager = remember(appContext, ronovaServerStore) {
+        RonovaAgentManager.getInstance(appContext, ronovaServerStore)
+    }
+    val agentState by ronovaAgentManager.uiState.collectAsState()
+    val roteviaStore = remember(appContext) { RoTeViaLocalStore.getInstance(appContext) }
+    val roteviaApiClient = remember { RoTeViaApiClient() }
+    val shizukuBridge = remember(appContext) { ShizukuBridge.getInstance(appContext) }
+    val floatingOverlayStore = remember(appContext) { FloatingOverlayPreferencesStore.getInstance(appContext) }
+    val clientUiToolsStore = remember(appContext) { ClientUiToolsPreferencesStore.getInstance(appContext) }
+    val roteviaSettings by roteviaStore.settings.collectAsState()
+    val roteviaSchedules by roteviaStore.schedules.collectAsState()
+    val roteviaLocalAudit by roteviaStore.localAuditLog.collectAsState()
+    val shizukuStatus by shizukuBridge.status.collectAsState()
+    val floatingOverlaySettings by floatingOverlayStore.settings.collectAsState()
+    val clientUiToolsConfig by clientUiToolsStore.config.collectAsState()
+    val pendingScheduleApproval by RoTeViaScheduler.pendingApprovalNote.collectAsState()
     val coroutineScope = rememberCoroutineScope()
     var navigationStartTime by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(appContext) {
+        FloatingScheduledAlarmScheduler.rescheduleAllEnabled(appContext)
+        if (floatingOverlayStore.settings.value.overlayEnabled &&
+            AgentPermissionsHelper.isOverlayPermissionGranted(appContext)
+        ) {
+            RonovaFloatingOverlayService.start(appContext)
+        }
+    }
+
+    DisposableEffect(ttsPlaybackController, sttRecorderController, rolivaSessionManager, shizukuBridge) {
+        shizukuBridge.startListening()
+        onDispose {
+            shizukuBridge.stopListening()
+            ttsPlaybackController.release()
+            sttRecorderController.release()
+            rolivaSessionManager.finishExit()
+        }
+    }
+
+    fun launchRoLiVaSession(chatId: String?, workspaceId: String?) {
+        val server = ronovaServerStore.state.value
+        val activeVoice = server.resolveActiveVoiceItem()
+        val voiceId = activeVoice?.id
+            ?: server.activeVoiceId.ifBlank {
+                server.selection.tts.takeIf { !it.equals("Auto", ignoreCase = true) }.orEmpty()
+            }.ifBlank { "sarzex" }
+        val speakerName = activeVoice?.personality ?: voiceId.replaceFirstChar { it.uppercaseChar() }
+        val speakerTier = activeVoice?.tier?.badgeLabel ?: "Fast • Live"
+        ttsPlaybackController.stop()
+        rolivaSessionManager.startSession(
+            RoLiVaSessionConfig(
+                baseUrl = server.serverBaseUrl,
+                voiceId = voiceId,
+                speakerDisplayName = speakerName,
+                speakerTierLabel = speakerTier,
+                chatId = chatId,
+                workspaceId = workspaceId,
+                username = server.username,
+                pin = server.pin
+            )
+        )
+    }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, resolvedMozartManager, ownedMozartAudioController, ronovaServerStore) {
@@ -271,6 +380,28 @@ fun RonovaAppNavigation(
                 ronovaServerStore.saveSafetyStatus(safetyStatus)
             }
             resolvedMozartManager.refreshEngineStatus(ronovaServerStore)
+            audioApiClient.fetchCatalog(
+                baseUrl = ronovaServerState.serverBaseUrl,
+                username = ronovaServerState.username,
+                pin = ronovaServerState.pin
+            ).onSuccess { catalog ->
+                ronovaServerStore.saveAudioCatalog(catalog)
+            }
+            roteviaApiClient.fetchSettings(
+                baseUrl = ronovaServerState.serverBaseUrl,
+                username = ronovaServerState.username,
+                pin = ronovaServerState.pin,
+                fallback = roteviaStore.settings.value
+            ).onSuccess { remoteSettings ->
+                roteviaStore.updateSettings(remoteSettings)
+            }
+            RoTeViaScheduler.syncAndPollSchedules(
+                context = appContext,
+                baseUrl = ronovaServerState.serverBaseUrl,
+                username = ronovaServerState.username,
+                pin = ronovaServerState.pin,
+                apiClient = roteviaApiClient
+            )
         }
     }
 
@@ -280,8 +411,13 @@ fun RonovaAppNavigation(
             is Screen.AddModel -> "AddModel"
             is Screen.Chat -> "Chat(${target.conversationId})"
             is Screen.Settings -> "Settings"
+            is Screen.VoiceAudioSettings -> "VoiceAudioSettings"
+            is Screen.PermissionsDiagnostics -> "PermissionsDiagnostics"
+            is Screen.RonovaSettings -> "RonovaSettings"
+            is Screen.RoTeViaAuditLog -> "RoTeViaAuditLog"
             is Screen.UsageAndContext -> "UsageAndContext"
             is Screen.Studio -> if (target.isLibraryMode) "Library" else "Studio"
+            is Screen.Agent -> "Agent"
             is Screen.Workspaces -> "Workspaces"
             is Screen.WorkspaceDetail -> "WorkspaceDetail(${target.workspaceId})"
         }
@@ -315,8 +451,9 @@ fun RonovaAppNavigation(
         val defaultWs = workspaceRepository.ensureDefaultWorkspace()
         val profiles = endpointRepository.allProfiles.first()
         val activeMap = endpointRepository.activeCategoryProfiles.first()
-        val defaultProfile = profiles.firstOrNull { it.id == activeMap[ProfileCategory.ASTRA] }
-            ?: profiles.firstOrNull { it.id == activeMap[ProfileCategory.FLASH] }
+        val defaultProfile = profiles.firstOrNull { it.id == activeMap[ProfileCategory.FLASH] }
+            ?: profiles.firstOrNull { it.category.equals(ProfileCategory.FLASH, ignoreCase = true) }
+            ?: profiles.firstOrNull { it.id == activeMap[ProfileCategory.ASTRA] }
             ?: profiles.firstOrNull()
         val starter = conversationRepository.getOrCreateEmptyConversation(
             workspaceId = defaultWs.id,
@@ -352,8 +489,13 @@ fun RonovaAppNavigation(
             is Screen.AddModel -> "AddModel"
             is Screen.Chat -> "Chat(${active.conversationId})"
             is Screen.Settings -> "Settings"
+            is Screen.VoiceAudioSettings -> "VoiceAudioSettings"
+            is Screen.PermissionsDiagnostics -> "PermissionsDiagnostics"
+            is Screen.RonovaSettings -> "RonovaSettings"
+            is Screen.RoTeViaAuditLog -> "RoTeViaAuditLog"
             is Screen.UsageAndContext -> "UsageAndContext"
             is Screen.Studio -> if (active.isLibraryMode) "Library" else "Studio"
+            is Screen.Agent -> "Agent"
             is Screen.Workspaces -> "Workspaces"
             is Screen.WorkspaceDetail -> "WorkspaceDetail(${active.workspaceId})"
         }
@@ -471,11 +613,12 @@ fun RonovaAppNavigation(
         return
     }
 
-    AnimatedContent(
-        targetState = activeScreen,
-        transitionSpec = { fadeIn() togetherWith fadeOut() },
-        label = "screen_navigation"
-    ) { screen ->
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = activeScreen,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "screen_navigation"
+        ) { screen ->
         when (screen) {
             is Screen.Onboarding -> {
                 OnboardingScreen(
@@ -684,8 +827,163 @@ fun RonovaAppNavigation(
                     onSyncMozartStatus = {
                         resolvedMozartManager.refreshEngineStatus(ronovaServerStore)
                     },
+                    onOpenVoiceAudioSettings = {
+                        navigateTo(Screen.VoiceAudioSettings(returnToConversationId = screen.returnToConversationId))
+                    },
+                    onOpenPermissionsDiagnostics = {
+                        navigateTo(Screen.PermissionsDiagnostics(returnToConversationId = screen.returnToConversationId))
+                    },
+                    onOpenRonovaSettings = {
+                        navigateTo(Screen.RonovaSettings(returnToConversationId = screen.returnToConversationId))
+                    },
+                    onOpenRoTeViaAuditLog = {
+                        navigateTo(Screen.RoTeViaAuditLog(returnToConversationId = screen.returnToConversationId))
+                    },
+                    floatingOverlaySettings = floatingOverlaySettings,
+                    onToggleFloatingOverlay = { enabled ->
+                        if (enabled) {
+                            if (AgentPermissionsHelper.isOverlayPermissionGranted(appContext)) {
+                                floatingOverlayStore.setOverlayEnabled(true)
+                                RonovaFloatingOverlayService.start(appContext)
+                            } else {
+                                Toast.makeText(
+                                    appContext,
+                                    "Allow Display Over Other Apps first.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                AgentPermissionsHelper.openOverlaySettings(appContext)
+                            }
+                        } else {
+                            floatingOverlayStore.setOverlayEnabled(false)
+                            RonovaFloatingOverlayService.stop(appContext)
+                        }
+                    },
+                    onSelectFloatingMode = { mode ->
+                        floatingOverlayStore.setFloatingMode(mode)
+                    },
+                    onSelectQuickChatModel = { model ->
+                        floatingOverlayStore.setQuickChatModel(model)
+                    },
+                    onSelectQuickChatThinking = { level ->
+                        floatingOverlayStore.setQuickChatThinkingLevel(level)
+                    },
+                    clientUiToolsConfig = clientUiToolsConfig,
+                    onToggleUiTool = { component, enabled ->
+                        clientUiToolsStore.setComponentEnabled(component, enabled)
+                    },
                     onBack = {
                         navigateTo(Screen.Chat(screen.returnToConversationId))
+                    }
+                )
+            }
+
+            is Screen.VoiceAudioSettings -> {
+                VoiceAudioSettingsScreen(
+                    serverState = ronovaServerState,
+                    audioApiClient = audioApiClient,
+                    playbackController = ttsPlaybackController,
+                    recorderController = sttRecorderController,
+                    onCatalogLoaded = { loaded -> ronovaServerStore.saveAudioCatalog(loaded) },
+                    onSelectVoice = { voiceId -> ronovaServerStore.saveActiveVoice(voiceId) },
+                    onSelectSttModel = { sttId -> ronovaServerStore.saveActiveSttModel(sttId) },
+                    onChangeTtsSpeed = { speed -> ronovaServerStore.saveTtsSpeed(speed) },
+                    onBack = {
+                        navigateTo(Screen.Settings(screen.returnToConversationId))
+                    }
+                )
+            }
+
+            is Screen.PermissionsDiagnostics -> {
+                PermissionsDiagnosticsScreen(
+                    onBack = {
+                        navigateTo(Screen.Settings(screen.returnToConversationId))
+                    }
+                )
+            }
+
+            is Screen.RonovaSettings -> {
+                val installedApps = remember(appContext) {
+                    AgentPermissionsHelper.collectInstalledLauncherApps(appContext)
+                }
+                RonovaSettingsScreen(
+                    initialSettings = roteviaSettings,
+                    serverBaseUrl = ronovaServerState.serverBaseUrl,
+                    shizukuStatus = shizukuStatus,
+                    installedApps = installedApps,
+                    schedules = roteviaSchedules,
+                    hasStoredAutoUnlockPin = roteviaStore.pinVault.hasStoredPin(),
+                    onSyncSettings = {
+                        shizukuBridge.refreshStatus()
+                        roteviaApiClient.fetchSettings(
+                            baseUrl = ronovaServerState.serverBaseUrl,
+                            username = ronovaServerState.username,
+                            pin = ronovaServerState.pin,
+                            fallback = roteviaStore.settings.value
+                        ).onSuccess { roteviaStore.updateSettings(it) }
+                    },
+                    onSaveSettings = { updated ->
+                        roteviaStore.updateSettings(updated)
+                        roteviaApiClient.saveSettings(
+                            baseUrl = ronovaServerState.serverBaseUrl,
+                            settings = updated,
+                            username = ronovaServerState.username,
+                            pin = ronovaServerState.pin
+                        ).onSuccess { roteviaStore.updateSettings(it) }
+                    },
+                    onRequestShizukuPermission = { shizukuBridge.requestPermission() },
+                    onSaveAutoUnlockPin = { pin -> roteviaStore.pinVault.savePin(pin) },
+                    onClearAutoUnlockPin = { roteviaStore.pinVault.clearPin() },
+                    onCreateSchedule = { rawNote, preApproved, target ->
+                        roteviaApiClient.createSchedule(
+                            baseUrl = ronovaServerState.serverBaseUrl,
+                            rawNote = rawNote,
+                            preApproved = preApproved,
+                            executionTarget = target,
+                            username = ronovaServerState.username,
+                            pin = ronovaServerState.pin
+                        ).onSuccess { created ->
+                            roteviaStore.upsertSchedule(created)
+                            if (created.executionTarget == "device") {
+                                RoTeViaScheduler.scheduleDeviceNote(appContext, created)
+                            }
+                        }
+                    },
+                    onDeleteSchedule = { id ->
+                        RoTeViaScheduler.cancelScheduledNote(appContext, id)
+                        roteviaStore.removeSchedule(id)
+                        roteviaApiClient.deleteSchedule(
+                            baseUrl = ronovaServerState.serverBaseUrl,
+                            scheduleId = id,
+                            username = ronovaServerState.username,
+                            pin = ronovaServerState.pin
+                        )
+                    },
+                    onTriggerKillSwitch = {
+                        ronovaAgentManager.stopFromUser("settings_kill_switch")
+                    },
+                    onOpenAuditLog = {
+                        navigateTo(Screen.RoTeViaAuditLog(returnToConversationId = screen.returnToConversationId))
+                    },
+                    onBack = {
+                        navigateTo(Screen.Settings(screen.returnToConversationId))
+                    }
+                )
+            }
+
+            is Screen.RoTeViaAuditLog -> {
+                RoTeViaAuditLogScreen(
+                    initialEntries = roteviaLocalAudit,
+                    onFetchAudit = {
+                        roteviaApiClient.fetchAuditLog(
+                            baseUrl = ronovaServerState.serverBaseUrl,
+                            username = ronovaServerState.username,
+                            pin = ronovaServerState.pin
+                        ).map { remote ->
+                            (remote + roteviaLocalAudit).distinctBy { it.id }
+                        }
+                    },
+                    onBack = {
+                        navigateTo(Screen.Settings(screen.returnToConversationId))
                     }
                 )
             }
@@ -705,20 +1003,65 @@ fun RonovaAppNavigation(
             }
 
             is Screen.Studio -> {
+                val strings = com.example.localization.LocalAppStrings.current
                 StudioScreen(
                     ronovaServerStore = ronovaServerStore,
                     collamExecutionManager = resolvedCollamManager,
                     imageLoader = resolvedCollamImageLoader,
                     returnToConversationId = screen.returnToConversationId,
-                    titleOverride = if (screen.isLibraryMode) "Library" else "Studio",
+                    titleOverride = if (screen.isLibraryMode) strings.library else strings.studioTitle,
                     initialCategory = StudioImageCategory.ALL,
                     mozartExecutionManager = resolvedMozartManager,
                     mozartAudioController = resolvedMozartAudioController,
                     mozartClient = mozartClient,
                     onEditQueuedForChat = {
-                        navigateTo(Screen.Chat(screen.returnToConversationId))
+                        navigateTo(Screen.Chat(screen.returnToConversationId, isStudioScope = !screen.isLibraryMode))
                     },
                     onBack = {
+                        navigateTo(Screen.Chat(screen.returnToConversationId))
+                    },
+                    onOpenStudioCreate = if (!screen.isLibraryMode) {
+                        {
+                            val studioWs = homeState.workspaces.firstOrNull {
+                                it.name.equals("Studio", ignoreCase = true)
+                            }
+                            if (studioWs != null) {
+                                homeViewModel.createNewChatInWorkspace(studioWs.id) { newConv ->
+                                    navigateTo(Screen.Chat(newConv.id, isStudioScope = true))
+                                }
+                            } else {
+                                homeViewModel.createNewChat { newConv ->
+                                    navigateTo(Screen.Chat(newConv.id, isStudioScope = true))
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                )
+            }
+
+            is Screen.Agent -> {
+                AgentScreen(
+                    uiState = agentState,
+                    serverState = ronovaServerState,
+                    onGoalChange = { ronovaAgentManager.updateGoal(it) },
+                    onSafetyModeChange = { ronovaAgentManager.setSafetyMode(it) },
+                    onStartTask = {
+                        ronovaAgentManager.startTask(
+                            onMinimizeApp = {
+                                runCatching { hostActivity?.moveTaskToBack(true) }
+                            }
+                        )
+                    },
+                    onStopTask = { ronovaAgentManager.stopFromUser("user_stopped") },
+                    onApprovePending = { ronovaAgentManager.approvePendingAction() },
+                    onDenyPending = { ronovaAgentManager.denyAndStop() },
+                    onDismissError = { ronovaAgentManager.clearError() },
+                    onOpenPermissions = {
+                        navigateTo(Screen.PermissionsDiagnostics(returnToConversationId = screen.returnToConversationId))
+                    },
+                    onOpenChat = {
                         navigateTo(Screen.Chat(screen.returnToConversationId))
                     }
                 )
@@ -776,6 +1119,7 @@ fun RonovaAppNavigation(
                         pinnedConversationIds = ronovaServerState.pinnedConversationIds,
                         sources = homeState.workspaceSourcesById[targetWorkspace.id].orEmpty(),
                         mapEntries = homeState.workspaceMapsById[targetWorkspace.id].orEmpty(),
+                        sourceProgressById = homeState.sourceProgressById,
                         isUploadingSource = homeState.isUploadingSource,
                         isIndexingSources = targetWorkspace.id in homeState.indexingWorkspaceIds,
                         indexingStatusMessage = homeState.indexingStatusMessage,
@@ -837,17 +1181,17 @@ fun RonovaAppNavigation(
                             homeViewModel.clearWorkspaceError()
                         },
                         onMicClick = {
-                            Toast.makeText(appContext, "Voice input coming soon", Toast.LENGTH_SHORT).show()
+                            launchRoLiVaSession(chatId = null, workspaceId = targetWorkspace.id)
                         },
                         onVoiceClick = {
-                            Toast.makeText(appContext, "Live Voice coming soon", Toast.LENGTH_SHORT).show()
+                            launchRoLiVaSession(chatId = null, workspaceId = targetWorkspace.id)
                         }
                     )
                 }
             }
 
             is Screen.Chat -> {
-                val chatViewModel = remember(screen.conversationId) {
+                val chatViewModel = remember(screen.conversationId, screen.isStudioScope, sessionModelState) {
                     ChatViewModel(
                         conversationId = screen.conversationId,
                         conversationRepository = conversationRepository,
@@ -859,7 +1203,14 @@ fun RonovaAppNavigation(
                         collamExecutionManager = resolvedCollamManager,
                         mozartClient = mozartClient,
                         mozartExecutionManager = resolvedMozartManager,
-                        mozartAudioController = resolvedMozartAudioController
+                        mozartAudioController = resolvedMozartAudioController,
+                        audioApiClient = audioApiClient,
+                        ttsPlaybackController = ttsPlaybackController,
+                        sttRecorderController = sttRecorderController,
+                        sessionModelState = sessionModelState,
+                        initialStudioScope = screen.isStudioScope,
+                        clientUiToolsStore = clientUiToolsStore,
+                        appContext = appContext
                     )
                 }
                 ChatScreen(
@@ -878,6 +1229,10 @@ fun RonovaAppNavigation(
                     },
                     onOpenLocalProfile = { isLocalProfileOpen = true },
                     onOpenSettings = { openSettings(screen.conversationId) },
+                    onOpenAgent = {
+                        navigateTo(Screen.Agent(returnToConversationId = screen.conversationId))
+                    },
+                    isAgentRunning = agentState.isRunning,
                     onOpenStudio = {
                         navigateTo(Screen.Studio(returnToConversationId = screen.conversationId, isLibraryMode = false))
                     },
@@ -926,9 +1281,52 @@ fun RonovaAppNavigation(
                                 navigateTo(Screen.Chat(fallback.id))
                             }
                         }
+                    },
+                    onOpenRoLiVa = {
+                        launchRoLiVaSession(
+                            chatId = screen.conversationId,
+                            workspaceId = homeState.currentWorkspace?.id
+                        )
                     }
                 )
             }
+        }
+    }
+
+        if (rolivaState.isActive) {
+            RoLiVaLiveScreen(
+                sessionManager = rolivaSessionManager,
+                onExitFinished = {}
+            )
+        }
+
+        pendingScheduleApproval?.let { dueNote ->
+            AlertDialog(
+                onDismissRequest = { RoTeViaScheduler.dismissPendingApproval() },
+                containerColor = Color.Transparent,
+                title = null,
+                text = {
+                    RoTeViaWriteApprovalCard(
+                        payload = WaitingApprovalPayload(
+                            approvalId = dueNote.id,
+                            layer = "rotevia_schedule",
+                            command = dueNote.rawNote,
+                            classification = "write",
+                            reason = "Scheduled for ${dueNote.timeHhMm} (${dueNote.executionTarget})"
+                        ),
+                        onApprove = {
+                            RoTeViaScheduler.dismissPendingApproval()
+                            coroutineScope.launch {
+                                RoTeViaScheduler.executeApprovedDeviceNote(appContext, dueNote)
+                            }
+                        },
+                        onReject = {
+                            RoTeViaScheduler.dismissPendingApproval()
+                        }
+                    )
+                },
+                confirmButton = {}
+            )
         }
     }
 }

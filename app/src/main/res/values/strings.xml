@@ -3,4 +3,7 @@
     <string name="tagline">Local-First AI Workspace</string>
     <string name="default_workspace_name">Default Workspace</string>
     <string name="new_chat">New Chat</string>
+    <string name="ronova_agent_service_label">Ronova Agent Service</string>
+    <string name="ronova_agent_service_description">Read-only access allowing Ronova RoTeVia to inspect visible screen text, resource IDs, and bounds while enforcing your on-device app blacklist. Cannot perform gestures or taps.</string>
+    <string name="rotevia_notification_listener_label">Ronova RoTeVia Notifications</string>
 </resources>

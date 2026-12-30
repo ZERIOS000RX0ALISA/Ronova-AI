@@ -66,6 +66,7 @@ import com.example.domain.workspaces.WorkspaceColorKey
 import com.example.domain.workspaces.WorkspaceIconKey
 import com.example.domain.workspaces.WorkspaceMetadata
 import com.example.domain.workspaces.formatRelativeWorkspaceDate
+import com.example.localization.LocalAppStrings
 import com.example.ui.theme.AbyssObsidian
 import com.example.ui.theme.CrimsonBorderSubtle
 import com.example.ui.theme.ElevatedCrimsonSlate
@@ -105,6 +106,7 @@ fun WorkspacesScreen(
         }
     }
 
+    val strings = LocalAppStrings.current
     Scaffold(
         containerColor = AbyssObsidian,
         topBar = {
@@ -123,13 +125,13 @@ fun WorkspacesScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = strings.back,
                         tint = PaleSilverIvory
                     )
                 }
 
                 Text(
-                    text = "Workspaces",
+                    text = strings.workspacesTitle,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = PaleSilverIvory,

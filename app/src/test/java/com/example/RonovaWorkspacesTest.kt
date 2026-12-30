@@ -417,6 +417,7 @@ class RonovaWorkspacesTest {
         var workspacesOpened = false
         var libraryOpened = false
         var studioOpened = false
+        var agentOpened = false
         var renamedId: String? = null
 
         composeTestRule.setContent {
@@ -432,6 +433,8 @@ class RonovaWorkspacesTest {
                     ronovaServerState = RonovaServerState(username = ""),
                     onCloseDrawer = {},
                     onNewChat = {},
+                    onOpenAgent = { agentOpened = true },
+                    isAgentRunning = true,
                     onOpenStudio = { studioOpened = true },
                     onOpenWorkspaces = { workspacesOpened = true },
                     onOpenLibrary = { libraryOpened = true },
@@ -446,6 +449,9 @@ class RonovaWorkspacesTest {
             }
         }
 
+        composeTestRule.onNodeWithTag("drawer_agent_button_active_dot", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("drawer_agent_button").performClick()
+        assertTrue(agentOpened)
         composeTestRule.onNodeWithTag("drawer_studio_button").performClick()
         assertTrue(studioOpened)
         composeTestRule.onNodeWithTag("drawer_workspaces_button").performClick()

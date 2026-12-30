@@ -1,5 +1,7 @@
 package com.example.ui.renderer
 
+import com.example.data.model.ChecklistItem
+import com.example.data.model.DiagramKind
 import com.example.data.model.MessageBlock
 import com.example.diagnostics.LogCategory
 import com.example.diagnostics.LogLevel
@@ -8,7 +10,26 @@ import com.example.diagnostics.RonovaLogManager
 object MessageParser {
 
     private val IMAGE_REGEX = """^!\[(.*?)\]\((https?://[^\s)]+)\)$""".toRegex()
+    private val INLINE_IMAGE_REGEX = """!\[([^\]\n]*)\]\((https?://[^\s)]+)\)""".toRegex()
+    private val TASK_LIST_ITEM_REGEX = """^\s*[-*]\s+\[([ xX])\]\s+(.+)$""".toRegex()
+    private val FENCED_BULLET_REGEX = """^\s*(?:[-*]|\d+\.)\s+(.+)$""".toRegex()
     private val LATEX_ENV_START_REGEX = """^\\begin\{(aligned|align\*?|equation\*?|cases|matrix|pmatrix|bmatrix|vmatrix)\}""".toRegex()
+
+    internal fun classifyDiagramKind(languageTag: String?): DiagramKind? {
+        return when (languageTag?.trim()?.lowercase()) {
+            "mermaid" -> DiagramKind.MERMAID
+            "chart", "chartjs", "chart.js" -> DiagramKind.CHART
+            "svg" -> DiagramKind.SVG
+            else -> null
+        }
+    }
+
+    internal fun isChecklistFenceLanguage(languageTag: String?): Boolean {
+        return when (languageTag?.trim()?.lowercase()) {
+            "checklist", "todo", "tasks" -> true
+            else -> false
+        }
+    }
 
     /**
      * Parses raw assistant or user markdown content into a list of structured MessageBlock items.
@@ -59,7 +80,30 @@ object MessageParser {
                         i++
                     }
                 }
-                blocks.add(MessageBlock.Code(language = language, content = codeLines.joinToString("\n")))
+                val rawBody = codeLines.joinToString("\n")
+                val diagramKind = classifyDiagramKind(language)
+                when {
+                    diagramKind != null -> {
+                        blocks.add(
+                            MessageBlock.Diagram(
+                                kind = diagramKind,
+                                rawCode = rawBody,
+                                languageTag = language.orEmpty()
+                            )
+                        )
+                    }
+                    isChecklistFenceLanguage(language) -> {
+                        val parsedChecklist = parseFencedChecklist(codeLines)
+                        if (parsedChecklist != null) {
+                            blocks.add(parsedChecklist)
+                        } else {
+                            blocks.add(MessageBlock.Code(language = language, content = rawBody))
+                        }
+                    }
+                    else -> {
+                        blocks.add(MessageBlock.Code(language = language, content = rawBody))
+                    }
+                }
                 continue
             }
 
@@ -144,7 +188,7 @@ object MessageParser {
                 val after = line.substring(end + endDelim.length).trim()
 
                 if (before.isNotEmpty()) {
-                    blocks.add(MessageBlock.Markdown(before))
+                    emitLineWithInlineImages(before, blocks)
                 }
                 blocks.add(MessageBlock.LatexBlock(content = mathContent, displayMode = true))
                 if (after.isNotEmpty()) {
@@ -171,7 +215,7 @@ object MessageParser {
                 if (closingLineIdx != -1) {
                     val before = line.substring(0, start).trim()
                     if (before.isNotEmpty()) {
-                        blocks.add(MessageBlock.Markdown(before))
+                        emitLineWithInlineImages(before, blocks)
                     }
                     val mathLines = mutableListOf<String>()
                     val firstMathPart = line.substring(start + startDelim.length).trim()
@@ -211,17 +255,49 @@ object MessageParser {
                 continue
             }
 
-            // 5. Standalone Markdown Image (![alt](url))
-            val imageMatch = IMAGE_REGEX.find(line.trim())
+            // 5. Markdown Task List / Interactive Checklist (- [ ] item / - [x] item)
+            if (TASK_LIST_ITEM_REGEX.matches(line)) {
+                val items = mutableListOf<ChecklistItem>()
+                var itemIndex = 0
+                while (i < lines.size) {
+                    val match = TASK_LIST_ITEM_REGEX.matchEntire(lines[i]) ?: break
+                    val checkedMark = match.groupValues[1]
+                    val itemText = match.groupValues[2].trim()
+                    if (itemText.isNotEmpty()) {
+                        items.add(
+                            ChecklistItem(
+                                id = buildChecklistItemId(itemIndex, itemText),
+                                text = itemText,
+                                checked = checkedMark.equals("x", ignoreCase = true)
+                            )
+                        )
+                        itemIndex++
+                    }
+                    i++
+                }
+                if (items.isNotEmpty()) {
+                    blocks.add(MessageBlock.Checklist(items = items))
+                }
+                continue
+            }
+
+            // 6. Standalone or Inline Markdown Images (![alt](https://...))
+            val imageMatch = IMAGE_REGEX.find(trimmedLine)
             if (imageMatch != null) {
-                val caption = imageMatch.groupValues[1].takeIf { it.isNotEmpty() }
-                val url = imageMatch.groupValues[2]
+                val caption = imageMatch.groupValues[1].trim().takeIf { it.isNotEmpty() }
+                val url = imageMatch.groupValues[2].trim()
                 blocks.add(MessageBlock.ImageBlock(url = url, caption = caption))
                 i++
                 continue
             }
 
-            // 6. Regular Markdown text / paragraph
+            if (findInlineImagesOutsideBackticks(line).isNotEmpty()) {
+                emitLineWithInlineImages(line, blocks)
+                i++
+                continue
+            }
+
+            // 7. Regular Markdown text / paragraph
             // Always consume the current line first to guarantee forward progress, then group subsequent prose lines
             val textLines = mutableListOf<String>()
             textLines.add(line)
@@ -243,7 +319,9 @@ object MessageParser {
                     curHasEmbeddedBracket ||
                     curHasMultilineClose ||
                     (isTableRow(cur) && i + 1 < lines.size && isTableDivider(lines[i + 1])) ||
-                    IMAGE_REGEX.matches(curTrim)
+                    TASK_LIST_ITEM_REGEX.matches(cur) ||
+                    IMAGE_REGEX.matches(curTrim) ||
+                    findInlineImagesOutsideBackticks(cur).isNotEmpty()
                 ) {
                     break
                 }
@@ -259,6 +337,120 @@ object MessageParser {
         }
 
         return blocks
+    }
+
+    private fun parseFencedChecklist(codeLines: List<String>): MessageBlock.Checklist? {
+        var title: String? = null
+        val items = mutableListOf<ChecklistItem>()
+        var itemIndex = 0
+        for (raw in codeLines) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+
+            val taskMatch = TASK_LIST_ITEM_REGEX.matchEntire(raw)
+            if (taskMatch != null) {
+                val itemText = taskMatch.groupValues[2].trim()
+                if (itemText.isNotEmpty()) {
+                    items.add(
+                        ChecklistItem(
+                            id = buildChecklistItemId(itemIndex, itemText),
+                            text = itemText,
+                            checked = taskMatch.groupValues[1].equals("x", ignoreCase = true)
+                        )
+                    )
+                    itemIndex++
+                }
+                continue
+            }
+
+            if (title == null && items.isEmpty()) {
+                when {
+                    trimmed.startsWith("#") -> {
+                        title = trimmed.trimStart('#').trim().takeIf { it.isNotEmpty() }
+                        continue
+                    }
+                    trimmed.startsWith("title:", ignoreCase = true) -> {
+                        title = trimmed.substringAfter(':').trim().takeIf { it.isNotEmpty() }
+                        continue
+                    }
+                }
+            }
+
+            val bulletMatch = FENCED_BULLET_REGEX.matchEntire(raw)
+            val fallbackText = bulletMatch?.groupValues?.get(1)?.trim() ?: trimmed
+            if (fallbackText.isNotEmpty()) {
+                items.add(
+                    ChecklistItem(
+                        id = buildChecklistItemId(itemIndex, fallbackText),
+                        text = fallbackText,
+                        checked = false
+                    )
+                )
+                itemIndex++
+            }
+        }
+        return if (items.isNotEmpty() || !title.isNullOrBlank()) {
+            MessageBlock.Checklist(items = items, title = title)
+        } else {
+            null
+        }
+    }
+
+    private fun buildChecklistItemId(index: Int, text: String): String {
+        return "chk_${index}_${text.hashCode()}"
+    }
+
+    private fun findInlineImagesOutsideBackticks(line: String): List<MatchResult> {
+        if (!line.contains("![")) return emptyList()
+        val backtickRanges = computeInlineBacktickRanges(line)
+        return INLINE_IMAGE_REGEX.findAll(line).filter { match ->
+            backtickRanges.none { range ->
+                match.range.first <= range.last && match.range.last >= range.first
+            }
+        }.toList()
+    }
+
+    private fun computeInlineBacktickRanges(line: String): List<IntRange> {
+        val ranges = mutableListOf<IntRange>()
+        var openIdx = -1
+        line.forEachIndexed { idx, ch ->
+            if (ch == '`') {
+                if (openIdx == -1) {
+                    openIdx = idx
+                } else {
+                    ranges.add(openIdx..idx)
+                    openIdx = -1
+                }
+            }
+        }
+        return ranges
+    }
+
+    private fun emitLineWithInlineImages(line: String, outBlocks: MutableList<MessageBlock>) {
+        val matches = findInlineImagesOutsideBackticks(line)
+        if (matches.isEmpty()) {
+            if (line.isNotBlank()) outBlocks.add(MessageBlock.Markdown(line))
+            return
+        }
+        var cursor = 0
+        for (match in matches) {
+            if (match.range.first > cursor) {
+                val before = line.substring(cursor, match.range.first).trim()
+                if (before.isNotEmpty()) {
+                    outBlocks.add(MessageBlock.Markdown(before))
+                }
+            }
+            val caption = match.groupValues[1].trim().takeIf { it.isNotEmpty() }
+            val url = match.groupValues[2].trim()
+            outBlocks.add(MessageBlock.ImageBlock(url = url, caption = caption))
+            cursor = match.range.last + 1
+        }
+        if (cursor < line.length) {
+            val trailing = line.substring(cursor).trim()
+            if (trailing.isNotEmpty()) {
+                outBlocks.add(MessageBlock.Markdown(trailing))
+            }
+        }
     }
 
     private fun isTableRow(line: String): Boolean {

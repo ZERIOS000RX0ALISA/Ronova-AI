@@ -413,10 +413,18 @@ class AnthropicAdapter(
                     sourceObj.put("data", att.base64Data)
                     imageBlock.put("source", sourceObj)
                     contentArray.put(imageBlock)
-                } else if (!att.extractedText.isNullOrEmpty()) {
+                } else if (com.example.domain.ronova.RonovaContextWindowBuilder.shouldInlineTextAttachment(att) ||
+                    (!att.isImage && !att.extractedText.isNullOrEmpty())
+                ) {
                     val textBlock = JSONObject()
                     textBlock.put("type", "text")
-                    textBlock.put("text", "[Attachment: ${att.name}]\n${att.extractedText}")
+                    textBlock.put(
+                        "text",
+                        com.example.domain.ronova.RonovaContextWindowBuilder.formatAttachedFileBlock(
+                            att.name,
+                            att.extractedText.orEmpty()
+                        )
+                    )
                     contentArray.put(textBlock)
                 }
             }

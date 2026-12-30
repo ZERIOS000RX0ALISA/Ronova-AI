@@ -1,0 +1,13 @@
+Fenced Code Block:
+```mermaid
+flowchart TD
+  A["Start"] --> B{"Decision"}
+  B -->|"Yes"| C["Done"]
+```
+
+Rules:
+- Fence language must be `mermaid`.
+- Supported diagrams: `flowchart TD`, `flowchart LR`, `graph TD`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `gantt`.
+- Use simple alphanumeric/underscore node IDs (`step_1`, `nodeA`).
+- Quote labels with spaces, punctuation, parentheses, or RTL text: `A["User (Input)"]`.
+- Keep it clean and offline-safe (no `<script>`, HTML event attributes, or external URLs).

@@ -1,11 +1,13 @@
 package com.example.domain.generation
 
 import android.content.Context
+import com.example.data.model.ClientToolCall
 import com.example.data.model.EndpointProfile
 import com.example.data.model.MessageGenerationStatus
 import com.example.data.model.QuestionVersion
 import com.example.data.model.StreamUsageMetrics
 import com.example.data.model.UnifiedChatRequest
+import com.example.data.model.UnifiedMessage
 import com.example.data.repository.ConversationRepository
 import com.example.diagnostics.LogCategory
 import com.example.diagnostics.LogLevel
@@ -18,9 +20,13 @@ import com.example.domain.mozart.extractMozartProposal
 import com.example.domain.ronova.MessagePerformanceMetrics
 import com.example.domain.ronova.PerformanceMetricsCalculator
 import com.example.domain.ronova.RonovaServerStore
+import com.example.domain.ronova.RonovaTimelineEntry
 import com.example.domain.ronova.RonovaToolEvent
 import com.example.domain.ronova.RonovaToolState
+import com.example.domain.ronova.WebImageResult
 import com.example.domain.safety.SafetyEvent
+import com.example.domain.uitools.ClientUiToolsConfig
+import com.example.domain.uitools.ClientUiToolsProtocol
 import com.example.service.RonovaGenerationService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -54,10 +60,12 @@ data class RonovaGenerationState(
     val liveStatusMessage: String? = null,
     val activeToolEvent: RonovaToolEvent? = null,
     val toolEventHistory: List<RonovaToolEvent> = emptyList(),
+    val timelineEntries: List<RonovaTimelineEntry> = emptyList(),
     val lastHeartbeatAtMs: Long? = null,
     val heartbeatCount: Int = 0,
     val streamingCollamProposal: CollamProposal? = null,
     val streamingMozartProposal: MozartProposal? = null,
+    val streamingWebImages: List<WebImageResult> = emptyList(),
     val activeSafetyEvent: SafetyEvent? = null,
     val safetyConversationId: String? = null
 )
@@ -69,7 +77,8 @@ interface GenerationServiceController {
 
 class RonovaGenerationManager(
     private val serviceController: GenerationServiceController? = null,
-    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val appContext: Context? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val _state = MutableStateFlow(RonovaGenerationState())
@@ -79,6 +88,10 @@ class RonovaGenerationManager(
     val persistedToolEventsByMessageId: StateFlow<Map<String, List<RonovaToolEvent>>> =
         _persistedToolEventsByMessageId.asStateFlow()
 
+    private val _persistedTimelineByMessageId = MutableStateFlow<Map<String, List<RonovaTimelineEntry>>>(emptyMap())
+    val persistedTimelineByMessageId: StateFlow<Map<String, List<RonovaTimelineEntry>>> =
+        _persistedTimelineByMessageId.asStateFlow()
+
     private val _persistedCollamProposalsByMessageId = MutableStateFlow<Map<String, CollamProposal>>(emptyMap())
     val persistedCollamProposalsByMessageId: StateFlow<Map<String, CollamProposal>> =
         _persistedCollamProposalsByMessageId.asStateFlow()
@@ -86,6 +99,10 @@ class RonovaGenerationManager(
     private val _persistedMozartProposalsByMessageId = MutableStateFlow<Map<String, MozartProposal>>(emptyMap())
     val persistedMozartProposalsByMessageId: StateFlow<Map<String, MozartProposal>> =
         _persistedMozartProposalsByMessageId.asStateFlow()
+
+    private val _persistedWebImagesByMessageId = MutableStateFlow<Map<String, List<WebImageResult>>>(emptyMap())
+    val persistedWebImagesByMessageId: StateFlow<Map<String, List<WebImageResult>>> =
+        _persistedWebImagesByMessageId.asStateFlow()
 
     private val _persistedPerformanceMetricsByMessageId = MutableStateFlow<Map<String, MessagePerformanceMetrics>>(emptyMap())
     val persistedPerformanceMetricsByMessageId: StateFlow<Map<String, MessagePerformanceMetrics>> =
@@ -109,7 +126,8 @@ class RonovaGenerationManager(
         adapter: ModelAdapter,
         conversationRepository: ConversationRepository,
         ronovaServerStore: RonovaServerStore?,
-        acceptReasoningChunks: Boolean
+        acceptReasoningChunks: Boolean,
+        uiToolSpecResolver: ((argumentsJson: String, config: ClientUiToolsConfig) -> Pair<Boolean, String>)? = null
     ) {
         // Cancel any previously active stream before starting the new generation
         cancelActiveStreamInternal(markCancelledInDb = true)
@@ -136,6 +154,7 @@ class RonovaGenerationManager(
             liveStatusMessage = null,
             activeToolEvent = null,
             toolEventHistory = emptyList(),
+            timelineEntries = emptyList(),
             lastHeartbeatAtMs = null,
             heartbeatCount = 0,
             streamingCollamProposal = null,
@@ -157,6 +176,8 @@ class RonovaGenerationManager(
             val reasoningBuffer = StringBuilder()
             val contentBuffer = StringBuilder()
             val toolHistoryBuffer = mutableListOf<RonovaToolEvent>()
+            val timelineBuffer = mutableListOf<RonovaTimelineEntry>()
+            val webImagesBuffer = mutableListOf<WebImageResult>()
             var latestCollamProposal: CollamProposal? = null
             var latestMozartProposal: MozartProposal? = null
             var reasoningStartTime: Long? = null
@@ -191,7 +212,7 @@ class RonovaGenerationManager(
                 val completeReasoning = reasoningBuffer.toString().takeIf { it.isNotEmpty() }
                 val proposalSnapshot = latestCollamProposal ?: extractCollamProposal(completeAnswer)
                 val mozartSnapshot = latestMozartProposal ?: extractMozartProposal(completeAnswer)
-                if (completeAnswer.isEmpty() && completeReasoning == null && proposalSnapshot == null && mozartSnapshot == null) {
+                if (completeAnswer.isEmpty() && completeReasoning == null && proposalSnapshot == null && mozartSnapshot == null && webImagesBuffer.isEmpty()) {
                     return false
                 }
                 answerPersisted = true
@@ -292,6 +313,14 @@ class RonovaGenerationManager(
                         }
                     }
 
+                    if (timelineBuffer.isNotEmpty()) {
+                        val timelineSnapshot = timelineBuffer.toList()
+                        ronovaServerStore?.saveMessageTimeline(targetMessageId, timelineSnapshot)
+                        _persistedTimelineByMessageId.update { existing ->
+                            existing + (targetMessageId to timelineSnapshot)
+                        }
+                    }
+
                     if (proposalSnapshot != null) {
                         ronovaServerStore?.saveMessageCollamProposal(targetMessageId, proposalSnapshot)
                         _persistedCollamProposalsByMessageId.update { existing ->
@@ -303,6 +332,16 @@ class RonovaGenerationManager(
                         ronovaServerStore?.saveMessageMozartProposal(targetMessageId, mozartSnapshot)
                         _persistedMozartProposalsByMessageId.update { existing ->
                             existing + (targetMessageId to mozartSnapshot)
+                        }
+                    }
+
+                    if (webImagesBuffer.isNotEmpty()) {
+                        val imagesSnapshot = webImagesBuffer.distinctBy {
+                            "${it.effectiveFullImageUrl}|${it.sourceUrl}"
+                        }
+                        ronovaServerStore?.saveMessageWebImages(targetMessageId, imagesSnapshot)
+                        _persistedWebImagesByMessageId.update { existing ->
+                            existing + (targetMessageId to imagesSnapshot)
                         }
                     }
 
@@ -318,8 +357,15 @@ class RonovaGenerationManager(
             }
 
             try {
-                adapter.streamMessage(request)
-                    .catch { e ->
+                var activeRequest = request
+                val maxClientToolRounds = 4
+                var clientToolRound = 0
+
+                while (clientToolRound <= maxClientToolRounds && !streamFailed && !handledSafetyBlock && !answerPersisted) {
+                    var pendingClientToolCalls: List<ClientToolCall> = emptyList()
+
+                    adapter.streamMessage(activeRequest)
+                        .catch { e ->
                         streamFailed = true
                         val errorDuration = System.currentTimeMillis() - streamStartTime
                         RonovaLogManager.getInstance().log(
@@ -356,10 +402,12 @@ class RonovaGenerationManager(
                                 liveStatusMessage = null,
                                 activeToolEvent = null,
                                 toolEventHistory = emptyList(),
+                                timelineEntries = emptyList(),
                                 lastHeartbeatAtMs = null,
                                 heartbeatCount = 0,
                                 streamingCollamProposal = null,
-                                streamingMozartProposal = null
+                                streamingMozartProposal = null,
+                                streamingWebImages = emptyList()
                             )
                         }
                     }
@@ -467,10 +515,12 @@ class RonovaGenerationManager(
                                     liveStatusMessage = null,
                                     activeToolEvent = null,
                                     toolEventHistory = emptyList(),
+                                    timelineEntries = emptyList(),
                                     lastHeartbeatAtMs = null,
                                     heartbeatCount = 0,
                                     streamingCollamProposal = null,
                                     streamingMozartProposal = null,
+                                    streamingWebImages = emptyList(),
                                     activeSafetyEvent = safetyEvent,
                                     safetyConversationId = conversationId
                                 )
@@ -479,9 +529,22 @@ class RonovaGenerationManager(
                             return@collect
                         }
 
+                        val stepNoteChunk = chunk.stepNote
+                        if (stepNoteChunk != null) {
+                            timelineBuffer.add(RonovaTimelineEntry.StepNote(stepNoteChunk))
+                            _state.update {
+                                if (it.generatingForUserMessageId != userMessageId) it
+                                else it.copy(
+                                    isWaitingForFirstToken = false,
+                                    timelineEntries = timelineBuffer.toList()
+                                )
+                            }
+                        }
+
                         val toolEvent = chunk.toolEvent
                         if (toolEvent != null) {
                             toolHistoryBuffer.add(toolEvent)
+                            timelineBuffer.add(RonovaTimelineEntry.ToolEvent(toolEvent))
                             RonovaLogManager.getInstance().log(
                                 level = if (toolEvent.state == RonovaToolState.FROZEN || toolEvent.state == RonovaToolState.FAILED) {
                                     LogLevel.WARN
@@ -497,8 +560,10 @@ class RonovaGenerationManager(
                             _state.update {
                                 if (it.generatingForUserMessageId != userMessageId) it
                                 else it.copy(
+                                    isWaitingForFirstToken = false,
                                     activeToolEvent = toolEvent,
-                                    toolEventHistory = toolHistoryBuffer.toList()
+                                    toolEventHistory = toolHistoryBuffer.toList(),
+                                    timelineEntries = timelineBuffer.toList()
                                 )
                             }
                         }
@@ -523,6 +588,20 @@ class RonovaGenerationManager(
                                 else it.copy(
                                     isWaitingForFirstToken = false,
                                     streamingMozartProposal = mozartChunk
+                                )
+                            }
+                        }
+
+                        if (chunk.webImages.isNotEmpty()) {
+                            webImagesBuffer.addAll(chunk.webImages)
+                            val mergedImages = webImagesBuffer.distinctBy {
+                                "${it.effectiveFullImageUrl}|${it.sourceUrl}"
+                            }
+                            _state.update {
+                                if (it.generatingForUserMessageId != userMessageId) it
+                                else it.copy(
+                                    isWaitingForFirstToken = false,
+                                    streamingWebImages = mergedImages
                                 )
                             }
                         }
@@ -603,10 +682,19 @@ class RonovaGenerationManager(
                             )
                         }
 
+                        if (chunk.toolCalls.isNotEmpty()) {
+                            pendingClientToolCalls = chunk.toolCalls
+                        }
+
                         val hasPendingNonTerminalTool = toolHistoryBuffer.lastOrNull()?.state?.isNonTerminal == true
+                        val isClientToolTurn = chunk.isFinished && pendingClientToolCalls.isNotEmpty()
                         val shouldDeferFinish = hasPendingNonTerminalTool &&
                             chunk.finishReason != "stop" &&
                             chunk.finishReason != "completed"
+
+                        if (isClientToolTurn) {
+                            return@collect
+                        }
 
                         if (chunk.isFinished && !shouldDeferFinish) {
                             val streamDuration = System.currentTimeMillis() - streamStartTime
@@ -653,14 +741,97 @@ class RonovaGenerationManager(
                                     liveStatusMessage = null,
                                     activeToolEvent = null,
                                     toolEventHistory = emptyList(),
+                                    timelineEntries = emptyList(),
                                     lastHeartbeatAtMs = null,
                                     heartbeatCount = 0,
                                     streamingCollamProposal = null,
-                                    streamingMozartProposal = null
+                                    streamingMozartProposal = null,
+                                    streamingWebImages = emptyList()
                                 )
                             }
                         }
                     }
+
+                    if (pendingClientToolCalls.isNotEmpty() &&
+                        !streamFailed &&
+                        !handledSafetyBlock &&
+                        !answerPersisted &&
+                        clientToolRound < maxClientToolRounds
+                    ) {
+                        clientToolRound++
+                        val uiConfig = activeRequest.clientUiToolsConfig ?: ClientUiToolsConfig()
+                        val resolver = uiToolSpecResolver ?: { argsJson, cfg ->
+                            ClientUiToolsProtocol.resolveLocalToolResponse(appContext, argsJson, cfg)
+                        }
+                        val nextTurnMessages = mutableListOf<UnifiedMessage>()
+                        nextTurnMessages.add(
+                            UnifiedMessage(
+                                role = "assistant",
+                                content = "",
+                                toolCalls = pendingClientToolCalls
+                            )
+                        )
+                        for (tc in pendingClientToolCalls) {
+                            if (tc.name.equals(ClientUiToolsProtocol.TOOL_GET_UI_SPEC, ignoreCase = true)) {
+                                val component = ClientUiToolsProtocol.parseComponentArgument(tc.argumentsJson)
+                                val (ok, responsePayload) = resolver(tc.argumentsJson, uiConfig)
+                                val toolEvent = RonovaToolEvent(
+                                    tool = ClientUiToolsProtocol.TOOL_GET_UI_SPEC,
+                                    state = if (ok) RonovaToolState.SUCCESS else RonovaToolState.FAILED,
+                                    backend = "local",
+                                    query = component?.wireName ?: tc.argumentsJson.take(40),
+                                    reason = if (!ok) "spec_unavailable" else null
+                                )
+                                toolHistoryBuffer.add(toolEvent)
+                                timelineBuffer.add(RonovaTimelineEntry.ToolEvent(toolEvent))
+                                RonovaLogManager.getInstance().log(
+                                    level = if (ok) LogLevel.INFO else LogLevel.WARN,
+                                    category = LogCategory.STREAMING,
+                                    eventName = "CLIENT_UI_TOOL_INTERCEPTED",
+                                    message = "Intercepted ${tc.name}(${component?.wireName ?: tc.argumentsJson}) ok=$ok",
+                                    correlationId = streamCorrelationId,
+                                    component = "RonovaGenerationManager"
+                                )
+                                _state.update {
+                                    if (it.generatingForUserMessageId != userMessageId) it
+                                    else it.copy(
+                                        activeToolEvent = toolEvent,
+                                        toolEventHistory = toolHistoryBuffer.toList(),
+                                        timelineEntries = timelineBuffer.toList(),
+                                        liveStatusMessage = if (ok && component != null) {
+                                            "Loaded ${component.displayName} spec"
+                                        } else {
+                                            null
+                                        }
+                                    )
+                                }
+                                nextTurnMessages.add(
+                                    UnifiedMessage(
+                                        role = "tool",
+                                        name = tc.name,
+                                        toolCallId = tc.id,
+                                        content = responsePayload
+                                    )
+                                )
+                            } else {
+                                nextTurnMessages.add(
+                                    UnifiedMessage(
+                                        role = "tool",
+                                        name = tc.name,
+                                        toolCallId = tc.id,
+                                        content = """{"status":"error","error":"Unsupported client tool: ${tc.name}"}"""
+                                    )
+                                )
+                            }
+                        }
+                        activeRequest = activeRequest.copy(
+                            messages = activeRequest.messages + nextTurnMessages
+                        )
+                        continue
+                    }
+
+                    break
+                }
 
                 if (!streamFailed && !handledSafetyBlock && !answerPersisted) {
                     val persisted = persistCompletedAnswer()
@@ -697,10 +868,12 @@ class RonovaGenerationManager(
                             liveStatusMessage = null,
                             activeToolEvent = null,
                             toolEventHistory = emptyList(),
+                            timelineEntries = emptyList(),
                             lastHeartbeatAtMs = null,
                             heartbeatCount = 0,
                             streamingCollamProposal = null,
-                            streamingMozartProposal = null
+                            streamingMozartProposal = null,
+                            streamingWebImages = emptyList()
                         )
                     }
                 }
@@ -739,10 +912,12 @@ class RonovaGenerationManager(
                         liveStatusMessage = null,
                         activeToolEvent = null,
                         toolEventHistory = emptyList(),
+                        timelineEntries = emptyList(),
                         lastHeartbeatAtMs = null,
                         heartbeatCount = 0,
                         streamingCollamProposal = null,
-                        streamingMozartProposal = null
+                        streamingMozartProposal = null,
+                        streamingWebImages = emptyList()
                     )
                 }
             } catch (e: Exception) {
@@ -781,10 +956,12 @@ class RonovaGenerationManager(
                         liveStatusMessage = null,
                         activeToolEvent = null,
                         toolEventHistory = emptyList(),
+                        timelineEntries = emptyList(),
                         lastHeartbeatAtMs = null,
                         heartbeatCount = 0,
                         streamingCollamProposal = null,
-                        streamingMozartProposal = null
+                        streamingMozartProposal = null,
+                        streamingWebImages = emptyList()
                     )
                 }
             } finally {
@@ -841,9 +1018,12 @@ class RonovaGenerationManager(
                 liveStatusMessage = null,
                 activeToolEvent = null,
                 toolEventHistory = emptyList(),
+                timelineEntries = emptyList(),
                 lastHeartbeatAtMs = null,
                 heartbeatCount = 0,
-                streamingCollamProposal = null
+                streamingCollamProposal = null,
+                streamingMozartProposal = null,
+                streamingWebImages = emptyList()
             )
         }
     }
@@ -884,7 +1064,8 @@ class RonovaGenerationManager(
                         override fun stopForeground() {
                             RonovaGenerationService.stop(appContext)
                         }
-                    }
+                    },
+                    appContext = appContext
                 ).also { instance = it }
             }
         }

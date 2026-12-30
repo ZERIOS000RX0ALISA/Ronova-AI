@@ -61,6 +61,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -69,6 +70,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,6 +95,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.AppDatabase
 import com.example.data.model.Conversation
 import com.example.data.model.Workspace
+import com.example.domain.workspaces.SilverPlaceProgressEvent
 import com.example.domain.workspaces.SourceIndexStatus
 import com.example.domain.workspaces.WorkspaceMapEntry
 import com.example.domain.workspaces.WorkspaceMapEntryType
@@ -105,6 +108,7 @@ import com.example.ui.theme.GazeGold
 import com.example.ui.theme.MutedAsh
 import com.example.ui.theme.PaleSilverIvory
 import com.example.ui.theme.RonovaCrimson
+import com.example.ui.theme.RonovaCrimsonMuted
 import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
@@ -128,6 +132,7 @@ fun WorkspaceDetailScreen(
     pinnedConversationIds: Set<String>,
     sources: List<WorkspaceSourceItem>,
     mapEntries: List<WorkspaceMapEntry> = emptyList(),
+    sourceProgressById: Map<String, SilverPlaceProgressEvent> = emptyMap(),
     isUploadingSource: Boolean = false,
     isIndexingSources: Boolean = false,
     indexingStatusMessage: String? = null,
@@ -631,6 +636,27 @@ fun WorkspaceDetailScreen(
                         val hasActiveServerIndexing = remember(sources) {
                             sources.any { it.status == SourceIndexStatus.INDEXING }
                         }
+                        val activeIndexingPercent = remember(sources, sourceProgressById) {
+                            val indexingSources = sources.filter { it.status == SourceIndexStatus.INDEXING }
+                            val percents = indexingSources.mapNotNull { src ->
+                                (sourceProgressById[src.id] ?: src.toFallbackProgressEvent())?.resolvedPercent
+                            }
+                            if (percents.isNotEmpty()) {
+                                (percents.sum() / percents.size).coerceIn(0, 100)
+                            } else {
+                                val activeIds = sources.mapTo(mutableSetOf()) { it.id }
+                                val fallbackEvents = sourceProgressById.values.filter {
+                                    it.status == SourceIndexStatus.INDEXING &&
+                                        (it.sourceId.isBlank() || it.sourceId in activeIds || it.workspaceId == workspace.id)
+                                }
+                                val eventPercents = fallbackEvents.mapNotNull { it.resolvedPercent }
+                                if (eventPercents.isNotEmpty()) {
+                                    (eventPercents.sum() / eventPercents.size).coerceIn(0, 100)
+                                } else {
+                                    null
+                                }
+                            }
+                        }
                         val isIndexingActive = isIndexingSources || hasActiveServerIndexing
 
                         Row(
@@ -731,7 +757,7 @@ fun WorkspaceDetailScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "Indexing...",
+                                        text = activeIndexingPercent?.let { "Indexing... $it%" } ?: "Indexing...",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Medium,
                                         color = MutedAsh,
@@ -836,6 +862,7 @@ fun WorkspaceDetailScreen(
                                     WorkspaceSourceRow(
                                         source = source,
                                         mappedEntries = entriesForSource,
+                                        progress = sourceProgressById[source.id],
                                         onDelete = { onDeleteSource(source.id) }
                                     )
                                 }
@@ -1114,15 +1141,18 @@ private fun resolveMapEntriesForSource(
 private fun WorkspaceSourceRow(
     source: WorkspaceSourceItem,
     mappedEntries: List<WorkspaceMapEntry> = emptyList(),
+    progress: SilverPlaceProgressEvent? = null,
     onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var isMapExpanded by remember(source.id) { mutableStateOf(false) }
+    var isErrorExpanded by remember(source.id, source.status, source.errorMessage) { mutableStateOf(false) }
+    val resolvedProgress = progress ?: source.toFallbackProgressEvent()
     val icon = sourceFileIcon(source.fileType)
     val statusColor = when (source.status) {
         SourceIndexStatus.QUEUED -> StatusWarningOrange
         SourceIndexStatus.INDEXED -> StatusSuccessEmerald
-        SourceIndexStatus.INDEXING -> StatusWarningOrange
+        SourceIndexStatus.INDEXING -> RonovaCrimson
         SourceIndexStatus.FAILED -> StatusErrorCrimson
     }
     val mapToggleInteraction = remember { MutableInteractionSource() }
@@ -1195,18 +1225,43 @@ private fun WorkspaceSourceRow(
                         style = MaterialTheme.typography.labelSmall,
                         color = MutedAsh
                     )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(statusColor.copy(alpha = 0.14f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = source.status.displayLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = statusColor
-                        )
+                    if (source.status == SourceIndexStatus.FAILED) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { isErrorExpanded = !isErrorExpanded }
+                                .testTag("workspace_source_failed_badge_${source.id}"),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(statusColor.copy(alpha = 0.14f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = source.status.displayLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = statusColor
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(statusColor.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("workspace_source_status_badge_${source.id}")
+                        ) {
+                            Text(
+                                text = source.status.displayLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = statusColor
+                            )
+                        }
                     }
                 }
             }
@@ -1245,6 +1300,71 @@ private fun WorkspaceSourceRow(
                         modifier = Modifier.testTag("workspace_source_delete_${source.id}")
                     )
                 }
+            }
+        }
+
+        if (source.status == SourceIndexStatus.INDEXING) {
+            val pct = resolvedProgress?.resolvedPercent
+            val subtitle = resolvedProgress?.formatCompactSubtitle().orEmpty()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (pct != null) {
+                    LinearProgressIndicator(
+                        progress = { pct / 100f },
+                        color = RonovaCrimson,
+                        trackColor = AbyssObsidian,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .testTag("workspace_source_progress_bar_${source.id}")
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = RonovaCrimson,
+                        trackColor = AbyssObsidian,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .testTag("workspace_source_progress_bar_${source.id}")
+                    )
+                }
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedAsh,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("workspace_source_progress_subtitle_${source.id}")
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = source.status == SourceIndexStatus.FAILED && isErrorExpanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(RonovaCrimsonMuted)
+                    .border(1.dp, StatusErrorCrimson.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .testTag("workspace_source_error_detail_${source.id}")
+            ) {
+                Text(
+                    text = source.errorMessage?.takeIf { it.isNotBlank() } ?: "Indexing failed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PaleSilverIvory
+                )
             }
         }
 

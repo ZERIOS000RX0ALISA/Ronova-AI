@@ -70,6 +70,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.domain.ronova.RonovaServerClient
+import com.example.localization.LocalAppStrings
+import com.example.localization.RonovaLocalization
 import com.example.ui.theme.AbyssObsidian
 import com.example.ui.theme.HorizonFlare
 import com.example.ui.theme.MutedAsh
@@ -86,6 +88,7 @@ fun SettingsDialog(
     onSaveRonovaCredentials: ((String, String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var selectedLanguage by remember { mutableStateOf(AppLanguage.fromCode(currentSettings.language)) }
     var thinkingEnabled by remember { mutableStateOf(currentSettings.defaultThinkingEnabled) }
     var ronovaUsername by remember { mutableStateOf(initialRonovaUsername) }
@@ -225,11 +228,11 @@ fun SettingsDialog(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader(
                             icon = Icons.Default.Language,
-                            title = "LANGUAGE & DIRECTION",
+                            title = strings.languageAndDirection,
                             tint = RonovaCrimson
                         )
                         Text(
-                            text = "Controls interface direction and composer defaults while preserving mixed text readability.",
+                            text = strings.languageDirectionHelp,
                             style = MaterialTheme.typography.bodySmall,
                             color = MutedAsh
                         )
@@ -257,11 +260,7 @@ fun SettingsDialog(
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         color = PaleSilverIvory
                                     )
-                                    val dirSubtitle = when (lang) {
-                                        AppLanguage.SYSTEM -> "Follows Android system language"
-                                        AppLanguage.ENGLISH -> "Left-to-Right (LTR) interface"
-                                        AppLanguage.ARABIC -> "Right-to-Left (RTL) interface"
-                                    }
+                                    val dirSubtitle = RonovaLocalization.directionSubtitle(lang, strings)
                                     Text(
                                         text = dirSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
@@ -495,7 +494,7 @@ fun SettingsDialog(
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "Cancel",
+                            text = strings.cancel,
                             color = MutedAsh,
                             fontWeight = FontWeight.Medium
                         )
@@ -522,7 +521,7 @@ fun SettingsDialog(
                             .testTag("save_settings_button")
                     ) {
                         Text(
-                            text = "Save",
+                            text = strings.save,
                             fontWeight = FontWeight.Bold
                         )
                     }

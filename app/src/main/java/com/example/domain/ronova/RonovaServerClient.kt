@@ -401,6 +401,187 @@ class RonovaServerClient(
         }
     }
 
+    suspend fun fetchVisionStatus(
+        baseUrl: String,
+        username: String = "",
+        pin: String = ""
+    ): Result<VisionStatusResponse> = withContext(Dispatchers.IO) {
+        val normalizedBase = normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val targetUrl = "$normalizedBase/api/vision/status"
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .get()
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/vision/status",
+                        responseBody = bodyString
+                    )
+                    return@withContext Result.failure(IOException(msg))
+                }
+                val parsed = bodyString?.let { VisionStatusParser.parseJson(it) }
+                    ?: return@withContext Result.failure(
+                        IOException("Invalid vision status payload from $targetUrl")
+                    )
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun toggleVision(
+        baseUrl: String,
+        enabled: Boolean,
+        username: String = "",
+        pin: String = ""
+    ): Result<VisionStatusResponse> = withContext(Dispatchers.IO) {
+        val normalizedBase = normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val targetUrl = "$normalizedBase/api/vision/toggle"
+        val payload = JSONObject().put("enabled", enabled).toString()
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        // Reloading llama-server with/without mmproj can take up to 60s
+        val toggleClient = client.newBuilder()
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+
+        try {
+            toggleClient.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/vision/toggle",
+                        responseBody = bodyString
+                    )
+                    return@withContext Result.failure(IOException(msg))
+                }
+                val parsed = bodyString?.let { VisionStatusParser.parseJson(it) }
+                    ?: VisionStatusResponse(available = true, enabled = enabled)
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun fetchToolsCatalog(
+        baseUrl: String,
+        username: String = "",
+        pin: String = ""
+    ): Result<List<CatalogToolItem>> = withContext(Dispatchers.IO) {
+        val normalizedBase = normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val targetUrl = "$normalizedBase/api/tools/catalog"
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("Accept", "application/json")
+            .applyRonovaIdentityHeaders(username, pin)
+            .get()
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val bodyString = response.body?.string()
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    val msg = NetworkErrorMapper.mapHttpError(
+                        code = response.code,
+                        baseUrl = normalizedBase,
+                        path = "/api/tools/catalog",
+                        responseBody = bodyString
+                    )
+                    return@withContext Result.failure(IOException(msg))
+                }
+                val parsed = bodyString?.let { ToolsCatalogParser.parseJson(it) } ?: emptyList()
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
+    suspend fun probeServerHealth(
+        baseUrl: String,
+        username: String = "",
+        pin: String = ""
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        val normalizedBase = normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Malformed Ronova Server URL: '$baseUrl'.")
+            )
+        }
+        val startedMs = System.currentTimeMillis()
+        val request = Request.Builder()
+            .url("$normalizedBase/api/v1/setting.txt")
+            .header("Accept", "text/plain")
+            .applyRonovaIdentityHeaders(username, pin)
+            .get()
+            .build()
+
+        try {
+            healthProbeClient.newCall(request).execute().use { response ->
+                if (response.code == 401) {
+                    return@withContext Result.failure(IOException(INVALID_CREDENTIALS_MESSAGE))
+                }
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(
+                        IOException(
+                            NetworkErrorMapper.mapHttpError(
+                                code = response.code,
+                                baseUrl = normalizedBase,
+                                path = "/api/v1/setting.txt",
+                                responseBody = response.body?.string()
+                            )
+                        )
+                    )
+                }
+                val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                Result.success(elapsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
+        }
+    }
+
     private fun Request.Builder.applyRonovaIdentityHeaders(
         username: String,
         pin: String
@@ -432,6 +613,34 @@ class RonovaServerClient(
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
+
+        private val healthProbeClient: OkHttpClient = defaultClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .writeTimeout(4, TimeUnit.SECONDS)
+            .build()
+
+        fun isTransientNetworkMessage(message: String?): Boolean {
+            val lower = message?.trim()?.lowercase().orEmpty()
+            if (lower.isEmpty()) return false
+            if (lower.contains("invalid username or pin") || lower.contains("401")) return false
+            return lower.contains("connection refused") ||
+                lower.contains("timed out") ||
+                lower.contains("timeout") ||
+                lower.contains("reset") ||
+                lower.contains("broken pipe") ||
+                lower.contains("eof") ||
+                lower.contains("502") ||
+                lower.contains("503") ||
+                lower.contains("504") ||
+                lower.contains("restarting") ||
+                lower.contains("unavailable") ||
+                lower.contains("failed to connect") ||
+                lower.contains("unable to connect") ||
+                lower.contains("unable to reach") ||
+                lower.contains("network") ||
+                lower.contains("socket")
+        }
 
         private val TEXT_PLAIN_MEDIA_TYPE = "text/plain; charset=utf-8".toMediaType()
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

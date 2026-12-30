@@ -169,6 +169,7 @@ class MozartExecutionManager(
                         baseUrl = baseUrl,
                         proposal = proposal,
                         chatId = conversationId,
+                        selectedModelOverride = state?.selection?.music,
                         username = username,
                         pin = pin
                     ).collect { event ->

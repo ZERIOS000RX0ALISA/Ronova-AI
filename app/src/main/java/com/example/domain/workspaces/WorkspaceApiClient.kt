@@ -3,6 +3,11 @@ package com.example.domain.workspaces
 import com.example.domain.error.NetworkErrorMapper
 import com.example.domain.ronova.RonovaServerClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -12,7 +17,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.IOException
+import java.io.InputStreamReader
+import java.util.concurrent.TimeUnit
 
 class WorkspaceNotFoundException(message: String) : IOException(message)
 
@@ -614,7 +622,8 @@ class WorkspaceApiClient(
         baseUrl: String,
         workspaceId: String? = null,
         username: String = "",
-        pin: String = ""
+        pin: String = "",
+        onProgressEvent: ((SilverPlaceProgressEvent) -> Unit)? = null
     ): Result<IndexingStatusResponse?> = withContext(Dispatchers.IO) {
         val normalizedBase = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
         if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
@@ -629,20 +638,26 @@ class WorkspaceApiClient(
             }
         }.toString()
 
+        val acceptHeader = if (onProgressEvent != null) {
+            "application/json, text/event-stream"
+        } else {
+            "application/json"
+        }
         val request = Request.Builder()
             .url(targetUrl)
-            .header("Accept", "application/json")
+            .header("Accept", acceptHeader)
             .applyRonovaIdentityHeaders(username, pin)
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
         try {
             client.newCall(request).execute().use { response ->
-                val bodyString = response.body?.string()
                 if (response.code == 401) {
                     return@withContext Result.failure(IOException(RonovaServerClient.INVALID_CREDENTIALS_MESSAGE))
                 }
+                val contentType = response.header("Content-Type").orEmpty()
                 if (!response.isSuccessful) {
+                    val bodyString = response.body?.string()
                     val msg = NetworkErrorMapper.mapHttpError(
                         code = response.code,
                         baseUrl = normalizedBase,
@@ -654,12 +669,193 @@ class WorkspaceApiClient(
                     }
                     return@withContext Result.failure(IOException(msg))
                 }
+                if (contentType.contains("text/event-stream", ignoreCase = true)) {
+                    val body = response.body ?: return@withContext Result.success(IndexingStatusResponse(isIndexing = true))
+                    parseSseStream(
+                        reader = BufferedReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)),
+                        workspaceFilter = workspaceId?.trim().orEmpty(),
+                        allowGenericEvents = true
+                    ) { evt ->
+                        onProgressEvent?.invoke(evt)
+                    }
+                    return@withContext Result.success(IndexingStatusResponse(isIndexing = true))
+                }
+                val bodyString = response.body?.string()
                 val parsed = bodyString?.let { WorkspaceJsonParser.parseIndexingStatus(it) }
                 Result.success(parsed)
             }
         } catch (e: Exception) {
             Result.failure(NetworkErrorMapper.mapException(e, normalizedBase))
         }
+    }
+
+    fun observeSilverPlaceProgress(
+        baseUrl: String,
+        workspaceId: String? = null,
+        username: String = "",
+        pin: String = ""
+    ): Flow<SilverPlaceProgressEvent> = flow {
+        val normalizedBase = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
+        if (normalizedBase.isBlank() || normalizedBase.toHttpUrlOrNull() == null) {
+            return@flow
+        }
+        val cleanWsId = workspaceId?.trim().orEmpty()
+        val sseClient = client.newBuilder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+
+        val primaryUrl = "$normalizedBase/api/silverplace/events".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.apply {
+                if (cleanWsId.isNotEmpty()) {
+                    addQueryParameter("workspace_id", cleanWsId)
+                }
+            }
+            ?.build()
+            ?.toString()
+            ?: return@flow
+
+        val fallbackUrl = "$normalizedBase/api/events".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.apply {
+                if (cleanWsId.isNotEmpty()) {
+                    addQueryParameter("workspace_id", cleanWsId)
+                }
+            }
+            ?.build()
+            ?.toString()
+
+        val candidateUrls = listOfNotNull(primaryUrl, fallbackUrl)
+        for (url in candidateUrls) {
+            if (!currentCoroutineContext().isActive) break
+            val request = Request.Builder()
+                .url(url)
+                .header("Accept", "text/event-stream")
+                .header("Cache-Control", "no-cache")
+                .applyRonovaIdentityHeaders(username, pin)
+                .get()
+                .build()
+
+            val call = sseClient.newCall(request)
+            try {
+                val shouldTryNext = call.execute().use { response ->
+                    if (response.code == 404 || response.code == 405 || response.code == 501) {
+                        true
+                    } else if (!response.isSuccessful) {
+                        false
+                    } else {
+                        val contentType = response.header("Content-Type").orEmpty()
+                        val body = response.body ?: return@use false
+                        if (contentType.contains("application/json", ignoreCase = true) &&
+                            !contentType.contains("text/event-stream", ignoreCase = true)
+                        ) {
+                            val jsonText = body.string()
+                            WorkspaceJsonParser.parseSilverPlaceProgressEvent(jsonText)?.let { evt ->
+                                if (matchesWorkspaceFilter(evt, cleanWsId)) {
+                                    emit(evt)
+                                }
+                            }
+                            return@use false
+                        }
+                        val reader = BufferedReader(InputStreamReader(body.byteStream(), Charsets.UTF_8))
+                        val isSharedEventsEndpoint = url == fallbackUrl
+                        parseSseStream(
+                            reader = reader,
+                            workspaceFilter = cleanWsId,
+                            allowGenericEvents = !isSharedEventsEndpoint
+                        ) { evt ->
+                            emit(evt)
+                        }
+                        false
+                    }
+                }
+                if (!shouldTryNext) break
+            } catch (_: Exception) {
+                call.cancel()
+                break
+            } finally {
+                call.cancel()
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private suspend fun parseSseStream(
+        reader: BufferedReader,
+        workspaceFilter: String,
+        allowGenericEvents: Boolean,
+        onEvent: suspend (SilverPlaceProgressEvent) -> Unit
+    ) {
+        reader.use { bufferedReader ->
+            var currentEventType: String? = null
+            val dataLines = mutableListOf<String>()
+
+            suspend fun flushFrame() {
+                if (dataLines.isEmpty()) {
+                    currentEventType = null
+                    return
+                }
+                val payload = dataLines.joinToString("\n").trim()
+                val eventType = currentEventType
+                dataLines.clear()
+                currentEventType = null
+                if (payload.isEmpty() || payload == "[DONE]") return
+
+                val isSilverPlaceEvent = eventType.equals("silverplace_progress", ignoreCase = true) ||
+                    (allowGenericEvents && (eventType.isNullOrBlank() || eventType.equals("progress", ignoreCase = true) || eventType.equals("message", ignoreCase = true)))
+                if (!isSilverPlaceEvent) {
+                    val obj = runCatching { JSONObject(payload) }.getOrNull()
+                    val innerType = obj?.optString("event", "")?.ifBlank { obj.optString("type", "") }.orEmpty()
+                    if (!innerType.equals("silverplace_progress", ignoreCase = true)) return
+                }
+
+                WorkspaceJsonParser.parseSilverPlaceProgressEvent(payload)?.let { evt ->
+                    if (matchesWorkspaceFilter(evt, workspaceFilter)) {
+                        onEvent(evt)
+                    }
+                }
+            }
+
+            while (currentCoroutineContext().isActive) {
+                val rawLine = bufferedReader.readLine() ?: break
+                val trimmed = rawLine.trim()
+                if (trimmed.isEmpty()) {
+                    flushFrame()
+                    continue
+                }
+                if (trimmed.startsWith(":")) {
+                    continue
+                }
+                if (trimmed.startsWith("event:")) {
+                    currentEventType = trimmed.removePrefix("event:").trim()
+                    continue
+                }
+                if (trimmed.startsWith("data:")) {
+                    val chunk = trimmed.removePrefix("data:").trim()
+                    if (chunk == "[DONE]") {
+                        flushFrame()
+                        break
+                    }
+                    dataLines.add(chunk)
+                    // Fast path: single-line complete JSON object dispatches immediately
+                    // even if the server omits an empty delimiter line between frames.
+                    if (dataLines.size == 1 && chunk.startsWith("{") && chunk.endsWith("}")) {
+                        val validJson = runCatching { JSONObject(chunk) }.isSuccess
+                        if (validJson) {
+                            flushFrame()
+                        }
+                    }
+                }
+            }
+            flushFrame()
+        }
+    }
+
+    private fun matchesWorkspaceFilter(
+        event: SilverPlaceProgressEvent,
+        workspaceFilter: String
+    ): Boolean {
+        if (workspaceFilter.isBlank() || event.workspaceId.isBlank()) return true
+        return event.workspaceId.equals(workspaceFilter, ignoreCase = true)
     }
 
     suspend fun updateSilverPlaceConfig(

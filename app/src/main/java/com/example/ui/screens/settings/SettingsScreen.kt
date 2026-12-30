@@ -45,11 +45,13 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -105,13 +107,20 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.ReasoningMode
 import com.example.domain.mozart.MozartEngineStatus
+import com.example.domain.overlay.FloatingOverlayMode
+import com.example.domain.overlay.FloatingOverlaySettings
+import com.example.domain.overlay.QuickChatThinkingLevel
 import com.example.domain.ronova.CatalogEntry
 import com.example.domain.ronova.RonovaServerCatalog
 import com.example.domain.ronova.RonovaServerState
 import com.example.domain.ronova.RonovaUserSelection
 import com.example.domain.safety.SafetyMode
+import com.example.domain.uitools.ClientUiToolsConfig
+import com.example.domain.uitools.UiToolComponent
 import com.example.domain.workspaces.IndexingEngineInfo
 import com.example.domain.workspaces.IndexingStatusResponse
+import com.example.localization.LocalAppStrings
+import com.example.localization.RonovaLocalization
 import com.example.ui.components.RonovaLogDialog
 import com.example.ui.components.RonovaPresetAvatar
 import com.example.ui.safety.SafetyPinDialog
@@ -139,6 +148,7 @@ private enum class SettingsSubDialog {
     APPEARANCE_LANGUAGE,
     SKILLS_PLUGINS,
     VOICE_AUDIO,
+    FLOATING_ASSISTANT,
     DIAGNOSTICS
 }
 
@@ -171,10 +181,22 @@ fun SettingsScreen(
     onTriggerGlobalIndexing: suspend () -> Result<Unit> = { Result.success(Unit) },
     onUpdateIndexingConfig: suspend (engineId: String, activeModel: String?, paths: List<String>?) -> Result<Unit> = { _, _, _ -> Result.success(Unit) },
     onSyncMozartStatus: () -> Unit = {},
+    onOpenVoiceAudioSettings: (() -> Unit)? = null,
+    onOpenPermissionsDiagnostics: (() -> Unit)? = null,
+    onOpenRonovaSettings: (() -> Unit)? = null,
+    onOpenRoTeViaAuditLog: (() -> Unit)? = null,
+    floatingOverlaySettings: FloatingOverlaySettings = FloatingOverlaySettings(),
+    onToggleFloatingOverlay: (Boolean) -> Unit = {},
+    onSelectFloatingMode: (FloatingOverlayMode) -> Unit = {},
+    onSelectQuickChatModel: (String) -> Unit = {},
+    onSelectQuickChatThinking: (QuickChatThinkingLevel) -> Unit = {},
+    clientUiToolsConfig: ClientUiToolsConfig = ClientUiToolsConfig(),
+    onToggleUiTool: (UiToolComponent, Boolean) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
 
+    val strings = LocalAppStrings.current
     val coroutineScope = rememberCoroutineScope()
     var activeDialog by remember { mutableStateOf<SettingsSubDialog?>(null) }
     var pendingTargetSafetyMode by remember { mutableStateOf<SafetyMode?>(null) }
@@ -242,19 +264,19 @@ fun SettingsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = strings.back,
                             tint = PaleSilverIvory
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Settings",
+                            text = strings.settingsTitle,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = PaleSilverIvory
                         )
                         Text(
-                            text = "Identity, telemetry & model preferences",
+                            text = strings.settingsSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MutedAsh
                         )
@@ -280,7 +302,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Section: Identity & Usage (flat list directly on obsidian canvas)
-                SettingsSectionHeader(title = "IDENTITY & USAGE")
+                SettingsSectionHeader(title = strings.identityAndUsage)
 
                 Row(
                     modifier = Modifier
@@ -299,7 +321,7 @@ fun SettingsScreen(
                         showSelectionRing = false
                     )
                     Text(
-                        text = "Local Profile",
+                        text = strings.localProfile,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
                         color = PaleSilverIvory,
@@ -325,7 +347,7 @@ fun SettingsScreen(
                 SettingsGroupRow(
                     icon = Icons.Default.DataUsage,
                     iconTint = HorizonFlare,
-                    title = "Usage & Context",
+                    title = strings.usageAndContext,
                     valueText = usageSummary,
                     testTag = "settings_row_usage_context",
                     onClick = onOpenUsageAndContext
@@ -334,21 +356,48 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Section: Preferences
-                SettingsSectionHeader(title = "PREFERENCES")
+                SettingsSectionHeader(title = strings.preferences)
 
                 SettingsGroupRow(
                     icon = Icons.Default.Dns,
                     iconTint = if (serverState.isConnected) StatusSuccessEmerald else RonovaCrimson,
-                    title = "Ronova Server & Models",
-                    valueText = if (serverState.isConnected) "Connected" else "Setup",
+                    title = strings.ronovaServerAndModels,
+                    valueText = if (serverState.isConnected) strings.connected else "Setup",
                     testTag = "settings_row_ronova_server",
                     onClick = onOpenRonovaServer
                 )
                 RowDivider()
                 SettingsGroupRow(
+                    icon = Icons.Default.Shield,
+                    iconTint = HorizonFlare,
+                    title = strings.ronovaAndRoTeVia,
+                    valueText = "Brain • Layers • Blacklist",
+                    testTag = "settings_row_ronova_rotevia",
+                    onClick = { onOpenRonovaSettings?.invoke() }
+                )
+                RowDivider()
+                SettingsGroupRow(
+                    icon = Icons.Default.Layers,
+                    iconTint = if (floatingOverlaySettings.overlayEnabled) StatusSuccessEmerald else RonovaCrimson,
+                    title = strings.floatingAssistantAndArc,
+                    valueText = "${if (floatingOverlaySettings.overlayEnabled) "ON" else "OFF"} • ${floatingOverlaySettings.floatingMode.displayName}",
+                    testTag = "settings_row_floating_assistant",
+                    onClick = { activeDialog = SettingsSubDialog.FLOATING_ASSISTANT }
+                )
+                RowDivider()
+                SettingsGroupRow(
+                    icon = Icons.Default.BugReport,
+                    iconTint = GazeGold,
+                    title = strings.roteviaAuditLog,
+                    valueText = "History & outcomes",
+                    testTag = "settings_row_rotevia_audit",
+                    onClick = { onOpenRoTeViaAuditLog?.invoke() }
+                )
+                RowDivider()
+                SettingsGroupRow(
                     icon = Icons.Default.AutoAwesome,
                     iconTint = HorizonFlare,
-                    title = "AI Persona",
+                    title = strings.aiPersona,
                     valueText = "${serverState.personaTraits.size} traits",
                     testTag = "settings_row_ai_persona",
                     onClick = { activeDialog = SettingsSubDialog.AI_PERSONA }
@@ -357,7 +406,7 @@ fun SettingsScreen(
                 SettingsGroupRow(
                     icon = Icons.Default.Psychology,
                     iconTint = HorizonFlare,
-                    title = "Generation & Reasoning",
+                    title = strings.generationAndReasoning,
                     valueText = "${serverState.defaultReasoningMode.chipLabel} • ${formatContextTurnsLabel(serverState.contextWindowTurns)} • T ${String.format(Locale.US, "%.1f", serverState.generationTemperature)}",
                     testTag = "settings_row_generation_reasoning",
                     onClick = { activeDialog = SettingsSubDialog.GENERATION_REASONING }
@@ -366,7 +415,7 @@ fun SettingsScreen(
                 SettingsGroupRow(
                     icon = Icons.Default.Language,
                     iconTint = HorizonFlare,
-                    title = "Appearance & Language",
+                    title = strings.appearanceAndLanguage,
                     valueText = AppLanguage.fromCode(currentSettings.language).displayName,
                     testTag = "settings_row_appearance_language",
                     onClick = { activeDialog = SettingsSubDialog.APPEARANCE_LANGUAGE }
@@ -375,20 +424,116 @@ fun SettingsScreen(
                 SettingsGroupRow(
                     icon = Icons.Default.Extension,
                     iconTint = HorizonFlare,
-                    title = "Skills & Plugins",
+                    title = strings.skillsAndPlugins,
                     valueText = if (serverState.miyoEnabled) "SilverPlace ON • Collam" else "SilverPlace OFF • Collam",
                     testTag = "settings_row_skills_plugins",
                     onClick = { activeDialog = SettingsSubDialog.SKILLS_PLUGINS }
                 )
                 RowDivider()
+                val activeVoiceSummary = remember(
+                    serverState.audioCatalog,
+                    serverState.activeVoiceId,
+                    serverState.selection.tts
+                ) {
+                    val item = serverState.resolveActiveVoiceItem()
+                    if (item != null) {
+                        "${item.personality} • ${item.tier.badgeLabel}"
+                    } else if (serverState.activeVoiceId.isNotBlank()) {
+                        serverState.activeVoiceId
+                    } else {
+                        "TTS / STT"
+                    }
+                }
                 SettingsGroupRow(
                     icon = Icons.Default.GraphicEq,
-                    iconTint = MutedAsh,
-                    title = "Voice & Audio",
-                    valueText = "TTS / STT",
+                    iconTint = HorizonFlare,
+                    title = strings.voiceAndAudio,
+                    valueText = activeVoiceSummary,
                     testTag = "settings_row_voice_audio",
-                    onClick = { activeDialog = SettingsSubDialog.VOICE_AUDIO }
+                    onClick = {
+                        if (onOpenVoiceAudioSettings != null) {
+                            onOpenVoiceAudioSettings()
+                        } else {
+                            activeDialog = SettingsSubDialog.VOICE_AUDIO
+                        }
+                    }
                 )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Section: UI Tools (On-Demand Client Specs)
+                SettingsSectionHeader(title = strings.uiToolsSection)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_section_ui_tools")
+                ) {
+                    UiToolComponent.entries.forEachIndexed { idx, component ->
+                        val isEnabled = clientUiToolsConfig.isEnabled(component)
+                        val titleText = when (component) {
+                            UiToolComponent.CHART -> strings.uiToolCharts
+                            UiToolComponent.MERMAID -> strings.uiToolMermaid
+                            UiToolComponent.SVG -> strings.uiToolSvg
+                            UiToolComponent.CHECKLIST -> strings.uiToolChecklist
+                        }
+                        val rowIcon = when (component) {
+                            UiToolComponent.CHART -> Icons.Default.DataUsage
+                            UiToolComponent.MERMAID -> Icons.Default.AutoAwesome
+                            UiToolComponent.SVG -> Icons.Default.Extension
+                            UiToolComponent.CHECKLIST -> Icons.Default.Check
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onToggleUiTool(component, !isEnabled) }
+                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                                .testTag("ui_tool_row_${component.wireName}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = rowIcon,
+                                contentDescription = null,
+                                tint = if (isEnabled) HorizonFlare else MutedAsh,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = titleText,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = PaleSilverIvory,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = component.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MutedAsh,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Switch(
+                                checked = isEnabled,
+                                onCheckedChange = { checked -> onToggleUiTool(component, checked) },
+                                modifier = Modifier.testTag("ui_tool_toggle_${component.wireName}"),
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = RonovaCrimson,
+                                    uncheckedThumbColor = MutedAsh,
+                                    uncheckedTrackColor = ElevatedCrimsonSlate
+                                )
+                            )
+                        }
+                        if (idx < UiToolComponent.entries.lastIndex) {
+                            RowDivider()
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -666,6 +811,17 @@ fun SettingsScreen(
                 SettingsSectionHeader(title = "DIAGNOSTICS")
 
                 SettingsGroupRow(
+                    icon = Icons.Default.Security,
+                    iconTint = HorizonFlare,
+                    title = "Permissions & Diagnostics",
+                    valueText = "Mic Meter • App Access",
+                    testTag = "settings_row_permissions_diagnostics",
+                    onClick = { onOpenPermissionsDiagnostics?.invoke() }
+                )
+
+                RowDivider()
+
+                SettingsGroupRow(
                     icon = Icons.Default.BugReport,
                     iconTint = RonovaCrimson,
                     title = "Ronova Log",
@@ -734,6 +890,22 @@ fun SettingsScreen(
         SettingsSubDialog.VOICE_AUDIO -> {
             VoiceAudioDialog(
                 serverState = serverState,
+                onDismiss = { activeDialog = null }
+            )
+        }
+
+        SettingsSubDialog.FLOATING_ASSISTANT -> {
+            FloatingAssistantSettingsDialog(
+                overlaySettings = floatingOverlaySettings,
+                catalogModels = serverState.catalog?.llmModels.orEmpty(),
+                onToggleOverlay = onToggleFloatingOverlay,
+                onSelectMode = onSelectFloatingMode,
+                onSelectQuickChatModel = onSelectQuickChatModel,
+                onSelectThinkingLevel = onSelectQuickChatThinking,
+                onOpenPermissions = {
+                    activeDialog = null
+                    onOpenPermissionsDiagnostics?.invoke()
+                },
                 onDismiss = { activeDialog = null }
             )
         }
@@ -1964,6 +2136,7 @@ private fun AppearanceLanguageDialog(
     onSave: (AppSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var selectedLanguage by remember { mutableStateOf(AppLanguage.fromCode(currentSettings.language)) }
 
     AlertDialog(
@@ -1971,7 +2144,7 @@ private fun AppearanceLanguageDialog(
         containerColor = SmokedCrimsonSlate,
         titleContentColor = PaleSilverIvory,
         textContentColor = PaleSilverIvory,
-        title = { Text("Appearance & Language") },
+        title = { Text(strings.appearanceAndLanguage) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1988,13 +2161,13 @@ private fun AppearanceLanguageDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Ronova Obsidian",
+                            text = strings.obsidianThemeTitle,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = PaleSilverIvory
                         )
                         Text(
-                            text = "Obsidian & Crimson theme active",
+                            text = strings.obsidianThemeSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MutedAsh
                         )
@@ -2040,11 +2213,7 @@ private fun AppearanceLanguageDialog(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = PaleSilverIvory
                             )
-                            val dirSubtitle = when (lang) {
-                                AppLanguage.SYSTEM -> "Follows Android system language"
-                                AppLanguage.ENGLISH -> "Left-to-Right (LTR) interface"
-                                AppLanguage.ARABIC -> "Right-to-Left (RTL) interface"
-                            }
+                            val dirSubtitle = RonovaLocalization.directionSubtitle(lang, strings)
                             Text(
                                 text = dirSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
@@ -2068,9 +2237,11 @@ private fun AppearanceLanguageDialog(
             Button(
                 onClick = { onSave(currentSettings.copy(language = selectedLanguage.code)) },
                 colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson, contentColor = Color.White),
-                modifier = Modifier.heightIn(min = 48.dp)
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("save_language_dialog_button")
             ) {
-                Text("Save")
+                Text(strings.save)
             }
         },
         dismissButton = {
@@ -2078,7 +2249,7 @@ private fun AppearanceLanguageDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel", color = MutedAsh)
+                Text(strings.cancel, color = MutedAsh)
             }
         }
     )
@@ -2240,3 +2411,220 @@ private fun VoiceAudioDialog(
         }
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FloatingAssistantSettingsDialog(
+    overlaySettings: FloatingOverlaySettings,
+    catalogModels: List<CatalogEntry>,
+    onToggleOverlay: (Boolean) -> Unit,
+    onSelectMode: (FloatingOverlayMode) -> Unit,
+    onSelectQuickChatModel: (String) -> Unit,
+    onSelectThinkingLevel: (QuickChatThinkingLevel) -> Unit,
+    onOpenPermissions: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var modelMenuExpanded by remember { mutableStateOf(false) }
+    val modelOptions = remember(catalogModels) {
+        (listOf(RonovaUserSelection.AUTO) + catalogModels.map { it.name }.filter { it.isNotBlank() }).distinct()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SmokedCrimsonSlate,
+        titleContentColor = PaleSilverIvory,
+        textContentColor = PaleSilverIvory,
+        title = { Text("Floating Assistant & Arc") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Enable / Disable Floating Overlay
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onToggleOverlay(!overlaySettings.overlayEnabled) }
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Enable Floating Orb",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PaleSilverIvory
+                        )
+                        Text(
+                            text = "Dynamic Radial Arc over apps, Quick Chat, Translate & Kill Switch",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedAsh
+                        )
+                    }
+                    Switch(
+                        checked = overlaySettings.overlayEnabled,
+                        onCheckedChange = onToggleOverlay,
+                        modifier = Modifier.testTag("floating_overlay_enabled_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = RonovaCrimson,
+                            uncheckedThumbColor = MutedAsh,
+                            uncheckedTrackColor = ElevatedCrimsonSlate
+                        )
+                    )
+                }
+
+                HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
+
+                // Floating Mode (Crimson Orb vs Chibi Companion)
+                Text(
+                    text = "Floating Mode",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = HorizonFlare
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FloatingOverlayMode.entries.forEach { mode ->
+                        val selected = overlaySettings.floatingMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectMode(mode) },
+                            label = { Text(mode.displayName) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RonovaCrimson.copy(alpha = 0.28f),
+                                selectedLabelColor = PaleSilverIvory,
+                                containerColor = ElevatedCrimsonSlate,
+                                labelColor = MutedAsh
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = CrimsonBorderSubtle,
+                                selectedBorderColor = RonovaCrimson
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("floating_mode_${mode.wireValue}")
+                        )
+                    }
+                }
+
+                // Quick Chat Default Model
+                Text(
+                    text = "Quick Chat Default Model",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = HorizonFlare
+                )
+                Box {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { modelMenuExpanded = true },
+                        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PaleSilverIvory),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("floating_quick_chat_model_selector")
+                    ) {
+                        Text(
+                            text = overlaySettings.quickChatModel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Select Quick Chat Model",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = modelMenuExpanded,
+                        onDismissRequest = { modelMenuExpanded = false },
+                        containerColor = SmokedCrimsonSlate
+                    ) {
+                        modelOptions.forEach { modelName ->
+                            DropdownMenuItem(
+                                text = { Text(modelName, color = PaleSilverIvory) },
+                                onClick = {
+                                    onSelectQuickChatModel(modelName)
+                                    modelMenuExpanded = false
+                                },
+                                modifier = Modifier.testTag("floating_model_option_$modelName")
+                            )
+                        }
+                    }
+                }
+
+                // Thinking Level (low, medium, high)
+                Text(
+                    text = "Quick Chat Thinking Level",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = HorizonFlare
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    QuickChatThinkingLevel.entries.forEach { level ->
+                        val selected = overlaySettings.quickChatThinkingLevel == level
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectThinkingLevel(level) },
+                            label = { Text(level.displayName) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RonovaCrimson.copy(alpha = 0.28f),
+                                selectedLabelColor = PaleSilverIvory,
+                                containerColor = ElevatedCrimsonSlate,
+                                labelColor = MutedAsh
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = CrimsonBorderSubtle,
+                                selectedBorderColor = RonovaCrimson
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("floating_thinking_${level.wireValue}")
+                        )
+                    }
+                }
+
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onOpenPermissions,
+                    border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = HorizonFlare),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("floating_open_permissions_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Security,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Guided Permissions (Overlay, Alarms, Screen)")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson, contentColor = Color.White),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Done")
+            }
+        }
+    )
+}
+

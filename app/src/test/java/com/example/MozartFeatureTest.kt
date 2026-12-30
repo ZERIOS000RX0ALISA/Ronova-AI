@@ -499,4 +499,81 @@ class MozartFeatureTest {
         assertEquals("trk_studio_1", fakeAudio.lastToggledTrack?.id)
         assertTrue(fakeAudio.playbackState.value.isPlaying)
     }
+
+    @Test
+    fun mozartExecutePayload_hasSingleModelKey_and_parsesDurationSecAndInstrumentalMarkers(): Unit = runBlocking {
+        // 1. Verify duration_sec + [Instrumental] / "instrumental" / null / empty lyrics parsing
+        val pDurationSec = MozartJsonParser.parseProposal(
+            """{"mozart_proposal":{"proposal_id":"p_dur","model":"acestep-v1.5-xl-turbo","prompt":"Midnight rain","duration_sec":25,"bpm":64,"lyrics":"[Instrumental]"}}"""
+        )
+        assertNotNull(pDurationSec)
+        assertEquals(25, pDurationSec!!.durationSeconds)
+        assertTrue(pDurationSec.isEffectivelyInstrumental())
+        assertEquals("25s • 64 BPM • Instrumental", pDurationSec.metadataSummaryChip())
+
+        val pLowercaseInstrumental = MozartJsonParser.parseProposal(
+            """{"mozart_proposal":{"proposal_id":"p_low","model":"acestep-v1.5-xl-turbo","prompt":"Lo-fi sunset","duration":40,"lyrics":"instrumental","instrumental":false}}"""
+        )
+        assertNotNull(pLowercaseInstrumental)
+        assertEquals(40, pLowercaseInstrumental!!.durationSeconds)
+        assertEquals("40s • Instrumental", pLowercaseInstrumental.metadataSummaryChip())
+
+        val pNullLyrics = MozartJsonParser.parseProposal(
+            """{"mozart_proposal":{"proposal_id":"p_null","model":"acestep-v1.5-xl-turbo","prompt":"Strings","lyrics":null,"instrumental":false}}"""
+        )
+        assertNotNull(pNullLyrics)
+        assertEquals(60, pNullLyrics!!.durationSeconds)
+        assertEquals("60s • Instrumental", pNullLyrics.metadataSummaryChip())
+
+        val pVocals = MozartJsonParser.parseProposal(
+            """{"mozart_proposal":{"proposal_id":"p_voc","model":"acestep-v1.5-xl-turbo","prompt":"Pop ballad","duration_sec":30,"bpm":92,"lyrics":"[Verse]\nShadows fade at dawn","instrumental":false}}"""
+        )
+        assertNotNull(pVocals)
+        assertEquals("30s • 92 BPM • Vocals", pVocals!!.metadataSummaryChip())
+
+        // 2. Verify POST /api/mozart/execute JSON payload has unique keys and "model" appears exactly once
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"job_id":"j_single_model","status":"completed","track":{"id":"t_single","job_id":"j_single_model","audio_url":"/api/mozart/audio/j_single_model"}}""")
+        )
+        server.start()
+        try {
+            val client = MozartClient()
+            val baseUrl = server.url("").toString().trimEnd('/')
+            client.streamExecute(
+                baseUrl = baseUrl,
+                proposal = pDurationSec,
+                chatId = "conv_unique_model",
+                selectedModelOverride = "acestep-v1.5-xl-turbo"
+            ).toList()
+
+            val recorded = server.takeRequest()
+            val rawJson = recorded.body.readUtf8()
+            val modelOccurrences = Regex(""""model"\s*:""").findAll(rawJson).count()
+            assertEquals("Expected single \"model\" key in execute payload: $rawJson", 1, modelOccurrences)
+            val jsonObj = org.json.JSONObject(rawJson)
+            assertEquals("acestep-v1.5-xl-turbo", jsonObj.getString("model"))
+            assertEquals(25, jsonObj.getInt("duration_sec"))
+            assertEquals(true, jsonObj.getBoolean("instrumental"))
+            assertFalse(jsonObj.has("lyrics"))
+        } finally {
+            server.shutdown()
+        }
+
+        // 3. Verify UI chip displays "25s • 64 BPM • Instrumental"
+        composeTestRule.setContent {
+            RonovaTheme(darkTheme = true) {
+                MozartApprovalCard(
+                    proposal = pDurationSec,
+                    onExecute = {},
+                    onQuickTweak = { _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("25s • 64 BPM • Instrumental").assertIsDisplayed()
+        Unit
+    }
 }

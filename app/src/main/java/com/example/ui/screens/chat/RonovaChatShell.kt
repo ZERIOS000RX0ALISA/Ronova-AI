@@ -1,7 +1,13 @@
 package com.example.ui.screens.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -38,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -51,7 +58,9 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -76,6 +85,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import com.example.domain.safety.SafetyMode
+import com.example.localization.LocalAppStrings
 import com.example.ui.safety.KidsModeTopStatusPill
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -139,6 +149,12 @@ internal fun resolveActiveTierLabel(
     ronovaServerState: RonovaServerState,
     isRonovaServerActive: Boolean
 ): String {
+    val category = activeCategory.trim().lowercase()
+    when (category) {
+        ProfileCategory.FLASH -> return "Flash"
+        ProfileCategory.SYSTEM -> return "Think"
+        ProfileCategory.ASTRA -> return "Astra"
+    }
     val selectedModel = currentProfile?.selectedModel?.trim().orEmpty()
     if ((isRonovaServerActive || ronovaServerState.isConnected) && selectedModel.isNotEmpty()) {
         val sel = ronovaServerState.selection
@@ -148,11 +164,11 @@ internal fun resolveActiveTierLabel(
             sel.astra.equals(selectedModel, ignoreCase = true) -> return "Astra"
         }
     }
-    val category = activeCategory.ifBlank { currentProfile?.category.orEmpty() }
+    val fallbackCategory = currentProfile?.category.orEmpty()
     return when {
-        category.equals(ProfileCategory.FLASH, ignoreCase = true) -> "Flash"
-        category.equals(ProfileCategory.SYSTEM, ignoreCase = true) -> "Think"
-        category.equals(ProfileCategory.ASTRA, ignoreCase = true) -> "Astra"
+        fallbackCategory.equals(ProfileCategory.FLASH, ignoreCase = true) -> "Flash"
+        fallbackCategory.equals(ProfileCategory.SYSTEM, ignoreCase = true) -> "Think"
+        fallbackCategory.equals(ProfileCategory.ASTRA, ignoreCase = true) -> "Astra"
         currentProfile != null -> currentProfile.name.ifBlank { "Model" }
         else -> "Model"
     }
@@ -176,6 +192,7 @@ internal fun RonovaTopBar(
     ronovaServerState: RonovaServerState = RonovaServerState(),
     isRonovaServerActive: Boolean = false,
     connectionHealth: ConnectionHealthStatus = ConnectionHealthStatus.DISCONNECTED,
+    isAutoReconnecting: Boolean = false,
     onOpenDrawer: () -> Unit,
     onOpenServerStatus: () -> Unit = {},
     onOpenModelPicker: () -> Unit = onOpenServerStatus,
@@ -183,10 +200,11 @@ internal fun RonovaTopBar(
     onNewChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val controllerLabel = when {
-        isRonovaServerActive -> "Ronova Server"
+        isRonovaServerActive -> strings.ronovaServer
         currentProfile != null -> currentProfile.name.ifBlank { "Endpoint" }
-        ronovaServerState.isConnected -> "Ronova Server"
+        ronovaServerState.isConnected -> strings.ronovaServer
         else -> "No endpoint"
     }
     val parsedPort = remember(ronovaServerState, currentProfile) {
@@ -205,18 +223,37 @@ internal fun RonovaTopBar(
         }
     }
 
-    val (dotColor, statusDescription) = when (connectionHealth) {
-        ConnectionHealthStatus.CONNECTED_STRONG -> StatusSuccessEmerald to "Connected"
-        ConnectionHealthStatus.WEAK_OR_CONNECTING -> StatusWarningOrange to "Connecting or weak connection"
+    val effectiveHealth = if (isAutoReconnecting) {
+        ConnectionHealthStatus.WEAK_OR_CONNECTING
+    } else {
+        connectionHealth
+    }
+
+    val (dotColor, statusDescription) = when (effectiveHealth) {
+        ConnectionHealthStatus.CONNECTED_STRONG -> StatusSuccessEmerald to strings.connected
+        ConnectionHealthStatus.WEAK_OR_CONNECTING -> StatusWarningOrange to if (isAutoReconnecting) "Reconnecting" else "Connecting or weak connection"
         ConnectionHealthStatus.DISCONNECTED -> StatusErrorCrimson to "Disconnected"
     }
 
+    val pulseTransition = rememberInfiniteTransition(label = "topbar_connection_pulse")
+    val pulseFraction by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "topbar_dot_pulse_fraction"
+    )
+    val isPulsing = effectiveHealth == ConnectionHealthStatus.WEAK_OR_CONNECTING
+
     val statusCompactText = buildString {
         append(
-            when (connectionHealth) {
-                ConnectionHealthStatus.CONNECTED_STRONG -> "Connected"
-                ConnectionHealthStatus.WEAK_OR_CONNECTING -> "Connecting"
-                ConnectionHealthStatus.DISCONNECTED -> "Offline"
+            when {
+                isAutoReconnecting -> "Reconnecting"
+                effectiveHealth == ConnectionHealthStatus.CONNECTED_STRONG -> strings.connected
+                effectiveHealth == ConnectionHealthStatus.WEAK_OR_CONNECTING -> "Connecting"
+                else -> strings.offline
             }
         )
         if ((isRonovaServerActive || ronovaServerState.isConnected || ronovaServerState.serverBaseUrl.isNotBlank()) && parsedPort != null) {
@@ -279,6 +316,14 @@ internal fun RonovaTopBar(
                     Box(
                         modifier = Modifier
                             .size(7.dp)
+                            .graphicsLayer {
+                                if (isPulsing) {
+                                    val s = 0.85f + 0.35f * pulseFraction
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = 0.45f + 0.55f * pulseFraction
+                                }
+                            }
                             .clip(CircleShape)
                             .background(dotColor)
                             .semantics { contentDescription = statusDescription }
@@ -349,7 +394,7 @@ internal fun RonovaTopBar(
             ) {
                 Icon(
                     imageVector = Icons.Default.EditNote,
-                    contentDescription = "New Chat",
+                    contentDescription = strings.newChat,
                     tint = HorizonFlare,
                     modifier = Modifier.size(23.dp)
                 )
@@ -513,6 +558,7 @@ internal fun RonovaEmptyChatHero(
             )
 
             if (profile == null) {
+                val heroStrings = LocalAppStrings.current
                 Spacer(modifier = Modifier.height(20.dp))
                 Row(
                     modifier = Modifier
@@ -535,7 +581,7 @@ internal fun RonovaEmptyChatHero(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Connect Model Endpoint",
+                        text = heroStrings.connectModelEndpoint,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = PaleSilverIvory
@@ -560,6 +606,8 @@ internal fun RonovaNavigationDrawerSheet(
     pinnedConversationIds: Set<String> = emptySet(),
     onCloseDrawer: () -> Unit,
     onNewChat: () -> Unit,
+    onOpenAgent: () -> Unit = {},
+    isAgentRunning: Boolean = false,
     onOpenStudio: () -> Unit = {},
     onOpenWorkspaces: () -> Unit = {},
     onOpenLibrary: () -> Unit = onOpenStudio,
@@ -575,6 +623,7 @@ internal fun RonovaNavigationDrawerSheet(
     onOpenLocalProfile: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var isSearchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var isPinnedExpanded by remember { mutableStateOf(true) }
@@ -665,7 +714,7 @@ internal fun RonovaNavigationDrawerSheet(
                     onValueChange = { searchQuery = it },
                     placeholder = {
                         Text(
-                            text = "Search chats...",
+                            text = strings.searchChats,
                             style = MaterialTheme.typography.bodySmall,
                             color = MutedAsh
                         )
@@ -720,18 +769,38 @@ internal fun RonovaNavigationDrawerSheet(
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        DrawerNavRow(
-                            icon = Icons.Default.Collections,
-                            label = "Studio",
-                            testTag = "drawer_studio_button",
-                            onClick = {
-                                onCloseDrawer()
-                                onOpenStudio()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                DrawerNavRow(
+                                    icon = Icons.Default.PhoneAndroid,
+                                    label = strings.agent,
+                                    showActiveDot = isAgentRunning,
+                                    testTag = "drawer_agent_button",
+                                    onClick = {
+                                        onCloseDrawer()
+                                        onOpenAgent()
+                                    }
+                                )
                             }
-                        )
+                            Box(modifier = Modifier.weight(1f)) {
+                                DrawerNavRow(
+                                    icon = Icons.Default.Collections,
+                                    label = strings.studio,
+                                    testTag = "drawer_studio_button",
+                                    onClick = {
+                                        onCloseDrawer()
+                                        onOpenStudio()
+                                    }
+                                )
+                            }
+                        }
                         DrawerNavRow(
                             icon = Icons.Default.Folder,
-                            label = "Workspaces",
+                            label = strings.workspaces,
                             trailingBadge = currentWorkspace?.name?.takeIf {
                                 it.isNotBlank() && it != "Default Workspace"
                             },
@@ -743,7 +812,7 @@ internal fun RonovaNavigationDrawerSheet(
                         )
                         DrawerNavRow(
                             icon = Icons.Default.PhotoLibrary,
-                            label = "Library",
+                            label = strings.library,
                             testTag = "drawer_library_button",
                             onClick = {
                                 onCloseDrawer()
@@ -923,7 +992,7 @@ internal fun RonovaNavigationDrawerSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "New Chat",
+                        text = strings.newChat,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = PaleSilverIvory,
@@ -940,11 +1009,11 @@ internal fun RonovaNavigationDrawerSheet(
                         ?: ronovaServerState.catalog?.portModel?.takeIf { it > 0 }
                 }
                 val serverStatusLabel = if (parsedPort != null) {
-                    "Ronova Server • :$parsedPort"
+                    "${strings.ronovaServer} • :$parsedPort"
                 } else if (isServerConnected) {
-                    "Ronova Server • Connected"
+                    "${strings.ronovaServer} • ${strings.connected}"
                 } else {
-                    "Ronova Server • :1234"
+                    "${strings.ronovaServer} • :1234"
                 }
 
                 val serverInteraction = remember { MutableInteractionSource() }
@@ -1039,7 +1108,7 @@ internal fun RonovaNavigationDrawerSheet(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
+                            contentDescription = strings.settings,
                             tint = PaleSilverIvory,
                             modifier = Modifier.size(20.dp)
                         )
@@ -1055,6 +1124,7 @@ private fun DrawerNavRow(
     icon: ImageVector,
     label: String,
     trailingBadge: String? = null,
+    showActiveDot: Boolean = false,
     testTag: String,
     onClick: () -> Unit
 ) {
@@ -1099,6 +1169,15 @@ private fun DrawerNavRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (showActiveDot) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(RonovaCrimson)
+                        .testTag("${testTag}_active_dot")
+                )
+            }
         }
         if (!trailingBadge.isNullOrBlank()) {
             Text(
@@ -1244,13 +1323,67 @@ private fun DrawerConversationRow(
     }
 }
 
-private data class SelectModelListEntry(
-    val key: String,
-    val name: String,
-    val subtitle: String,
-    val isSelected: Boolean,
-    val onClick: () -> Unit
+private data class TierSlotEntry(
+    val category: String,
+    val tagSuffix: String,
+    val title: String,
+    val assignedModel: String,
+    val icon: ImageVector,
+    val isSelected: Boolean
 )
+
+internal fun resolveTierAssignedModelName(
+    tierCategory: String,
+    activeCategory: String,
+    activeModelName: String,
+    profiles: List<EndpointProfile>,
+    activeCategoryProfiles: Map<String, String>,
+    ronovaServerState: RonovaServerState,
+    isRonovaServerActive: Boolean
+): String {
+    val mappedProfileId = activeCategoryProfiles[tierCategory]
+    val mappedProfile = profiles.firstOrNull { it.id == mappedProfileId }
+        ?: profiles.firstOrNull { it.category.equals(tierCategory, ignoreCase = true) }
+    val isMappedRonova = mappedProfile != null && (
+        mappedProfile.id == ronovaServerState.endpointProfileId ||
+            mappedProfile.id == RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID
+        )
+    val ronovaRaw = when (tierCategory.lowercase()) {
+        ProfileCategory.FLASH -> ronovaServerState.selection.flash
+        ProfileCategory.SYSTEM -> ronovaServerState.selection.think
+        else -> ronovaServerState.selection.astra
+    }.trim()
+    val hasExplicitRonovaModel = ronovaRaw.isNotEmpty() &&
+        !ronovaRaw.equals(com.example.domain.ronova.RonovaUserSelection.AUTO, ignoreCase = true)
+
+    if (ronovaServerState.isConnected || isRonovaServerActive) {
+        if (hasExplicitRonovaModel) {
+            return ronovaRaw
+        }
+        if (mappedProfile != null && !isMappedRonova) {
+            return mappedProfile.selectedModel.ifBlank { mappedProfile.name.ifBlank { "Configured" } }
+        }
+        val resolvedFromCatalog = RonovaServerClient.resolveModelForCategory(
+            category = tierCategory,
+            selection = ronovaServerState.selection,
+            catalog = ronovaServerState.catalog
+        )
+        if (resolvedFromCatalog.isNotBlank()) {
+            return resolvedFromCatalog
+        }
+    }
+
+    if (mappedProfile != null) {
+        return mappedProfile.selectedModel.ifBlank { mappedProfile.name.ifBlank { "Configured" } }
+    }
+    if (hasExplicitRonovaModel) {
+        return ronovaRaw
+    }
+    if (activeCategory.equals(tierCategory, ignoreCase = true) && activeModelName.isNotBlank()) {
+        return activeModelName
+    }
+    return "Not configured"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1259,80 +1392,80 @@ internal fun ModelPickerBottomSheet(
     selectedProfileId: String?,
     activeModelName: String = "",
     activeCategory: String,
-    selectedReasoningMode: ReasoningMode = ReasoningMode.AUTO,
-    effectiveReasoningMode: ReasoningMode = ReasoningMode.HIGH,
+    activeCategoryProfiles: Map<String, String> = emptyMap(),
+    selectedReasoningMode: ReasoningMode = ReasoningMode.LOW,
+    effectiveReasoningMode: ReasoningMode = ReasoningMode.LOW,
     ronovaServerState: RonovaServerState = RonovaServerState(),
     isRonovaServerActive: Boolean = false,
+    onSelectTier: (String) -> Unit = {},
     onSelectReasoningMode: (ReasoningMode) -> Unit = {},
     onSelectRonovaModel: (String) -> Unit = {},
-    onSelect: (EndpointProfile) -> Unit,
+    onSelect: (EndpointProfile) -> Unit = {},
     onDismiss: () -> Unit,
     onAddNew: () -> Unit,
     onOpenRonovaServerPanel: () -> Unit = onAddNew
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val catalogModels = ronovaServerState.catalog?.llmModels.orEmpty()
-    val showCatalogModels = ronovaServerState.isConnected && catalogModels.isNotEmpty()
+    val effectiveActiveTier = activeCategory.ifBlank { ProfileCategory.FLASH }
 
-    val entries = remember(
+    val tierEntries = remember(
         profiles,
-        selectedProfileId,
+        activeCategoryProfiles,
         activeModelName,
+        effectiveActiveTier,
         ronovaServerState,
-        isRonovaServerActive,
-        showCatalogModels
+        isRonovaServerActive
     ) {
-        buildList {
-            if (showCatalogModels) {
-                catalogModels.forEach { entry ->
-                    val tierTags = buildList {
-                        if (ronovaServerState.selection.think.equals(entry.name, ignoreCase = true)) add("Think")
-                        if (ronovaServerState.selection.astra.equals(entry.name, ignoreCase = true)) add("Astra")
-                        if (ronovaServerState.selection.flash.equals(entry.name, ignoreCase = true)) add("Flash")
-                    }
-                    val subtitle = if (tierTags.isNotEmpty()) {
-                        "Ronova Server • ${tierTags.joinToString(", ")}"
-                    } else {
-                        "Ronova Server • Local LLM"
-                    }
-                    val isCurrent = isRonovaServerActive &&
-                        activeModelName.equals(entry.name, ignoreCase = true)
-                    add(
-                        SelectModelListEntry(
-                            key = "ronova_model_${entry.name}",
-                            name = entry.name,
-                            subtitle = subtitle,
-                            isSelected = isCurrent,
-                            onClick = { onSelectRonovaModel(entry.name) }
-                        )
-                    )
-                }
-            }
-
-            profiles.forEach { profile ->
-                val isRonovaProfile = profile.id == ronovaServerState.endpointProfileId ||
-                    profile.id == RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID
-                if (showCatalogModels && isRonovaProfile) {
-                    return@forEach
-                }
-                val isCurrent = if (isRonovaProfile) {
-                    isRonovaServerActive || profile.id == selectedProfileId
-                } else {
-                    !isRonovaServerActive && profile.id == selectedProfileId
-                }
-                add(
-                    SelectModelListEntry(
-                        key = "profile_${profile.id}",
-                        name = profile.name,
-                        subtitle = profile.selectedModel.ifBlank {
-                            ProviderType.getDisplayName(profile.providerType)
-                        },
-                        isSelected = isCurrent,
-                        onClick = { onSelect(profile) }
-                    )
-                )
-            }
-        }
+        listOf(
+            TierSlotEntry(
+                category = ProfileCategory.FLASH,
+                tagSuffix = "FLASH",
+                title = "Flash",
+                assignedModel = resolveTierAssignedModelName(
+                    tierCategory = ProfileCategory.FLASH,
+                    activeCategory = effectiveActiveTier,
+                    activeModelName = activeModelName,
+                    profiles = profiles,
+                    activeCategoryProfiles = activeCategoryProfiles,
+                    ronovaServerState = ronovaServerState,
+                    isRonovaServerActive = isRonovaServerActive
+                ),
+                icon = Icons.Default.Bolt,
+                isSelected = effectiveActiveTier.equals(ProfileCategory.FLASH, ignoreCase = true)
+            ),
+            TierSlotEntry(
+                category = ProfileCategory.SYSTEM,
+                tagSuffix = "SYSTEM",
+                title = "Think",
+                assignedModel = resolveTierAssignedModelName(
+                    tierCategory = ProfileCategory.SYSTEM,
+                    activeCategory = effectiveActiveTier,
+                    activeModelName = activeModelName,
+                    profiles = profiles,
+                    activeCategoryProfiles = activeCategoryProfiles,
+                    ronovaServerState = ronovaServerState,
+                    isRonovaServerActive = isRonovaServerActive
+                ),
+                icon = Icons.Default.Psychology,
+                isSelected = effectiveActiveTier.equals(ProfileCategory.SYSTEM, ignoreCase = true)
+            ),
+            TierSlotEntry(
+                category = ProfileCategory.ASTRA,
+                tagSuffix = "ASTRA",
+                title = "Astra",
+                assignedModel = resolveTierAssignedModelName(
+                    tierCategory = ProfileCategory.ASTRA,
+                    activeCategory = effectiveActiveTier,
+                    activeModelName = activeModelName,
+                    profiles = profiles,
+                    activeCategoryProfiles = activeCategoryProfiles,
+                    ronovaServerState = ronovaServerState,
+                    isRonovaServerActive = isRonovaServerActive
+                ),
+                icon = Icons.Default.AutoAwesome,
+                isSelected = effectiveActiveTier.equals(ProfileCategory.ASTRA, ignoreCase = true)
+            )
+        )
     }
 
     ModalBottomSheet(
@@ -1345,10 +1478,10 @@ internal fun ModelPickerBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .padding(horizontal = 20.dp, vertical = 6.dp)
                 .navigationBarsPadding()
                 .testTag("select_model_bottom_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = "Select model",
@@ -1357,70 +1490,77 @@ internal fun ModelPickerBottomSheet(
                 color = PaleSilverIvory
             )
 
-            if (entries.isEmpty()) {
-                Text(
-                    text = "No models or endpoints configured yet.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MutedAsh,
-                    modifier = Modifier.padding(vertical = 8.dp)
-                )
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    entries.forEach { item ->
+            // Compact 3-Tier Slot Selector: Flash / Think / Astra
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("model_sheet_tier_list"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                tierEntries.forEach { tier ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (tier.isSelected) ElevatedCrimsonSlate
+                                else Color.Transparent
+                            )
+                            .then(
+                                if (tier.isSelected) {
+                                    Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(12.dp))
+                                } else {
+                                    Modifier.border(0.75.dp, HairlineDividerColor, RoundedCornerShape(12.dp))
+                                }
+                            )
+                            .clickable { onSelectTier(tier.category) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("select_tier_item_${tier.tagSuffix}"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (item.isSelected) ElevatedCrimsonSlate
-                                    else Color.Transparent
-                                )
-                                .then(
-                                    if (item.isSelected) {
-                                        Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(12.dp))
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable(onClick = item.onClick)
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .testTag("select_model_item_${item.key}"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 10.dp)
-                            ) {
+                            Icon(
+                                imageVector = tier.icon,
+                                contentDescription = null,
+                                tint = if (tier.isSelected) HorizonFlare else MutedAsh,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = if (item.isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    text = tier.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (tier.isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                     color = PaleSilverIvory,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = item.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = tier.assignedModel,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        textDirection = TextDirection.Content
+                                    ),
+                                    fontSize = 11.sp,
                                     color = MutedAsh,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (item.isSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected",
-                                    tint = HorizonFlare,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                        }
+                        if (tier.isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected",
+                                tint = HorizonFlare,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -1508,7 +1648,7 @@ internal fun ModelPickerBottomSheet(
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = onOpenRonovaServerPanel)
-                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
                     .testTag("sheet_manage_endpoints_button"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1538,7 +1678,7 @@ internal fun ModelPickerBottomSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }

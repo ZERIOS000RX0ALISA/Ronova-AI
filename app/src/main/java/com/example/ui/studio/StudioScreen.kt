@@ -88,6 +88,7 @@ import com.example.domain.mozart.MozartUrlHelper
 import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerStore
 import com.example.domain.safety.SafetyMode
+import com.example.localization.LocalAppStrings
 import com.example.ui.collam.CollamImageViewerDialog
 import com.example.ui.collam.CollamNetworkImage
 import com.example.ui.mozart.MozartInlineAudioPlayerCard
@@ -113,14 +114,17 @@ fun StudioScreen(
     returnToConversationId: String,
     onEditQueuedForChat: () -> Unit,
     onBack: () -> Unit,
-    titleOverride: String = "Studio",
+    titleOverride: String? = null,
     initialCategory: StudioImageCategory = StudioImageCategory.ALL,
     collamClient: CollamClient = remember { CollamClient() },
     mozartExecutionManager: MozartExecutionManager? = null,
     mozartAudioController: MozartAudioController? = null,
-    mozartClient: MozartClient = remember { MozartClient() }
+    mozartClient: MozartClient = remember { MozartClient() },
+    onOpenStudioCreate: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val resolvedTitle = titleOverride ?: strings.studioTitle
     val coroutineScope = rememberCoroutineScope()
     val serverState by ronovaServerStore.state.collectAsState()
     val studioState by collamExecutionManager.studioState.collectAsState()
@@ -240,13 +244,13 @@ fun StudioScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to Chat",
+                            contentDescription = strings.back,
                             tint = PaleSilverIvory
                         )
                     }
                     Column {
                         Text(
-                            text = titleOverride,
+                            text = resolvedTitle,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = PaleSilverIvory
@@ -266,24 +270,61 @@ fun StudioScreen(
                     }
                 }
 
-                IconButton(
-                    onClick = {
-                        collamExecutionManager.refreshStudioImages(
-                            serverStore = ronovaServerStore,
-                            isPullToRefresh = true
-                        )
-                        mozartExecutionManager?.refreshLibraryTracks(
-                            serverStore = ronovaServerStore,
-                            isPullToRefresh = true
-                        )
-                    },
-                    modifier = Modifier.testTag("studio_refresh_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh Studio Gallery",
-                        tint = HorizonFlare
-                    )
+                    val isLibraryModeResolved = resolvedTitle.equals("Library", ignoreCase = true) || resolvedTitle == strings.library
+                    if (!isLibraryModeResolved && onOpenStudioCreate != null) {
+                        Surface(
+                            onClick = onOpenStudioCreate,
+                            shape = RoundedCornerShape(12.dp),
+                            color = ElevatedCrimsonSlate,
+                            border = BorderStroke(0.75.dp, RonovaCrimson.copy(alpha = 0.75f)),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("studio_create_chat_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = "Create in Studio",
+                                    tint = HorizonFlare,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Create",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PaleSilverIvory
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            collamExecutionManager.refreshStudioImages(
+                                serverStore = ronovaServerStore,
+                                isPullToRefresh = true
+                            )
+                            mozartExecutionManager?.refreshLibraryTracks(
+                                serverStore = ronovaServerStore,
+                                isPullToRefresh = true
+                            )
+                        },
+                        modifier = Modifier.testTag("studio_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh Studio Gallery",
+                            tint = HorizonFlare
+                        )
+                    }
                 }
             }
         }

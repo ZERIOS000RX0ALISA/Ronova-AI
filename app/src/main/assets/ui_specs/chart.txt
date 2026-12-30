@@ -1,0 +1,11 @@
+Fenced Code Block:
+```chart
+{"type":"bar","title":"Quarterly Revenue","labels":["Q1","Q2","Q3"],"datasets":[{"label":"Revenue","data":[12,19,27]}]}
+```
+
+Rules:
+- Fence language must be `chart` or `chartjs`.
+- Body must be a single valid JSON object (no comments, no JS functions).
+- Supported `type`: `bar`, `line`, `pie`, `doughnut`.
+- Required fields: `labels` (string array) and either `datasets` (`[{"label":"...","data":[...]}]`) or `values` (number array). Optional `title`.
+- `data` / `values` arrays must contain plain numbers only.

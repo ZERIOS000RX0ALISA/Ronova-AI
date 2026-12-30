@@ -2,8 +2,11 @@ package com.example.data.model
 
 import com.example.domain.collam.CollamProposal
 import com.example.domain.mozart.MozartProposal
+import com.example.domain.ronova.RonovaStepNote
 import com.example.domain.ronova.RonovaToolEvent
+import com.example.domain.ronova.WebImageResult
 import com.example.domain.safety.SafetyEvent
+import com.example.domain.uitools.ClientUiToolsConfig
 import java.util.UUID
 
 /**
@@ -142,12 +145,24 @@ data class Attachment(
 )
 
 /**
+ * OpenAI-compatible client-side tool call descriptor
+ */
+data class ClientToolCall(
+    val id: String,
+    val name: String,
+    val argumentsJson: String = "{}"
+)
+
+/**
  * Unified Chat Message
  */
 data class UnifiedMessage(
-    val role: String, // "user", "assistant", "system"
+    val role: String, // "user", "assistant", "system", "tool"
     val content: String,
-    val attachments: List<Attachment> = emptyList()
+    val attachments: List<Attachment> = emptyList(),
+    val name: String? = null,
+    val toolCallId: String? = null,
+    val toolCalls: List<ClientToolCall> = emptyList()
 )
 
 /**
@@ -259,7 +274,10 @@ data class UnifiedChatRequest(
     val ronovaMiyoEnabled: Boolean? = null,
     val ronovaExcludeMemory: Boolean? = null,
     val ronovaPinnedNote: String? = null,
-    val ronovaCollamRefIds: List<String> = emptyList()
+    val ronovaCollamRefIds: List<String> = emptyList(),
+    val ronovaEnabledTools: List<String>? = null,
+    val ronovaScope: String = "chat",
+    val clientUiToolsConfig: ClientUiToolsConfig? = null
 )
 
 /**
@@ -269,7 +287,8 @@ data class UnifiedChatResponse(
     val id: String,
     val text: String,
     val reasoningContent: String? = null,
-    val finishReason: String? = null
+    val finishReason: String? = null,
+    val toolCalls: List<ClientToolCall> = emptyList()
 )
 
 /**
@@ -294,11 +313,14 @@ data class StreamChunk(
     val rawData: String? = null,
     val usageMetrics: StreamUsageMetrics? = null,
     val statusMessage: String? = null,
+    val stepNote: RonovaStepNote? = null,
     val toolEvent: RonovaToolEvent? = null,
     val isHeartbeat: Boolean = false,
     val collamProposal: CollamProposal? = null,
     val mozartProposal: MozartProposal? = null,
-    val safetyEvent: SafetyEvent? = null
+    val safetyEvent: SafetyEvent? = null,
+    val webImages: List<WebImageResult> = emptyList(),
+    val toolCalls: List<ClientToolCall> = emptyList()
 ) {
     val contentDelta: String? get() = text.takeIf { it.isNotEmpty() }
     val reasoningDelta: String? get() = reasoningContent
@@ -432,6 +454,12 @@ data class Message(
         }
 }
 
+enum class DiagramKind(val badgeLabel: String) {
+    MERMAID("MERMAID"),
+    CHART("CHART"),
+    SVG("SVG")
+}
+
 /**
  * Message content parsed block hierarchy
  */
@@ -442,9 +470,20 @@ sealed class MessageBlock {
     data class LatexBlock(val content: String, val displayMode: Boolean) : MessageBlock()
     data class Table(val columns: List<String>, val rows: List<List<String>>) : MessageBlock()
     data class Chart(val chartType: String, val x: List<String>, val series: List<ChartSeries>) : MessageBlock()
+    data class Diagram(val kind: DiagramKind, val rawCode: String, val languageTag: String) : MessageBlock()
     data class ImageBlock(val url: String, val caption: String? = null) : MessageBlock()
     data class ImageGallery(val items: List<ImageItem>) : MessageBlock()
+    data class Checklist(
+        val items: List<ChecklistItem>,
+        val title: String? = null
+    ) : MessageBlock()
 }
+
+data class ChecklistItem(
+    val id: String,
+    val text: String,
+    val checked: Boolean
+)
 
 data class ChartSeries(
     val name: String,
@@ -457,16 +496,30 @@ data class ImageItem(
 )
 
 /**
- * Supported UI languages and layout directions
+ * Supported UI languages and layout directions (System Default + 8 global languages)
  */
-enum class AppLanguage(val code: String, val displayName: String) {
-    SYSTEM("system", "System Default"),
-    ENGLISH("en", "English"),
-    ARABIC("ar", "العربية (Arabic)");
+enum class AppLanguage(
+    val code: String,
+    val displayName: String,
+    val isRtl: Boolean = false
+) {
+    SYSTEM("system", "System Default", isRtl = false),
+    ARABIC("ar", "العربية (Arabic)", isRtl = true),
+    ENGLISH("en", "English", isRtl = false),
+    FRENCH("fr", "Français (French)", isRtl = false),
+    GERMAN("de", "Deutsch (German)", isRtl = false),
+    SPANISH("es", "Español (Spanish)", isRtl = false),
+    JAPANESE("ja", "日本語 (Japanese)", isRtl = false),
+    CHINESE("zh", "中文 (Chinese)", isRtl = false),
+    RUSSIAN("ru", "Русский (Russian)", isRtl = false);
 
     companion object {
         fun fromCode(code: String?): AppLanguage {
-            return entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: SYSTEM
+            val clean = code?.trim()?.lowercase()?.substringBefore('-')?.substringBefore('_')
+            return entries.firstOrNull {
+                it.code.equals(code?.trim(), ignoreCase = true) ||
+                    (clean != null && it.code.equals(clean, ignoreCase = true))
+            } ?: SYSTEM
         }
     }
 }

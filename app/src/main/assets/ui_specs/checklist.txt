@@ -1,0 +1,17 @@
+Interactive Checklist Syntax (either standard Markdown task list or fenced `checklist` block):
+
+Option 1 — Markdown Task List:
+- [ ] First task to complete
+- [x] Already completed task
+
+Option 2 — Fenced Checklist (supports optional title):
+```checklist
+# Release Tasks
+- [ ] Verify build
+- [ ] Run unit tests
+- [x] Update changelog
+```
+
+Rules:
+- Use `- [ ] ` for unchecked items and `- [x] ` for checked items.
+- Keep each item clear and single-line so the user can tap to check/uncheck it directly in chat.

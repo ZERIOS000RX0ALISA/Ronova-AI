@@ -129,11 +129,35 @@ data class WorkspaceSourceItem(
     val sizeBytes: Long = 0L,
     val status: SourceIndexStatus = SourceIndexStatus.INDEXED,
     val errorMessage: String? = null,
-    val createdAtMs: Long = 0L
+    val createdAtMs: Long = 0L,
+    val progressPercent: Int? = null,
+    val processedCount: Int? = null,
+    val totalCount: Int? = null,
+    val currentEntry: String? = null
 ) {
     val isZipArchive: Boolean
         get() = filename.trim().endsWith(".zip", ignoreCase = true) ||
             fileType.equals("Archive", ignoreCase = true)
+
+    fun toFallbackProgressEvent(): SilverPlaceProgressEvent? {
+        if (status != SourceIndexStatus.INDEXING) return null
+        val hasProgressInfo = progressPercent != null ||
+            processedCount != null ||
+            totalCount != null ||
+            !currentEntry.isNullOrBlank()
+        if (!hasProgressInfo) return null
+        return SilverPlaceProgressEvent(
+            workspaceId = workspaceId,
+            sourceId = id,
+            filename = filename,
+            status = status,
+            percent = progressPercent,
+            processed = processedCount ?: 0,
+            total = totalCount ?: 0,
+            currentEntry = currentEntry.orEmpty(),
+            errorMessage = errorMessage
+        )
+    }
 
     fun toJsonObject(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -145,6 +169,45 @@ data class WorkspaceSourceItem(
         put("status", status.wireKey)
         errorMessage?.let { put("error_message", it) }
         put("created_at_ms", createdAtMs)
+        progressPercent?.let { put("progress_percent", it) }
+        processedCount?.let { put("processed_count", it) }
+        totalCount?.let { put("total_count", it) }
+        currentEntry?.takeIf { it.isNotBlank() }?.let { put("current_entry", it) }
+    }
+}
+
+data class SilverPlaceProgressEvent(
+    val workspaceId: String = "",
+    val sourceId: String = "",
+    val filename: String = "",
+    val status: SourceIndexStatus = SourceIndexStatus.INDEXING,
+    val percent: Int? = null,
+    val processed: Int = 0,
+    val total: Int = 0,
+    val currentEntry: String = "",
+    val errorMessage: String? = null
+) {
+    val resolvedPercent: Int?
+        get() = when {
+            percent != null -> percent.coerceIn(0, 100)
+            total > 0 -> ((processed.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+            else -> null
+        }
+
+    fun formatCompactSubtitle(): String {
+        val entry = currentEntry.trim()
+        val pct = resolvedPercent
+        val base = when {
+            total > 0 || processed > 0 -> "${pct ?: 0}% ($processed/$total)"
+            pct != null -> "${pct}%"
+            else -> ""
+        }
+        return when {
+            base.isNotEmpty() && entry.isNotEmpty() -> "$base • $entry"
+            base.isNotEmpty() -> base
+            entry.isNotEmpty() -> entry
+            else -> ""
+        }
     }
 }
 
@@ -425,6 +488,27 @@ object WorkspaceJsonParser {
         val createdAtMs = parseTimestampMs(
             obj.opt("created_at") ?: obj.opt("updated_at") ?: obj.opt("created_at_ms")
         )
+        val nestedProgress = obj.optJSONObject("progress")
+        val progressPercent = parsePercentInt(nestedProgress ?: obj, "percent", "percentage", "pct", "progress_pct", "progress_percent", "progress")
+            ?: if (nestedProgress != null) parsePercentInt(obj, "percent", "percentage", "pct", "progress_pct", "progress_percent") else null
+        val processedCount = firstNonNegativeInt(
+            nestedProgress ?: obj,
+            "processed", "processed_count", "processedCount", "completed", "done"
+        ) ?: if (nestedProgress != null) firstNonNegativeInt(obj, "processed", "processed_count", "processedCount", "completed", "done") else null
+        val totalCount = firstNonNegativeInt(
+            nestedProgress ?: obj,
+            "total", "total_count", "totalCount", "total_items", "totalItems", "total_entries", "totalEntries"
+        ) ?: if (nestedProgress != null) firstNonNegativeInt(obj, "total", "total_count", "totalCount", "total_items", "totalItems", "total_entries", "totalEntries") else null
+        val currentEntry = firstNonBlank(
+            nestedProgress ?: obj,
+            "current_entry", "currentEntry", "current_file", "currentFile", "current_item", "currentItem", "entry"
+        ).ifEmpty {
+            if (nestedProgress != null) {
+                firstNonBlank(obj, "current_entry", "currentEntry", "current_file", "currentFile", "current_item", "currentItem", "entry")
+            } else {
+                ""
+            }
+        }.takeIf { it.isNotEmpty() }
         val resolvedName = filename.ifEmpty { id }
         return WorkspaceSourceItem(
             id = id.ifEmpty { resolvedName },
@@ -435,8 +519,94 @@ object WorkspaceJsonParser {
             sizeBytes = sizeBytes,
             status = SourceIndexStatus.fromRaw(statusRaw),
             errorMessage = errorMsg,
-            createdAtMs = createdAtMs
+            createdAtMs = createdAtMs,
+            progressPercent = progressPercent,
+            processedCount = processedCount,
+            totalCount = totalCount,
+            currentEntry = currentEntry
         )
+    }
+
+    fun parseSilverPlaceProgressEvent(raw: String): SilverPlaceProgressEvent? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) return null
+        return runCatching {
+            val root = JSONObject(trimmed)
+            val dataObj = root.optJSONObject("data")
+                ?: root.optJSONObject("payload")
+                ?: root.optJSONObject("source")
+            val primary = dataObj ?: root
+            val progressObj = primary.optJSONObject("progress") ?: root.optJSONObject("progress")
+
+            val workspaceId = firstNonBlank(primary, "workspace_id", "workspaceId", "ws_id")
+                .ifEmpty { firstNonBlank(root, "workspace_id", "workspaceId", "ws_id") }
+            val sourceId = firstNonBlank(primary, "source_id", "sourceId", "file_id", "fileId")
+                .ifEmpty { firstNonBlank(root, "source_id", "sourceId", "file_id", "fileId") }
+                .ifEmpty {
+                    val candidateId = firstNonBlank(primary, "id")
+                    if (candidateId != workspaceId) candidateId else ""
+                }
+            val filename = firstNonBlank(primary, "filename", "file_name", "source_filename", "name")
+                .ifEmpty { firstNonBlank(root, "filename", "file_name", "source_filename", "name") }
+
+            val statusRaw = firstNonBlank(primary, "status", "indexing_status", "state")
+                .ifEmpty { firstNonBlank(root, "status", "indexing_status", "state") }
+            val status = if (statusRaw.isNotEmpty()) {
+                SourceIndexStatus.fromRaw(statusRaw)
+            } else {
+                SourceIndexStatus.INDEXING
+            }
+
+            val pct = (progressObj?.let {
+                parsePercentInt(it, "percent", "percentage", "pct", "progress_pct", "progress_percent", "progress")
+            } ?: parsePercentInt(primary, "percent", "percentage", "pct", "progress_pct", "progress_percent", "progress")
+                ?: parsePercentInt(root, "percent", "percentage", "pct", "progress_pct", "progress_percent"))
+
+            val processed = (progressObj?.let {
+                firstNonNegativeInt(it, "processed", "processed_count", "processedCount", "completed", "done", "current")
+            } ?: firstNonNegativeInt(primary, "processed", "processed_count", "processedCount", "completed", "done", "current")
+                ?: firstNonNegativeInt(root, "processed", "processed_count", "processedCount", "completed", "done")
+                ?: 0)
+
+            val total = (progressObj?.let {
+                firstNonNegativeInt(it, "total", "total_count", "totalCount", "total_items", "totalItems", "total_entries", "totalEntries", "count")
+            } ?: firstNonNegativeInt(primary, "total", "total_count", "totalCount", "total_items", "totalItems", "total_entries", "totalEntries", "count")
+                ?: firstNonNegativeInt(root, "total", "total_count", "totalCount", "total_items", "totalItems", "total_entries", "totalEntries")
+                ?: 0)
+
+            val currentEntry = (progressObj?.let {
+                firstNonBlank(it, "current_entry", "currentEntry", "current_file", "currentFile", "current_item", "currentItem", "entry", "file")
+            } ?: "").ifEmpty {
+                firstNonBlank(primary, "current_entry", "currentEntry", "current_file", "currentFile", "current_item", "currentItem", "entry", "file")
+            }.ifEmpty {
+                firstNonBlank(root, "current_entry", "currentEntry", "current_file", "currentFile", "current_item", "currentItem", "entry")
+            }
+
+            val errorMessage = firstNonBlank(primary, "error_message", "errorMessage", "error")
+                .ifEmpty { firstNonBlank(root, "error_message", "errorMessage", "error") }
+                .takeIf { it.isNotEmpty() }
+
+            val hasMeaningfulPayload = sourceId.isNotEmpty() ||
+                filename.isNotEmpty() ||
+                workspaceId.isNotEmpty() ||
+                pct != null ||
+                total > 0 ||
+                currentEntry.isNotEmpty() ||
+                statusRaw.isNotEmpty()
+            if (!hasMeaningfulPayload) return@runCatching null
+
+            SilverPlaceProgressEvent(
+                workspaceId = workspaceId,
+                sourceId = sourceId,
+                filename = filename,
+                status = status,
+                percent = pct,
+                processed = processed,
+                total = total,
+                currentEntry = currentEntry,
+                errorMessage = errorMessage
+            )
+        }.getOrNull()
     }
 
     fun inferFileTypeLabel(filename: String, mimeType: String = "", rawType: String? = null): String {
@@ -814,8 +984,38 @@ object WorkspaceJsonParser {
     private fun firstNonNegativeInt(obj: JSONObject, vararg keys: String): Int? {
         for (key in keys) {
             if (obj.has(key) && !obj.isNull(key)) {
-                val parsed = obj.optInt(key, -1)
-                if (parsed >= 0) return parsed
+                val raw = obj.opt(key)
+                if (raw is Number) {
+                    val v = raw.toInt()
+                    if (v >= 0) return v
+                } else if (raw is String) {
+                    raw.trim().toIntOrNull()?.takeIf { it >= 0 }?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parsePercentInt(obj: JSONObject, vararg keys: String): Int? {
+        for (key in keys) {
+            if (!obj.has(key) || obj.isNull(key)) continue
+            val raw = obj.opt(key)
+            if (raw is JSONObject || raw is JSONArray) continue
+            when (raw) {
+                is Double, is Float -> {
+                    val d = (raw as Number).toDouble()
+                    if (d.isNaN()) continue
+                    val pct = if (d > 0.0 && d < 1.0) kotlin.math.round(d * 100.0).toInt() else kotlin.math.round(d).toInt()
+                    return pct.coerceIn(0, 100)
+                }
+                is Number -> return raw.toInt().coerceIn(0, 100)
+                is String -> {
+                    val cleaned = raw.trim().removeSuffix("%").trim()
+                    cleaned.toDoubleOrNull()?.let { d ->
+                        val pct = if (d > 0.0 && d < 1.0) kotlin.math.round(d * 100.0).toInt() else kotlin.math.round(d).toInt()
+                        return pct.coerceIn(0, 100)
+                    }
+                }
             }
         }
         return null

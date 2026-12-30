@@ -63,6 +63,7 @@ import com.example.ui.screens.chat.ConnectionHealthStatus
 import com.example.ui.screens.chat.ModelPickerBottomSheet
 import com.example.ui.screens.chat.RonovaEmptyChatHero
 import com.example.ui.screens.chat.RonovaNavigationDrawerSheet
+import com.example.ui.screens.chat.RonovaSessionModelState
 import com.example.ui.screens.chat.RonovaTopBar
 import com.example.ui.screens.chat.ServerStatusBottomSheet
 import com.example.ui.screens.settings.SettingsScreen
@@ -596,14 +597,11 @@ class RonovaUpgradeFeaturesTest {
 
         awaitCondition { vm.uiState.value.currentProfile != null }
 
-        // Default Astra -> Auto resolves to High
+        // Cold-start defaults to Flash • Low
+        assertEquals(ProfileCategory.FLASH, vm.uiState.value.activeCategory)
         assertTrue(vm.uiState.value.isReasoningEnabled)
-        assertEquals(ReasoningMode.HIGH, vm.uiState.value.effectiveReasoningMode)
-
-        // Switch to Flash -> Auto resolves to Off
-        vm.switchCategory(ProfileCategory.FLASH)
-        awaitCondition { !vm.uiState.value.isReasoningEnabled && vm.uiState.value.activeCategory == ProfileCategory.FLASH }
-        assertEquals(ReasoningMode.OFF, vm.uiState.value.effectiveReasoningMode)
+        assertEquals(ReasoningMode.LOW, vm.uiState.value.selectedReasoningMode)
+        assertEquals(ReasoningMode.LOW, vm.uiState.value.effectiveReasoningMode)
 
         // Manual override XHigh while on Flash
         vm.setReasoningMode(ReasoningMode.XHIGH)
@@ -622,10 +620,10 @@ class RonovaUpgradeFeaturesTest {
         assertEquals(1460, serverStore.state.value.usageTelemetry.contextUsedTokens)
         assertEquals(52.5, serverStore.state.value.usageTelemetry.lastPredictedTokensPerSecond, 0.01)
 
-        // Switch to Think -> Auto resolves to Medium; manual override LOW
+        // Switch to Think preserves current session Effort, then manual override LOW
         vm.switchCategory(ProfileCategory.SYSTEM)
-        awaitCondition { vm.uiState.value.isReasoningEnabled && vm.uiState.value.activeCategory == ProfileCategory.SYSTEM }
-        assertEquals(ReasoningMode.MEDIUM, vm.uiState.value.effectiveReasoningMode)
+        awaitCondition { vm.uiState.value.activeCategory == ProfileCategory.SYSTEM }
+        assertEquals(ReasoningMode.XHIGH, vm.uiState.value.effectiveReasoningMode)
         vm.setReasoningMode(ReasoningMode.LOW)
         assertEquals(ReasoningMode.LOW, vm.uiState.value.effectiveReasoningMode)
 
@@ -852,13 +850,17 @@ class RonovaUpgradeFeaturesTest {
         }
 
         composeTestRule.onNodeWithTag("composer_model_switcher_pill").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Astra • High").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Flash • Low").assertIsDisplayed()
         composeTestRule.onNodeWithTag("composer_model_switcher_pill").performClick()
 
         composeTestRule.onNodeWithTag("select_model_bottom_sheet").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("effort_option_LOW").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithText("Astra • Low").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("effort_option_HIGH").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("Flash • High").assertIsDisplayed()
 
+        composeTestRule.onNodeWithTag("select_tier_item_ASTRA").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("Astra • High").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("composer_model_switcher_pill").performClick()
         composeTestRule.onNodeWithTag("effort_option_OFF").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithText("Astra • Off").assertIsDisplayed()
 
@@ -1035,13 +1037,13 @@ class RonovaUpgradeFeaturesTest {
     }
 
     @Test
-    fun modelPickerBottomSheet_listsModelsSelectsModelEffortAndManageEndpoints() {
+    fun modelPickerBottomSheet_listsCompactTiersEffortAndManageEndpoints() {
         val ronovaProfile = EndpointProfile(
             id = RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID,
             name = "Ronova Server",
             category = ProfileCategory.ASTRA,
             baseUrl = "http://localhost:1234/v1",
-            selectedModel = "model-astra"
+            selectedModel = "model-flash"
         )
         val cloudProfile = EndpointProfile(
             id = "cloud-1",
@@ -1057,16 +1059,17 @@ class RonovaUpgradeFeaturesTest {
             catalog = RonovaServerCatalog(
                 llmModels = listOf(
                     CatalogEntry("model-astra", "/models/astra.gguf"),
+                    CatalogEntry("model-think", "/models/think.gguf"),
                     CatalogEntry("model-flash", "/models/flash.gguf")
                 )
             ),
             selection = RonovaUserSelection(
                 astra = "model-astra",
                 flash = "model-flash",
-                think = "model-astra"
+                think = "model-think"
             )
         )
-        var pickedRonovaModel: String? = null
+        var pickedTier: String? = null
         var pickedEffort: ReasoningMode? = null
         var openedManage = false
 
@@ -1075,14 +1078,14 @@ class RonovaUpgradeFeaturesTest {
                 ModelPickerBottomSheet(
                     profiles = listOf(ronovaProfile, cloudProfile),
                     selectedProfileId = ronovaProfile.id,
-                    activeModelName = "model-astra",
-                    activeCategory = ProfileCategory.ASTRA,
-                    selectedReasoningMode = ReasoningMode.HIGH,
-                    effectiveReasoningMode = ReasoningMode.HIGH,
+                    activeModelName = "model-flash",
+                    activeCategory = ProfileCategory.FLASH,
+                    selectedReasoningMode = ReasoningMode.LOW,
+                    effectiveReasoningMode = ReasoningMode.LOW,
                     ronovaServerState = serverState,
                     isRonovaServerActive = true,
+                    onSelectTier = { pickedTier = it },
                     onSelectReasoningMode = { pickedEffort = it },
-                    onSelectRonovaModel = { pickedRonovaModel = it },
                     onSelect = {},
                     onDismiss = {},
                     onAddNew = {},
@@ -1092,15 +1095,23 @@ class RonovaUpgradeFeaturesTest {
         }
 
         composeTestRule.onNodeWithText("Select model").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("select_model_item_ronova_model_model-astra").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("select_model_item_ronova_model_model-flash").assertIsDisplayed().performClick()
-        assertEquals("model-flash", pickedRonovaModel)
+        composeTestRule.onNodeWithTag("select_tier_item_FLASH").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("select_tier_item_SYSTEM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("select_tier_item_ASTRA").assertIsDisplayed()
+        composeTestRule.onNodeWithText("model-flash").assertIsDisplayed()
+        composeTestRule.onNodeWithText("model-think").assertIsDisplayed()
+        composeTestRule.onNodeWithText("model-astra").assertIsDisplayed()
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("select_model_item_profile_cloud-1").fetchSemanticsNodes().isEmpty()
+        )
 
-        composeTestRule.onNodeWithTag("select_model_item_profile_cloud-1").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("effort_option_MEDIUM").performScrollTo().assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("select_tier_item_ASTRA").performClick()
+        assertEquals(ProfileCategory.ASTRA, pickedTier)
+
+        composeTestRule.onNodeWithTag("effort_option_MEDIUM").assertIsDisplayed().performClick()
         assertEquals(ReasoningMode.MEDIUM, pickedEffort)
 
-        composeTestRule.onNodeWithTag("sheet_manage_endpoints_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("sheet_manage_endpoints_button").assertIsDisplayed().performClick()
         assertTrue(openedManage)
     }
 
@@ -1160,6 +1171,12 @@ class RonovaUpgradeFeaturesTest {
         advanceUntilIdle()
 
         assertEquals(ConnectionHealthStatus.CONNECTED_STRONG, vm.uiState.value.connectionHealth)
+        assertEquals(ProfileCategory.FLASH, vm.uiState.value.activeCategory)
+        assertEquals(ReasoningMode.LOW, vm.uiState.value.selectedReasoningMode)
+        assertEquals("model-flash", vm.uiState.value.currentProfile?.selectedModel)
+
+        vm.switchCategory(ProfileCategory.ASTRA)
+        advanceUntilIdle()
         assertEquals("model-astra", vm.uiState.value.currentProfile?.selectedModel)
 
         vm.selectRonovaModel("model-flash")
@@ -1172,6 +1189,127 @@ class RonovaUpgradeFeaturesTest {
         serverStore.markDisconnected()
         advanceUntilIdle()
         assertEquals(ConnectionHealthStatus.DISCONNECTED, vm.uiState.value.connectionHealth)
+
+        db.close()
+    }
+
+    @Test
+    fun ronovaSessionModelState_defaultsToFlashLowAndPersistsAcrossActiveSessionChats() = runTest(testDispatcher) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefs = context.getSharedPreferences("ronova_session_tier_${System.nanoTime()}", Context.MODE_PRIVATE)
+        val serverStore = RonovaServerStore(prefs)
+        serverStore.saveConnection(
+            serverBaseUrl = "http://localhost:1234",
+            isConnected = true,
+            catalog = RonovaServerCatalog(
+                llmModels = listOf(
+                    CatalogEntry("model-flash", "/flash.gguf"),
+                    CatalogEntry("model-think", "/think.gguf"),
+                    CatalogEntry("model-astra", "/astra.gguf")
+                )
+            )
+        )
+        serverStore.saveSelection(
+            RonovaUserSelection(
+                flash = "model-flash",
+                think = "model-think",
+                astra = "model-astra"
+            )
+        )
+        serverStore.saveGenerationPreferences(
+            temperature = 0.7f,
+            autoTierReasoningDefaults = true,
+            defaultReasoningMode = ReasoningMode.AUTO
+        )
+        val endpointRepo = EndpointRepository(db.endpointProfileDao())
+        val workspaceRepo = WorkspaceRepository(db.workspaceDao())
+        val convRepo = ConversationRepository.create(db)
+        val ws = workspaceRepo.ensureDefaultWorkspace()
+        val ronovaProfile = EndpointProfile(
+            id = RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID,
+            name = "Ronova Server",
+            category = ProfileCategory.ASTRA,
+            baseUrl = "http://localhost:1234/v1",
+            selectedModel = "model-astra"
+        )
+        endpointRepo.saveProfile(ronovaProfile)
+        val chat1 = convRepo.createConversation(ws.id, "Chat 1", ronovaProfile.id)
+        val chat2 = convRepo.createConversation(ws.id, "Chat 2", ronovaProfile.id)
+
+        val sessionState = RonovaSessionModelState()
+        val vm1 = ChatViewModel(
+            conversationId = chat1.id,
+            conversationRepository = convRepo,
+            endpointRepository = endpointRepo,
+            ronovaServerStore = serverStore,
+            generationManager = RonovaGenerationManager(dispatcher = testDispatcher),
+            workspaceRepository = workspaceRepo,
+            sessionModelState = sessionState
+        )
+        val deadline1 = System.currentTimeMillis() + 3000L
+        while (vm1.uiState.value.currentProfile == null && System.currentTimeMillis() < deadline1) {
+            advanceUntilIdle()
+            Thread.sleep(15)
+        }
+        advanceUntilIdle()
+
+        // Cold start defaults to Flash • Low
+        assertEquals(ProfileCategory.FLASH, vm1.uiState.value.activeCategory)
+        assertEquals(ReasoningMode.LOW, vm1.uiState.value.selectedReasoningMode)
+        assertEquals(ReasoningMode.LOW, vm1.uiState.value.effectiveReasoningMode)
+        assertEquals("model-flash", vm1.uiState.value.currentProfile?.selectedModel)
+
+        // User switches tier and effort during active session
+        vm1.switchCategory(ProfileCategory.ASTRA)
+        vm1.setReasoningMode(ReasoningMode.HIGH)
+        advanceUntilIdle()
+        assertEquals(ProfileCategory.ASTRA, vm1.uiState.value.activeCategory)
+        assertEquals(ReasoningMode.HIGH, vm1.uiState.value.effectiveReasoningMode)
+        assertEquals("model-astra", vm1.uiState.value.currentProfile?.selectedModel)
+
+        // Opening another chat in the same active session keeps Astra • High
+        val vm2 = ChatViewModel(
+            conversationId = chat2.id,
+            conversationRepository = convRepo,
+            endpointRepository = endpointRepo,
+            ronovaServerStore = serverStore,
+            generationManager = RonovaGenerationManager(dispatcher = testDispatcher),
+            workspaceRepository = workspaceRepo,
+            sessionModelState = sessionState
+        )
+        val deadline2 = System.currentTimeMillis() + 3000L
+        while (vm2.uiState.value.currentProfile == null && System.currentTimeMillis() < deadline2) {
+            advanceUntilIdle()
+            Thread.sleep(15)
+        }
+        advanceUntilIdle()
+        assertEquals(ProfileCategory.ASTRA, vm2.uiState.value.activeCategory)
+        assertEquals(ReasoningMode.HIGH, vm2.uiState.value.effectiveReasoningMode)
+        assertEquals("model-astra", vm2.uiState.value.currentProfile?.selectedModel)
+
+        // Fresh cold-start session resets back to Flash • Low
+        val coldStartSession = RonovaSessionModelState()
+        val vmCold = ChatViewModel(
+            conversationId = chat2.id,
+            conversationRepository = convRepo,
+            endpointRepository = endpointRepo,
+            ronovaServerStore = serverStore,
+            generationManager = RonovaGenerationManager(dispatcher = testDispatcher),
+            workspaceRepository = workspaceRepo,
+            sessionModelState = coldStartSession
+        )
+        val deadline3 = System.currentTimeMillis() + 3000L
+        while (vmCold.uiState.value.currentProfile == null && System.currentTimeMillis() < deadline3) {
+            advanceUntilIdle()
+            Thread.sleep(15)
+        }
+        advanceUntilIdle()
+        assertEquals(ProfileCategory.FLASH, vmCold.uiState.value.activeCategory)
+        assertEquals(ReasoningMode.LOW, vmCold.uiState.value.effectiveReasoningMode)
+        assertEquals("model-flash", vmCold.uiState.value.currentProfile?.selectedModel)
 
         db.close()
     }

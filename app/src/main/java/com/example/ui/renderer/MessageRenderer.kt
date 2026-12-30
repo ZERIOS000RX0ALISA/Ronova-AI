@@ -3,6 +3,7 @@ package com.example.ui.renderer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,23 +21,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Functions
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,7 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -55,20 +65,31 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.ImageLoader
 import coil.compose.AsyncImage
+import com.example.data.model.DiagramKind
 import com.example.data.model.MessageBlock
+import com.example.domain.ronova.WebImageResult
+import com.example.domain.uitools.ChecklistStateStore
+import com.example.localization.LocalAppStrings
+import com.example.ui.components.WebImageViewerDialog
+import com.example.ui.theme.AbyssObsidian
 import com.example.ui.theme.CrimsonBorderSubtle
 import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.HorizonFlare
+import com.example.ui.theme.MutedAsh
 import com.example.ui.theme.PaleSilverIvory
 import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaCrimsonMuted
 import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
 import kotlinx.coroutines.delay
 
@@ -107,19 +128,36 @@ fun isRtlText(text: String): Boolean {
 fun MessageRenderer(
     blocks: List<MessageBlock>,
     modifier: Modifier = Modifier,
-    textColor: Color = MaterialTheme.colorScheme.onSurface
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    messageKey: String = "",
+    imageLoader: ImageLoader? = null,
+    onImageClick: ((MessageBlock.ImageBlock) -> Unit)? = null
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        blocks.forEach { block ->
+        blocks.forEachIndexed { blockIdx, block ->
             when (block) {
                 is MessageBlock.Markdown -> MarkdownBlockView(content = block.content, textColor = textColor)
                 is MessageBlock.Code -> CodeBlockView(block = block)
+                is MessageBlock.Diagram -> DiagramCardView(kind = block.kind, rawCode = block.rawCode)
+                is MessageBlock.Chart -> DiagramCardView(
+                    kind = DiagramKind.CHART,
+                    rawCode = DiagramHtmlBuilder.chartBlockToJson(block)
+                )
                 is MessageBlock.LatexBlock -> LatexBlockView(block = block)
                 is MessageBlock.Table -> TableBlockView(block = block)
-                is MessageBlock.ImageBlock -> ImageBlockView(block = block)
+                is MessageBlock.Checklist -> ChecklistBlockView(
+                    block = block,
+                    messageKey = messageKey,
+                    blockIndex = blockIdx
+                )
+                is MessageBlock.ImageBlock -> ImageBlockView(
+                    block = block,
+                    imageLoader = imageLoader,
+                    onImageClick = onImageClick
+                )
                 is MessageBlock.Text -> {
                     val isRtl = isRtlText(block.content)
                     Text(
@@ -144,6 +182,7 @@ fun MessageRenderer(
  */
 @Composable
 fun CodeBlockView(block: MessageBlock.Code) {
+    val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     var isCopied by remember { mutableStateOf(false) }
 
@@ -199,12 +238,12 @@ fun CodeBlockView(block: MessageBlock.Code) {
                     ) {
                         Icon(
                             imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                            contentDescription = "Copy code",
+                            contentDescription = strings.copy,
                             tint = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (isCopied) "Copied!" else "Copy",
+                            text = if (isCopied) strings.copied else strings.copy,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp
@@ -246,6 +285,7 @@ fun CodeBlockView(block: MessageBlock.Code) {
  */
 @Composable
 fun LatexBlockView(block: MessageBlock.LatexBlock) {
+    val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     var isCopied by remember { mutableStateOf(false) }
 
@@ -260,7 +300,8 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 4.dp),
+                .padding(vertical = 4.dp)
+                .testTag("latex_block_card"),
             shape = RoundedCornerShape(10.dp),
             colors = CardDefaults.cardColors(
                 containerColor = SmokedCrimsonSlate.copy(alpha = 0.92f)
@@ -287,12 +328,12 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
                     ) {
                         Icon(
                             imageVector = Icons.Default.Functions,
-                            contentDescription = "Math Formula",
+                            contentDescription = strings.equationBadge,
                             tint = RonovaCrimson,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "EQUATION",
+                            text = strings.equationBadge,
                             style = MaterialTheme.typography.labelSmall,
                             color = RonovaCrimson,
                             fontWeight = FontWeight.Bold,
@@ -313,12 +354,12 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
                     ) {
                         Icon(
                             imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                            contentDescription = "Copy LaTeX",
+                            contentDescription = strings.copy,
                             tint = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (isCopied) "Copied!" else "Copy",
+                            text = if (isCopied) strings.copied else strings.copy,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp
@@ -328,61 +369,318 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                SelectionContainer {
-                    val renderedMath = remember(block.content) {
-                        renderMathSymbols(block.content)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("latex_horizontal_scroll")
+                ) {
+                    SelectionContainer {
+                        val renderedMath = remember(block.content) {
+                            renderMathSymbols(block.content)
+                        }
+                        Text(
+                            text = renderedMath,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                textDirection = TextDirection.Ltr,
+                                fontFamily = FontFamily.Serif,
+                                fontStyle = FontStyle.Italic,
+                                fontSize = 17.sp,
+                                lineHeight = 26.sp
+                            ),
+                            color = PaleSilverIvory,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
                     }
-                    Text(
-                        text = renderedMath,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            textDirection = TextDirection.Ltr,
-                            fontFamily = FontFamily.Serif,
-                            fontStyle = FontStyle.Italic,
-                            fontSize = 17.sp,
-                            lineHeight = 26.sp
-                        ),
-                        color = PaleSilverIvory,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                    )
                 }
             }
         }
     }
 }
 
+private enum class InlineImageLoadState {
+    LOADING,
+    SUCCESS,
+    ERROR
+}
+
 @Composable
-fun ImageBlockView(block: MessageBlock.ImageBlock) {
+fun ImageBlockView(
+    block: MessageBlock.ImageBlock,
+    imageLoader: ImageLoader? = null,
+    onImageClick: ((MessageBlock.ImageBlock) -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val resolvedLoader = imageLoader ?: remember(context) { ImageLoader(context) }
+    var loadState by remember(block.url) { mutableStateOf(InlineImageLoadState.LOADING) }
+    var showLocalZoomDialog by remember(block.url) { mutableStateOf(false) }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp)),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable {
+                if (onImageClick != null) {
+                    onImageClick(block)
+                } else {
+                    showLocalZoomDialog = true
+                }
+            }
+            .testTag("inline_markdown_image"),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+        border = BorderStroke(0.75.dp, CrimsonBorderSubtle)
     ) {
-        Column(modifier = Modifier.padding(6.dp)) {
-            AsyncImage(
-                model = block.url,
-                contentDescription = block.caption ?: "Image attachment",
+        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 260.dp)
-                    .clip(RoundedCornerShape(6.dp))
-            )
-            if (!block.caption.isNullOrBlank()) {
-                val isRtl = isRtlText(block.caption)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = block.caption,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
-                        textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    .heightIn(min = 96.dp, max = 320.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ElevatedCrimsonSlate),
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = block.url,
+                    contentDescription = block.caption ?: "Inline web image",
+                    imageLoader = resolvedLoader,
+                    contentScale = ContentScale.FillWidth,
+                    onLoading = { loadState = InlineImageLoadState.LOADING },
+                    onSuccess = { loadState = InlineImageLoadState.SUCCESS },
+                    onError = { loadState = InlineImageLoadState.ERROR },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
+                        .heightIn(max = 320.dp)
                 )
+
+                if (loadState == InlineImageLoadState.LOADING) {
+                    LinearProgressIndicator(
+                        color = RonovaCrimson,
+                        trackColor = ElevatedCrimsonSlate,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                    )
+                } else if (loadState == InlineImageLoadState.ERROR) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = StatusErrorCrimson,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = block.caption ?: "Unable to load image",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedAsh,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(CircleShape)
+                        .background(AbyssObsidian.copy(alpha = 0.72f))
+                        .border(0.5.dp, CrimsonBorderSubtle, CircleShape)
+                        .padding(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ZoomIn,
+                        contentDescription = strings.tapToZoom,
+                        tint = PaleSilverIvory,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (!block.caption.isNullOrBlank()) {
+                    val isRtl = isRtlText(block.caption)
+                    Text(
+                        text = block.caption,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
+                            textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
+                        ),
+                        color = PaleSilverIvory.copy(alpha = 0.88f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Text(
+                        text = strings.tapToZoom,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedAsh,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showLocalZoomDialog) {
+        WebImageViewerDialog(
+            image = WebImageResult(
+                title = block.caption ?: "Image",
+                imageUrl = block.url,
+                thumbnailUrl = block.url,
+                sourceUrl = block.url
+            ),
+            imageLoader = resolvedLoader,
+            onDismiss = { showLocalZoomDialog = false }
+        )
+    }
+}
+
+@Composable
+fun ChecklistBlockView(
+    block: MessageBlock.Checklist,
+    messageKey: String = "",
+    blockIndex: Int = 0,
+    stateStore: ChecklistStateStore? = null
+) {
+    val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val resolvedStore = stateStore ?: remember(context) { ChecklistStateStore.getInstance(context) }
+    val fallbackSignature = remember(block.items) {
+        block.items.joinToString("|") { it.text }
+    }
+    val checkedStates = remember(messageKey, blockIndex, block.items) {
+        mutableStateMapOf<Int, Boolean>().apply {
+            block.items.forEachIndexed { idx, item ->
+                val storageKey = ChecklistStateStore.itemStorageKey(
+                    messageKey = messageKey,
+                    blockIndex = blockIndex,
+                    itemId = item.id,
+                    itemIndex = idx,
+                    fallbackSignature = fallbackSignature
+                )
+                this[idx] = resolvedStore.isChecked(storageKey, item.checked)
+            }
+        }
+    }
+
+    fun toggleItem(idx: Int, nextChecked: Boolean) {
+        val item = block.items.getOrNull(idx) ?: return
+        checkedStates[idx] = nextChecked
+        val storageKey = ChecklistStateStore.itemStorageKey(
+            messageKey = messageKey,
+            blockIndex = blockIndex,
+            itemId = item.id,
+            itemIndex = idx,
+            fallbackSignature = fallbackSignature
+        )
+        resolvedStore.setChecked(storageKey, nextChecked)
+    }
+
+    val doneCount = block.items.indices.count { idx -> checkedStates[idx] ?: block.items[idx].checked }
+    val totalCount = block.items.size
+    val headerTitle = block.title?.takeIf { it.isNotBlank() } ?: strings.uiToolChecklist
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .testTag("ui_checklist_card"),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+        border = BorderStroke(0.85.dp, CrimsonBorderSubtle)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ElevatedCrimsonSlate)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PaleSilverIvory,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "$doneCount/$totalCount ${strings.checklistCompletedLabel}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (doneCount == totalCount && totalCount > 0) StatusSuccessEmerald else HorizonFlare,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(RonovaCrimson.copy(alpha = 0.16f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                        .testTag("checklist_progress_badge")
+                )
+            }
+
+            HorizontalDivider(color = CrimsonBorderSubtle, thickness = 0.5.dp)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                block.items.forEachIndexed { idx, item ->
+                    val isChecked = checkedStates[idx] ?: item.checked
+                    val isRtl = isRtlText(item.text)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { toggleItem(idx, !isChecked) }
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                            .testTag("checklist_item_row_$idx"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Checkbox(
+                            checked = isChecked,
+                            onCheckedChange = { next -> toggleItem(idx, next) },
+                            modifier = Modifier.testTag("checklist_checkbox_$idx"),
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = RonovaCrimson,
+                                uncheckedColor = HorizonFlare.copy(alpha = 0.8f),
+                                checkmarkColor = Color.White
+                            )
+                        )
+                        Text(
+                            text = parseInlineMarkdown(item.text),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
+                                textAlign = if (isRtl) TextAlign.Right else TextAlign.Left,
+                                textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None
+                            ),
+                            color = if (isChecked) MutedAsh else PaleSilverIvory,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1132,10 +1430,19 @@ fun isUserMessageCollapsible(
                 effectiveLines += lines.size
                 renderedCharCount += block.content.length
             }
+            is MessageBlock.Diagram -> {
+                val lines = block.rawCode.lines()
+                effectiveLines += lines.size.coerceAtLeast(3)
+                renderedCharCount += block.rawCode.length
+            }
             is MessageBlock.Table -> {
                 effectiveLines += 1 + block.rows.size
                 renderedCharCount += block.columns.sumOf { it.length } +
                     block.rows.sumOf { row -> row.sumOf { it.length } }
+            }
+            is MessageBlock.Checklist -> {
+                effectiveLines += block.items.size.coerceAtLeast(1)
+                renderedCharCount += block.items.sumOf { it.text.length }
             }
             is MessageBlock.ImageBlock -> {
                 effectiveLines += 2
@@ -1215,12 +1522,30 @@ fun buildCollapsedUserMessagePreview(blocks: List<MessageBlock>): AnnotatedStrin
                         }
                     }
                 }
+                is MessageBlock.Diagram -> {
+                    appendLineBreakIfNeeded()
+                    append("[${block.kind.badgeLabel}]")
+                    for (cLine in block.rawCode.lines().take(3)) {
+                        appendLineBreakIfNeeded()
+                        append(cLine)
+                    }
+                }
                 is MessageBlock.Table -> {
                     appendLineBreakIfNeeded()
                     append(block.columns.joinToString(" | "))
                     for (row in block.rows) {
                         appendLineBreakIfNeeded()
                         append(row.joinToString(" | "))
+                    }
+                }
+                is MessageBlock.Checklist -> {
+                    if (!block.title.isNullOrBlank()) {
+                        appendLineBreakIfNeeded()
+                        append(block.title)
+                    }
+                    for (item in block.items) {
+                        appendLineBreakIfNeeded()
+                        append(if (item.checked) "[x] ${item.text}" else "[ ] ${item.text}")
                     }
                 }
                 is MessageBlock.Text -> {

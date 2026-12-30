@@ -82,6 +82,96 @@ object RonovaContextWindowBuilder {
         return if (cleanContent.isEmpty()) markers else "$cleanContent\n$markers"
     }
 
+    const val PASTE_TO_FILE_MIN_BYTES = 8 * 1024
+    const val INLINE_TEXT_ATTACHMENT_MAX_BYTES = 32 * 1024
+
+    private val BINARY_EXTENSIONS = setOf(
+        "pdf", "doc", "docx", "odt", "xls", "xlsx", "ppt", "pptx",
+        "zip", "gz", "bz2", "xz", "tar", "rar", "7z",
+        "apk", "aab", "exe", "msi", "dmg", "iso", "bin",
+        "so", "dll", "dylib", "o", "a", "class", "jar", "war", "pyc", "wasm",
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "heic", "heif", "tiff",
+        "mp3", "wav", "flac", "aac", "ogg", "m4a",
+        "mp4", "mkv", "avi", "mov", "webm",
+        "ttf", "otf", "woff", "woff2", "eot",
+        "db", "sqlite", "sqlite3"
+    )
+
+    private val PLAIN_TEXT_OR_CODE_EXTENSIONS = setOf(
+        "txt", "md", "markdown", "mdx", "json", "jsonl", "json5", "csv", "tsv",
+        "rs", "py", "pyi", "pyw", "kt", "kts", "java",
+        "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx",
+        "c", "h", "cc", "cpp", "cxx", "hpp", "hxx", "cs",
+        "go", "rb", "php", "swift", "scala", "dart", "lua", "r", "pl", "pm",
+        "ex", "exs", "erl", "hrl", "hs", "clj", "cljs", "fs", "fsx", "ml", "mli",
+        "groovy", "gradle", "sql", "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd",
+        "yaml", "yml", "toml", "ini", "cfg", "conf", "properties", "env",
+        "xml", "xsl", "xsd", "svg", "html", "htm", "css", "scss", "sass", "less",
+        "vue", "svelte", "astro", "proto", "graphql", "gql",
+        "tex", "rst", "adoc", "log", "diff", "patch", "cmake", "mk", "dockerfile", "lock"
+    )
+
+    private val KNOWN_EXTENSIONLESS_TEXT_FILES = setOf(
+        "makefile", "dockerfile", "rakefile", "gemfile", "procfile",
+        "readme", "license", "changelog",
+        ".gitignore", ".gitattributes", ".dockerignore", ".editorconfig", ".env",
+        "cmakelists.txt"
+    )
+
+    private val TEXT_APPLICATION_MIMES = setOf(
+        "application/json",
+        "application/ld+json",
+        "application/xml",
+        "application/xhtml+xml",
+        "application/javascript",
+        "application/x-javascript",
+        "application/typescript",
+        "application/x-typescript",
+        "application/x-sh",
+        "application/x-shellscript",
+        "application/x-python",
+        "application/x-python-code",
+        "application/x-yaml",
+        "application/yaml",
+        "application/toml",
+        "application/x-toml",
+        "application/csv",
+        "application/sql",
+        "application/x-httpd-php"
+    )
+
+    fun isPlainTextOrCodeAttachment(
+        fileName: String,
+        mimeType: String,
+        isImage: Boolean = false
+    ): Boolean {
+        val cleanMime = mimeType.substringBefore(';').trim().lowercase()
+        if (isImage || cleanMime.startsWith("image/")) return false
+
+        val cleanName = fileName.trim().lowercase()
+        val ext = cleanName.substringAfterLast('.', "")
+        if (ext.isNotEmpty() && cleanName.contains('.')) {
+            if (ext in BINARY_EXTENSIONS) return false
+            if (ext in PLAIN_TEXT_OR_CODE_EXTENSIONS) return true
+        }
+        if (cleanName in KNOWN_EXTENSIONLESS_TEXT_FILES) return true
+        if (cleanMime.startsWith("text/")) return true
+        if (cleanMime in TEXT_APPLICATION_MIMES) return true
+        return false
+    }
+
+    fun shouldInlineTextAttachment(attachment: Attachment): Boolean {
+        val text = attachment.extractedText ?: return false
+        if (attachment.isImage) return false
+        if (!isPlainTextOrCodeAttachment(attachment.name, attachment.mimeType, attachment.isImage)) return false
+        if (attachment.sizeBytes > INLINE_TEXT_ATTACHMENT_MAX_BYTES) return false
+        return text.toByteArray(Charsets.UTF_8).size <= INLINE_TEXT_ATTACHMENT_MAX_BYTES
+    }
+
+    fun formatAttachedFileBlock(fileName: String, utf8Content: String): String {
+        return "[Attached File: $fileName]\n$utf8Content\n[/Attached File]"
+    }
+
     /**
      * Constructs the outgoing [UnifiedMessage] list respecting:
      * - System prompt (`workspaceSystemPrompt` + `personaTraits` + optional `pinnedNote`)

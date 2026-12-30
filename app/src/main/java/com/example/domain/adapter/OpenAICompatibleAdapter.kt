@@ -1,6 +1,7 @@
 package com.example.domain.adapter
 
 import com.example.data.model.Attachment
+import com.example.data.model.ClientToolCall
 import com.example.data.model.ConnectionStatus
 import com.example.data.model.EndpointProfile
 import com.example.data.model.ModelInfo
@@ -14,8 +15,11 @@ import com.example.domain.collam.CollamJsonParser
 import com.example.domain.mozart.MozartJsonParser
 import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerState
+import com.example.domain.ronova.RonovaStepNoteParser
 import com.example.domain.ronova.RonovaToolParser
+import com.example.domain.ronova.WebImagesParser
 import com.example.domain.safety.SafetyJsonParser
+import com.example.domain.uitools.ClientUiToolsProtocol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -67,6 +71,21 @@ class OpenAICompatibleAdapter(
             .build()
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun parseCompactingStatusEvent(raw: String): String? {
+            val trimmed = raw.trim()
+            if (!trimmed.startsWith("{")) return null
+            return runCatching {
+                val obj = JSONObject(trimmed)
+                if (!obj.optString("type", "").equals("status", ignoreCase = true)) return@runCatching null
+                val state = obj.optString("state", "").trim()
+                if (!state.equals("compacting", ignoreCase = true)) return@runCatching null
+                val handoff = if (obj.has("handoff") && !obj.isNull("handoff")) {
+                    obj.optInt("handoff", -1).takeIf { it >= 0 }
+                } else null
+                if (handoff != null) "Compacting context… • Handoff #$handoff" else "Compacting context…"
+            }.getOrNull()
+        }
     }
 
     private fun normalizeBaseUrl(url: String): String {
@@ -173,10 +192,40 @@ class OpenAICompatibleAdapter(
             val msgObj = JSONObject()
             msgObj.put("role", msg.role)
 
-            if (msg.attachments.isEmpty()) {
+            if (!msg.toolCallId.isNullOrBlank()) {
+                msgObj.put("tool_call_id", msg.toolCallId)
+            }
+            if (!msg.name.isNullOrBlank()) {
+                msgObj.put("name", msg.name)
+            }
+
+            if (msg.toolCalls.isNotEmpty()) {
+                if (msg.content.isNotBlank()) {
+                    msgObj.put("content", msg.content)
+                } else {
+                    msgObj.put("content", JSONObject.NULL)
+                }
+                val tcArr = JSONArray()
+                msg.toolCalls.forEach { tc ->
+                    tcArr.put(
+                        JSONObject().apply {
+                            put("id", tc.id)
+                            put("type", "function")
+                            put(
+                                "function",
+                                JSONObject().apply {
+                                    put("name", tc.name)
+                                    put("arguments", tc.argumentsJson.ifBlank { "{}" })
+                                }
+                            )
+                        }
+                    )
+                }
+                msgObj.put("tool_calls", tcArr)
+            } else if (msg.attachments.isEmpty()) {
                 msgObj.put("content", msg.content)
             } else {
-                val contentArray = JSONArray()
+                val imageParts = mutableListOf<JSONObject>()
                 var fullText = msg.content
                 for (att in msg.attachments) {
                     if (att.isImage && !att.base64Data.isNullOrEmpty()) {
@@ -188,22 +237,56 @@ class OpenAICompatibleAdapter(
                         if (includeRonovaRefIds && !att.serverRefId.isNullOrBlank()) {
                             imgObj.put("ref_id", att.serverRefId)
                         }
-                        contentArray.put(imgObj)
+                        imageParts.add(imgObj)
                     } else if (att.isImage && includeRonovaRefIds && !att.serverRefId.isNullOrBlank()) {
                         fullText += "\n[Reference Image ID: ${att.serverRefId}]"
-                    } else if (!att.extractedText.isNullOrEmpty()) {
-                        fullText += "\n\n[Attachment: ${att.name}]\n${att.extractedText}"
+                    } else if (com.example.domain.ronova.RonovaContextWindowBuilder.shouldInlineTextAttachment(att)) {
+                        val block = com.example.domain.ronova.RonovaContextWindowBuilder.formatAttachedFileBlock(
+                            att.name,
+                            att.extractedText.orEmpty()
+                        )
+                        fullText = if (fullText.isBlank()) block else "$fullText\n\n$block"
+                    } else if (!att.extractedText.isNullOrEmpty() &&
+                        !att.isImage &&
+                        att.extractedText.toByteArray(Charsets.UTF_8).size <= com.example.domain.ronova.RonovaContextWindowBuilder.INLINE_TEXT_ATTACHMENT_MAX_BYTES
+                    ) {
+                        val block = com.example.domain.ronova.RonovaContextWindowBuilder.formatAttachedFileBlock(
+                            att.name,
+                            att.extractedText
+                        )
+                        fullText = if (fullText.isBlank()) block else "$fullText\n\n$block"
                     }
                 }
-                val textObj = JSONObject()
-                textObj.put("type", "text")
-                textObj.put("text", fullText)
-                contentArray.put(textObj)
-                msgObj.put("content", contentArray)
+                if (imageParts.isEmpty()) {
+                    msgObj.put("content", fullText)
+                } else {
+                    val contentArray = JSONArray()
+                    imageParts.forEach { contentArray.put(it) }
+                    val textObj = JSONObject()
+                    textObj.put("type", "text")
+                    textObj.put("text", fullText)
+                    contentArray.put(textObj)
+                    msgObj.put("content", contentArray)
+                }
             }
             messagesArray.put(msgObj)
         }
         return messagesArray
+    }
+
+    private fun parseToolCallsArray(arr: JSONArray?): List<ClientToolCall> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val tcObj = arr.optJSONObject(i) ?: continue
+                val fnObj = tcObj.optJSONObject("function") ?: continue
+                val name = fnObj.optString("name", "").trim()
+                if (name.isEmpty()) continue
+                val id = tcObj.optString("id", "").trim().ifEmpty { "call_$i" }
+                val args = fnObj.optString("arguments", "{}").ifBlank { "{}" }
+                add(ClientToolCall(id = id, name = name, argumentsJson = args))
+            }
+        }
     }
 
     override suspend fun sendMessage(request: UnifiedChatRequest): Result<UnifiedChatResponse> = withContext(Dispatchers.IO) {
@@ -218,6 +301,11 @@ class OpenAICompatibleAdapter(
             if (request.thinkingEnabled && supportsThinking()) {
                 val budget = request.thinkingBudget ?: endpointProfile.thinkingBudget ?: 2048
                 put("reasoning_effort", if (budget > 3000) "high" else "medium")
+            }
+            request.clientUiToolsConfig?.let { uiToolsCfg ->
+                ClientUiToolsProtocol.buildToolsJsonArray(uiToolsCfg)?.let { clientToolsArr ->
+                    put("tools", clientToolsArr)
+                }
             }
             put("stream", false)
         }
@@ -277,13 +365,15 @@ class OpenAICompatibleAdapter(
 
                 val finishReason = firstChoice.optString("finish_reason", null)?.takeIf { it != "null" }
                 val id = json.optString("id", System.currentTimeMillis().toString())
+                val parsedToolCalls = parseToolCallsArray(messageObj?.optJSONArray("tool_calls"))
 
                 Result.success(
                     UnifiedChatResponse(
                         id = id,
                         text = content,
                         reasoningContent = reasoning,
-                        finishReason = finishReason
+                        finishReason = finishReason,
+                        toolCalls = parsedToolCalls
                     )
                 )
             }
@@ -340,9 +430,24 @@ class OpenAICompatibleAdapter(
                     request.ronovaCollamRefIds.distinct().forEach { arr.put(it) }
                     put("ronova_ref_ids", arr)
                 }
+                val toolsArr = JSONArray()
+                request.ronovaEnabledTools
+                    .orEmpty()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .forEach { toolsArr.put(it) }
+                put("enabled_tools", toolsArr)
+                val normalizedScope = request.ronovaScope.trim().lowercase()
+                put("scope", if (normalizedScope == "studio") "studio" else "chat")
             } else if (request.thinkingEnabled && supportsThinking()) {
                 val budget = request.thinkingBudget ?: endpointProfile.thinkingBudget ?: 2048
                 put("reasoning_effort", if (budget > 3000) "high" else "medium")
+            }
+            request.clientUiToolsConfig?.let { uiToolsCfg ->
+                ClientUiToolsProtocol.buildToolsJsonArray(uiToolsCfg)?.let { clientToolsArr ->
+                    put("tools", clientToolsArr)
+                }
             }
             put("stream", true)
             put("stream_options", JSONObject().put("include_usage", true))
@@ -472,7 +577,9 @@ class OpenAICompatibleAdapter(
                     val finishReason = firstChoice?.optString("finish_reason", "")
                         ?.takeIf { it.isNotEmpty() && it != "null" }
                         ?: "stop"
-                    if (content.isNotEmpty() || reasoning != null) {
+                    val jsonWebImages = WebImagesParser.parseFromJsonObject(parsedJson)
+                    val jsonToolCalls = parseToolCallsArray(messageObj?.optJSONArray("tool_calls"))
+                    if (content.isNotEmpty() || reasoning != null || jsonWebImages.isNotEmpty() || jsonToolCalls.isNotEmpty()) {
                         emit(
                             StreamChunk(
                                 text = content,
@@ -480,7 +587,9 @@ class OpenAICompatibleAdapter(
                                 isFinished = true,
                                 finishReason = finishReason,
                                 rawData = jsonText,
-                                usageMetrics = parseUsageMetrics(parsedJson)
+                                usageMetrics = parseUsageMetrics(parsedJson),
+                                webImages = jsonWebImages,
+                                toolCalls = jsonToolCalls
                             )
                         )
                         return@flow
@@ -497,6 +606,28 @@ class OpenAICompatibleAdapter(
                 var streamFinished = false
                 var currentEventType: String? = null
                 var activeToolIsNonTerminal = false
+                data class ToolCallAcc(
+                    var id: String = "",
+                    var name: String = "",
+                    val args: StringBuilder = StringBuilder()
+                )
+                val toolCallAccumulators = linkedMapOf<Int, ToolCallAcc>()
+                fun drainAccumulatedToolCalls(): List<ClientToolCall> {
+                    if (toolCallAccumulators.isEmpty()) return emptyList()
+                    val list = toolCallAccumulators.entries
+                        .sortedBy { it.key }
+                        .mapIndexedNotNull { idx, (_, acc) ->
+                            val cleanName = acc.name.trim()
+                            if (cleanName.isEmpty()) null
+                            else ClientToolCall(
+                                id = acc.id.trim().ifEmpty { "call_$idx" },
+                                name = cleanName,
+                                argumentsJson = acc.args.toString().ifBlank { "{}" }
+                            )
+                        }
+                    toolCallAccumulators.clear()
+                    return list
+                }
 
                 while (bufferedReader.readLine().also { line = it } != null) {
                     val currentLine = line?.trim() ?: continue
@@ -521,6 +652,18 @@ class OpenAICompatibleAdapter(
                         continue
                     }
                     if (currentLine.startsWith("{")) {
+                        val compactStatus = parseCompactingStatusEvent(currentLine)
+                        if (compactStatus != null) {
+                            emit(
+                                StreamChunk(
+                                    text = "",
+                                    isFinished = false,
+                                    rawData = currentLine,
+                                    statusMessage = compactStatus
+                                )
+                            )
+                            continue
+                        }
                         val rawSafety = SafetyJsonParser.parseSafetyEvent(currentLine)
                         if (rawSafety != null) {
                             val isBlocking = rawSafety.isBlock
@@ -546,6 +689,22 @@ class OpenAICompatibleAdapter(
                         val eventTypeForFrame = currentEventType
                         currentEventType = null
                         val dataPayload = currentLine.removePrefix("data:").trim()
+                        if (eventTypeForFrame.equals("ronova_step_note", ignoreCase = true) ||
+                            eventTypeForFrame.equals("step_note", ignoreCase = true)
+                        ) {
+                            val parsedNote = RonovaStepNoteParser.parsePayload(dataPayload)
+                            if (parsedNote != null) {
+                                emit(
+                                    StreamChunk(
+                                        text = "",
+                                        isFinished = false,
+                                        rawData = dataPayload,
+                                        stepNote = parsedNote
+                                    )
+                                )
+                            }
+                            continue
+                        }
                         if (eventTypeForFrame.equals("ronova_tool", ignoreCase = true)) {
                             val parsedTool = RonovaToolParser.parseJson(dataPayload)
                             if (parsedTool != null) {
@@ -558,13 +717,29 @@ class OpenAICompatibleAdapter(
                                 } else {
                                     null
                                 }
+                                val toolWebImages = WebImagesParser.parseJson(dataPayload)
                                 emit(
                                     StreamChunk(
                                         text = "",
                                         isFinished = false,
                                         rawData = dataPayload,
                                         toolEvent = parsedTool,
-                                        mozartProposal = toolMozartProposal
+                                        mozartProposal = toolMozartProposal,
+                                        webImages = toolWebImages
+                                    )
+                                )
+                            }
+                            continue
+                        }
+                        if (eventTypeForFrame.equals("web_images", ignoreCase = true)) {
+                            val parsedWebImages = WebImagesParser.parseJson(dataPayload)
+                            if (parsedWebImages.isNotEmpty()) {
+                                emit(
+                                    StreamChunk(
+                                        text = "",
+                                        isFinished = false,
+                                        rawData = dataPayload,
+                                        webImages = parsedWebImages
                                     )
                                 )
                             }
@@ -629,8 +804,11 @@ class OpenAICompatibleAdapter(
                             }
                             continue
                         }
-                        if (eventTypeForFrame.equals("ronova_status", ignoreCase = true)) {
-                            val parsedStatus = parseRonovaStatusPayload(dataPayload)
+                        if (eventTypeForFrame.equals("ronova_status", ignoreCase = true) ||
+                            eventTypeForFrame.equals("status", ignoreCase = true)
+                        ) {
+                            val parsedStatus = parseCompactingStatusEvent(dataPayload)
+                                ?: parseRonovaStatusPayload(dataPayload)
                             if (!parsedStatus.isNullOrBlank()) {
                                 emit(
                                     StreamChunk(
@@ -643,10 +821,46 @@ class OpenAICompatibleAdapter(
                             }
                             continue
                         }
+                        if (dataPayload.startsWith("{")) {
+                            val inlineCompact = parseCompactingStatusEvent(dataPayload)
+                            if (inlineCompact != null) {
+                                emit(
+                                    StreamChunk(
+                                        text = "",
+                                        isFinished = false,
+                                        rawData = dataPayload,
+                                        statusMessage = inlineCompact
+                                    )
+                                )
+                                continue
+                            }
+                            val inlineStepNote = runCatching {
+                                RonovaStepNoteParser.parseInlineJsonObject(JSONObject(dataPayload))
+                            }.getOrNull()
+                            if (inlineStepNote != null) {
+                                emit(
+                                    StreamChunk(
+                                        text = "",
+                                        isFinished = false,
+                                        rawData = dataPayload,
+                                        stepNote = inlineStepNote
+                                    )
+                                )
+                                continue
+                            }
+                        }
                         if (dataPayload == "[DONE]") {
                             streamFinished = true
                             activeToolIsNonTerminal = false
-                            emit(StreamChunk(text = "", isFinished = true, finishReason = "stop"))
+                            val trailingTools = drainAccumulatedToolCalls()
+                            emit(
+                                StreamChunk(
+                                    text = "",
+                                    isFinished = true,
+                                    finishReason = if (trailingTools.isNotEmpty()) "tool_calls" else "stop",
+                                    toolCalls = trailingTools
+                                )
+                            )
                             break
                         }
 
@@ -657,6 +871,35 @@ class OpenAICompatibleAdapter(
                             if (choices != null && choices.length() > 0) {
                                 val choice = choices.getJSONObject(0)
                                 val delta = choice.optJSONObject("delta")
+
+                                val deltaToolCalls = delta?.optJSONArray("tool_calls")
+                                if (deltaToolCalls != null) {
+                                    for (tIdx in 0 until deltaToolCalls.length()) {
+                                        val tcObj = deltaToolCalls.optJSONObject(tIdx) ?: continue
+                                        val callIndex = tcObj.optInt("index", tIdx)
+                                        val acc = toolCallAccumulators.getOrPut(callIndex) { ToolCallAcc() }
+                                        val rawId = tcObj.optString("id", "").trim()
+                                        if (rawId.isNotEmpty() && rawId != "null") {
+                                            acc.id = rawId
+                                        }
+                                        tcObj.optJSONObject("function")?.let { fnObj ->
+                                            val rawName = fnObj.optString("name", "")
+                                            if (rawName.isNotEmpty() && rawName != "null") {
+                                                if (acc.name.isEmpty()) {
+                                                    acc.name = rawName
+                                                } else if (!acc.name.equals(rawName, ignoreCase = false)) {
+                                                    acc.name += rawName
+                                                }
+                                            }
+                                            if (fnObj.has("arguments") && !fnObj.isNull("arguments")) {
+                                                val rawArgs = fnObj.optString("arguments", "")
+                                                if (rawArgs.isNotEmpty() && rawArgs != "null") {
+                                                    acc.args.append(rawArgs)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
 
                                 // Parsing rule:
                                 // 1. delta.reasoning_content present, non-null, non-empty
@@ -683,8 +926,19 @@ class OpenAICompatibleAdapter(
 
                                 // 3. emit if reasoning/content/finishReason or trailing usage/timings metrics are present
                                 val isToolCallsStop = finishReason.equals("tool_calls", ignoreCase = true)
-                                if (reasoning != null || content.isNotEmpty() || finishReason != null || parsedUsage != null) {
-                                    val isDone = finishReason != null && !isToolCallsStop && !activeToolIsNonTerminal
+                                val completedClientToolCalls = if (isToolCallsStop && !activeToolIsNonTerminal) {
+                                    drainAccumulatedToolCalls()
+                                } else {
+                                    emptyList()
+                                }
+                                if (reasoning != null ||
+                                    content.isNotEmpty() ||
+                                    finishReason != null ||
+                                    parsedUsage != null ||
+                                    completedClientToolCalls.isNotEmpty()
+                                ) {
+                                    val isDone = (finishReason != null && !isToolCallsStop && !activeToolIsNonTerminal) ||
+                                        completedClientToolCalls.isNotEmpty()
                                     emit(
                                         StreamChunk(
                                             text = content,
@@ -692,11 +946,15 @@ class OpenAICompatibleAdapter(
                                             isFinished = isDone,
                                             finishReason = finishReason,
                                             rawData = dataPayload,
-                                            usageMetrics = parsedUsage
+                                            usageMetrics = parsedUsage,
+                                            toolCalls = completedClientToolCalls
                                         )
                                     )
                                     if (isDone) {
                                         streamFinished = true
+                                        if (completedClientToolCalls.isNotEmpty()) {
+                                            break
+                                        }
                                     }
                                 }
                             } else if (chunkJson.has("tool") && chunkJson.has("state")) {
@@ -747,6 +1005,21 @@ class OpenAICompatibleAdapter(
                                         break
                                     }
                                 }
+                            } else if (chunkJson.has("web_images") ||
+                                chunkJson.optString("event").equals("web_images", ignoreCase = true) ||
+                                chunkJson.optString("type").equals("web_images", ignoreCase = true)
+                            ) {
+                                val fallbackWebImages = WebImagesParser.parseFromJsonObject(chunkJson)
+                                if (fallbackWebImages.isNotEmpty()) {
+                                    emit(
+                                        StreamChunk(
+                                            text = "",
+                                            isFinished = false,
+                                            rawData = dataPayload,
+                                            webImages = fallbackWebImages
+                                        )
+                                    )
+                                }
                             } else if (parsedUsage != null) {
                                 // Final OpenAI/llama-server SSE usage chunk often has "choices": []
                                 emit(
@@ -765,7 +1038,15 @@ class OpenAICompatibleAdapter(
                 }
 
                 if (!streamFinished) {
-                    emit(StreamChunk(text = "", isFinished = true, finishReason = "completed"))
+                    val trailingTools = drainAccumulatedToolCalls()
+                    emit(
+                        StreamChunk(
+                            text = "",
+                            isFinished = true,
+                            finishReason = if (trailingTools.isNotEmpty()) "tool_calls" else "completed",
+                            toolCalls = trailingTools
+                        )
+                    )
                 }
             }
         } catch (e: Exception) {

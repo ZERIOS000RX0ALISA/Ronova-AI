@@ -29,33 +29,48 @@ data class MozartProposal(
             ?: "acestep-v1.5-xl-turbo"
     }
 
+    fun isEffectivelyInstrumental(): Boolean {
+        return instrumental || isInstrumentalLyricsMarker(lyrics)
+    }
+
     fun metadataSummaryChip(): String {
         val parts = buildList {
             if (durationSeconds > 0) add("${durationSeconds}s")
             bpm?.takeIf { it > 0 }?.let { add("$it BPM") }
-            add(if (instrumental) "Instrumental" else "Vocals")
+            add(if (isEffectivelyInstrumental()) "Instrumental" else "Vocals")
         }
         return parts.joinToString(" • ")
     }
 
     fun toJsonObject(): JSONObject {
+        val resolvedModel = displayModelName()
         return JSONObject().apply {
             put("proposal_id", proposalId)
-            put("model", model)
+            put("model", resolvedModel)
             modelId?.takeIf { it.isNotBlank() }?.let { put("model_id", it) }
             put("prompt", prompt)
-            if (lyrics.isNotBlank()) put("lyrics", lyrics)
+            if (!isInstrumentalLyricsMarker(lyrics)) {
+                put("lyrics", lyrics)
+            }
             if (tags.isNotBlank()) put("tags", tags)
+            put("duration_sec", durationSeconds)
             put("duration", durationSeconds)
             put("duration_seconds", durationSeconds)
             bpm?.let { put("bpm", it) }
-            put("instrumental", instrumental)
+            put("instrumental", isEffectivelyInstrumental())
             steps?.let { put("steps", it) }
             cfgScale?.let { put("cfg_scale", it.toDouble()) }
             seed?.let { put("seed", it) }
             put("filename", filename)
         }
     }
+}
+
+internal fun isInstrumentalLyricsMarker(lyrics: String?): Boolean {
+    val clean = lyrics?.trim().orEmpty()
+    return clean.isEmpty() ||
+        clean.equals("[Instrumental]", ignoreCase = true) ||
+        clean.equals("instrumental", ignoreCase = true)
 }
 
 data class ExtractedMozartProposal(
@@ -125,10 +140,11 @@ data class MozartTrackItem(
     }
 
     fun metadataSummary(): String {
+        val isInst = instrumental || isInstrumentalLyricsMarker(lyrics)
         val parts = buildList {
             if (durationSeconds > 0) add("${durationSeconds}s")
             bpm?.takeIf { it > 0 }?.let { add("$it BPM") }
-            add(if (instrumental) "Instrumental" else "Vocals")
+            add(if (isInst) "Instrumental" else "Vocals")
         }
         return parts.joinToString(" • ")
     }
@@ -314,16 +330,29 @@ object MozartJsonParser {
         val model = explicitModelName ?: modelId ?: "acestep-v1.5-xl-turbo"
         val resolvedModelId = modelId ?: explicitModelName?.takeIf { !it.equals("Auto", ignoreCase = true) }
 
-        val durationSeconds = readInt(obj, "duration", "duration_seconds", "durationSeconds", "length_seconds", "audio_duration")
-            ?.takeIf { it > 0 } ?: 60
+        val durationSeconds = readInt(
+            obj,
+            "duration_sec",
+            "duration",
+            "duration_seconds",
+            "durationSeconds",
+            "durationSec",
+            "length_seconds",
+            "audio_duration"
+        )?.takeIf { it > 0 } ?: 60
         val bpm = readInt(obj, "bpm", "tempo")?.takeIf { it > 0 }
-        val instrumental = when {
-            obj.has("instrumental") && !obj.isNull("instrumental") -> obj.optBoolean("instrumental", true)
-            obj.has("vocals") && !obj.isNull("vocals") -> !obj.optBoolean("vocals", false)
-            obj.has("has_vocals") && !obj.isNull("has_vocals") -> !obj.optBoolean("has_vocals", false)
-            else -> lyrics.isBlank()
+        val instrumental = if (isInstrumentalLyricsMarker(lyrics)) {
+            true
+        } else {
+            when {
+                obj.has("instrumental") && !obj.isNull("instrumental") -> obj.optBoolean("instrumental", false)
+                obj.has("vocals") && !obj.isNull("vocals") -> !obj.optBoolean("vocals", true)
+                obj.has("has_vocals") && !obj.isNull("has_vocals") -> !obj.optBoolean("has_vocals", true)
+                else -> false
+            }
         }
         val hasMusicMarkers = obj.has("bpm") ||
+            obj.has("duration_sec") ||
             obj.has("duration") ||
             obj.has("duration_seconds") ||
             obj.has("instrumental") ||
@@ -381,7 +410,9 @@ object MozartJsonParser {
 
         if (messageContent.contains("mozart_proposal", ignoreCase = true) ||
             messageContent.contains("mozart_prepare", ignoreCase = true) ||
-            ((messageContent.contains("\"bpm\"") || messageContent.contains("\"instrumental\"")) &&
+            ((messageContent.contains("\"bpm\"") ||
+                messageContent.contains("\"duration_sec\"") ||
+                messageContent.contains("\"instrumental\"")) &&
                 messageContent.contains("\"prompt\""))
         ) {
             for (range in findBalancedJsonObjectRanges(messageContent)) {
@@ -437,6 +468,7 @@ object MozartJsonParser {
             return true
         }
         val hasMusicFields = candidate.has("bpm") ||
+            candidate.has("duration_sec") ||
             candidate.has("duration") ||
             candidate.has("duration_seconds") ||
             candidate.has("instrumental") ||
@@ -528,16 +560,24 @@ object MozartJsonParser {
         }
 
         val resolvedTrack = if (status == MozartServerJobStatus.COMPLETED && parsedTrack == null && !jobId.isNullOrBlank()) {
+            val statusLyrics = readString(obj, "lyrics") ?: ""
+            val statusInst = if (isInstrumentalLyricsMarker(statusLyrics)) {
+                true
+            } else if (obj.has("instrumental") && !obj.isNull("instrumental")) {
+                obj.optBoolean("instrumental", true)
+            } else {
+                false
+            }
             MozartTrackItem(
                 id = jobId,
                 jobId = jobId,
                 audioUrl = "/api/mozart/audio/$jobId",
                 prompt = readString(obj, "prompt") ?: "",
                 model = readString(obj, "model") ?: "",
-                durationSeconds = readInt(obj, "duration", "duration_seconds") ?: 60,
+                durationSeconds = readInt(obj, "duration_sec", "duration", "duration_seconds", "durationSeconds") ?: 60,
                 bpm = readInt(obj, "bpm"),
-                instrumental = if (obj.has("instrumental")) obj.optBoolean("instrumental", true) else true,
-                lyrics = readString(obj, "lyrics") ?: ""
+                instrumental = statusInst,
+                lyrics = statusLyrics
             )
         } else {
             parsedTrack?.let { tr ->
@@ -582,10 +622,14 @@ object MozartJsonParser {
         val audioUrl = explicitUrl ?: "/api/mozart/audio/${jobId ?: id}"
         val metaObj = obj.optJSONObject("metadata") ?: obj.optJSONObject("meta") ?: obj
         val lyrics = readString(obj, "lyrics") ?: readString(metaObj, "lyrics") ?: ""
-        val instrumental = when {
-            obj.has("instrumental") && !obj.isNull("instrumental") -> obj.optBoolean("instrumental", true)
-            metaObj.has("instrumental") && !metaObj.isNull("instrumental") -> metaObj.optBoolean("instrumental", true)
-            else -> lyrics.isBlank()
+        val instrumental = if (isInstrumentalLyricsMarker(lyrics)) {
+            true
+        } else {
+            when {
+                obj.has("instrumental") && !obj.isNull("instrumental") -> obj.optBoolean("instrumental", false)
+                metaObj.has("instrumental") && !metaObj.isNull("instrumental") -> metaObj.optBoolean("instrumental", false)
+                else -> false
+            }
         }
         val peaks = parseFloatList(obj.opt("waveform") ?: obj.opt("peaks") ?: metaObj.opt("waveform"))
 
@@ -595,8 +639,8 @@ object MozartJsonParser {
             audioUrl = audioUrl,
             prompt = readString(obj, "prompt", "title") ?: readString(metaObj, "prompt", "title") ?: "",
             model = readString(obj, "model") ?: readString(metaObj, "model") ?: "",
-            durationSeconds = readInt(obj, "duration", "duration_seconds")
-                ?: readInt(metaObj, "duration", "duration_seconds") ?: 60,
+            durationSeconds = readInt(obj, "duration_sec", "duration", "duration_seconds", "durationSeconds")
+                ?: readInt(metaObj, "duration_sec", "duration", "duration_seconds", "durationSeconds") ?: 60,
             bpm = readInt(obj, "bpm") ?: readInt(metaObj, "bpm"),
             instrumental = instrumental,
             lyrics = lyrics,
@@ -725,6 +769,7 @@ object MozartJsonParser {
         val looksLikeMozart = tail.contains("mozart_proposal", ignoreCase = true) ||
             tail.contains("mozart_prepare", ignoreCase = true) ||
             tail.contains("\"bpm\"") ||
+            tail.contains("\"duration_sec\"") ||
             tail.contains("\"instrumental\"")
         return if (looksLikeMozart) lastOpen else -1
     }
@@ -746,7 +791,11 @@ object MozartJsonParser {
             if (!obj.has(key) || obj.isNull(key)) continue
             when (val raw = obj.opt(key)) {
                 is Number -> return raw.toInt()
-                is String -> raw.trim().toIntOrNull()?.let { return it }
+                is String -> {
+                    val trimmed = raw.trim()
+                    val intVal = trimmed.toIntOrNull() ?: trimmed.toDoubleOrNull()?.toInt()
+                    if (intVal != null) return intVal
+                }
             }
         }
         return null

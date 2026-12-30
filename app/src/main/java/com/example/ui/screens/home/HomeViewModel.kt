@@ -17,6 +17,7 @@ import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerStore
 import com.example.domain.workspaces.PendingDeleteAction
 import com.example.domain.workspaces.PendingDeleteType
+import com.example.domain.workspaces.SilverPlaceProgressEvent
 import com.example.domain.workspaces.SourceIndexStatus
 import com.example.domain.workspaces.WorkspaceApiClient
 import com.example.domain.workspaces.WorkspaceColorKey
@@ -46,6 +47,7 @@ data class HomeUiState(
     val workspaceMetadataById: Map<String, WorkspaceMetadata> = emptyMap(),
     val workspaceSourcesById: Map<String, List<WorkspaceSourceItem>> = emptyMap(),
     val workspaceMapsById: Map<String, List<WorkspaceMapEntry>> = emptyMap(),
+    val sourceProgressById: Map<String, SilverPlaceProgressEvent> = emptyMap(),
     val isSyncingWorkspaces: Boolean = false,
     val isUploadingSource: Boolean = false,
     val indexingWorkspaceIds: Set<String> = emptySet(),
@@ -79,6 +81,8 @@ class HomeViewModel(
     private var conversationsJob: Job? = null
     private var detailConversationsJob: Job? = null
     private var sourcePollingJob: Job? = null
+    private var silverPlaceSseJob: Job? = null
+    private var silverPlaceSseWorkspaceKey: String? = null
     private var observedDetailWorkspaceId: String? = null
     private val pendingDeleteMutex = Mutex()
 
@@ -658,8 +662,12 @@ class HomeViewModel(
                     .mapTo(mutableSetOf()) { it.targetId }
                 val filtered = sources.filterNot { it.id in pendingDeletedSourceIds }
                 store.saveWorkspaceSources(localWorkspaceId, filtered)
-                if (filtered.any { it.status == SourceIndexStatus.INDEXING }) {
-                    scheduleSourceIndexingPoll(localWorkspaceId)
+                syncFallbackProgressFromSources(filtered)
+                if (filtered.any { it.status == SourceIndexStatus.INDEXING || it.status == SourceIndexStatus.QUEUED }) {
+                    startSilverPlaceProgressStream(localWorkspaceId)
+                    if (filtered.any { it.status == SourceIndexStatus.INDEXING }) {
+                        scheduleSourceIndexingPoll(localWorkspaceId)
+                    }
                 }
             }
             workspaceApiClient.fetchWorkspaceMap(
@@ -669,6 +677,180 @@ class HomeViewModel(
                 pin = serverState.pin
             ).onSuccess { entries ->
                 store.saveWorkspaceMap(localWorkspaceId, entries)
+            }
+        }
+    }
+
+    private fun startSilverPlaceProgressStream(
+        localWorkspaceId: String,
+        forceRestart: Boolean = false
+    ) {
+        val store = ronovaServerStore ?: return
+        val serverState = store.state.value
+        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return
+        val remoteId = resolveRemoteWorkspaceId(localWorkspaceId)
+        val streamKey = "${serverState.serverBaseUrl}|$localWorkspaceId|$remoteId"
+        if (!forceRestart && silverPlaceSseJob?.isActive == true && silverPlaceSseWorkspaceKey == streamKey) {
+            return
+        }
+        silverPlaceSseJob?.cancel()
+        silverPlaceSseWorkspaceKey = streamKey
+        silverPlaceSseJob = viewModelScope.launch {
+            try {
+                workspaceApiClient.observeSilverPlaceProgress(
+                    baseUrl = serverState.serverBaseUrl,
+                    workspaceId = remoteId,
+                    username = serverState.username,
+                    pin = serverState.pin
+                ).collect { evt ->
+                    applySilverPlaceProgressEvent(localWorkspaceId, evt)
+                }
+            } finally {
+                if (silverPlaceSseWorkspaceKey == streamKey) {
+                    silverPlaceSseWorkspaceKey = null
+                }
+            }
+        }
+    }
+
+    private fun syncFallbackProgressFromSources(sources: List<WorkspaceSourceItem>) {
+        if (sources.isEmpty()) return
+        _uiState.update { state ->
+            val updated = state.sourceProgressById.toMutableMap()
+            for (source in sources) {
+                when (source.status) {
+                    SourceIndexStatus.INDEXING -> {
+                        val fallback = source.toFallbackProgressEvent()
+                        if (fallback != null) {
+                            updated[source.id] = fallback
+                        }
+                    }
+                    SourceIndexStatus.INDEXED,
+                    SourceIndexStatus.FAILED,
+                    SourceIndexStatus.QUEUED -> {
+                        updated.remove(source.id)
+                    }
+                }
+            }
+            state.copy(sourceProgressById = updated)
+        }
+    }
+
+    fun applySilverPlaceProgressEvent(
+        localWorkspaceId: String,
+        event: SilverPlaceProgressEvent
+    ) {
+        val store = ronovaServerStore ?: return
+        val currentSources = store.state.value.sourcesForWorkspace(localWorkspaceId)
+        val matchedSource = when {
+            event.sourceId.isNotBlank() -> currentSources.firstOrNull { it.id == event.sourceId }
+            else -> null
+        } ?: when {
+            event.filename.isNotBlank() -> currentSources.firstOrNull {
+                it.filename.equals(event.filename, ignoreCase = true)
+            }
+            else -> null
+        } ?: if (event.sourceId.isBlank() && event.filename.isBlank()) {
+            currentSources.singleOrNull { it.status == SourceIndexStatus.INDEXING }
+                ?: currentSources.singleOrNull { it.status == SourceIndexStatus.QUEUED }
+        } else {
+            null
+        }
+
+        val targetSourceId = matchedSource?.id ?: event.sourceId
+        var completedSourceTransition = false
+        var allFinishedInWorkspace = false
+
+        if (matchedSource != null) {
+            val resolvedError = when (event.status) {
+                SourceIndexStatus.FAILED -> event.errorMessage ?: matchedSource.errorMessage
+                SourceIndexStatus.INDEXED -> null
+                else -> matchedSource.errorMessage
+            }
+            val updatedSource = matchedSource.copy(
+                status = event.status,
+                errorMessage = resolvedError,
+                progressPercent = if (event.status == SourceIndexStatus.INDEXING) {
+                    event.resolvedPercent ?: matchedSource.progressPercent
+                } else {
+                    null
+                },
+                processedCount = if (event.status == SourceIndexStatus.INDEXING) {
+                    event.processed.takeIf { it > 0 || event.total > 0 } ?: matchedSource.processedCount
+                } else {
+                    null
+                },
+                totalCount = if (event.status == SourceIndexStatus.INDEXING) {
+                    event.total.takeIf { it > 0 } ?: matchedSource.totalCount
+                } else {
+                    null
+                },
+                currentEntry = if (event.status == SourceIndexStatus.INDEXING) {
+                    event.currentEntry.takeIf { it.isNotBlank() } ?: matchedSource.currentEntry
+                } else {
+                    null
+                }
+            )
+            val updatedList = currentSources.map {
+                if (it.id == matchedSource.id) updatedSource else it
+            }
+            store.saveWorkspaceSources(localWorkspaceId, updatedList)
+            completedSourceTransition = event.status == SourceIndexStatus.INDEXED ||
+                event.status == SourceIndexStatus.FAILED
+            allFinishedInWorkspace = updatedList.none {
+                it.status == SourceIndexStatus.INDEXING || it.status == SourceIndexStatus.QUEUED
+            }
+        } else {
+            completedSourceTransition = event.status == SourceIndexStatus.INDEXED ||
+                event.status == SourceIndexStatus.FAILED
+        }
+
+        _uiState.update { state ->
+            val updatedProgress = state.sourceProgressById.toMutableMap()
+            if (targetSourceId.isNotBlank()) {
+                if (event.status == SourceIndexStatus.INDEXING) {
+                    updatedProgress[targetSourceId] = event
+                } else {
+                    updatedProgress.remove(targetSourceId)
+                }
+            }
+            val nextIndexingIds = if (completedSourceTransition && allFinishedInWorkspace) {
+                state.indexingWorkspaceIds - localWorkspaceId
+            } else {
+                state.indexingWorkspaceIds
+            }
+            val nextStatusMessage = if (completedSourceTransition && allFinishedInWorkspace) {
+                val hasErrors = store.state.value.sourcesForWorkspace(localWorkspaceId)
+                    .any { it.status == SourceIndexStatus.FAILED }
+                if (hasErrors) {
+                    "SilverPlace indexing finished with errors."
+                } else {
+                    "SilverPlace indexing complete."
+                }
+            } else {
+                state.indexingStatusMessage
+            }
+            state.copy(
+                sourceProgressById = updatedProgress,
+                indexingWorkspaceIds = nextIndexingIds,
+                indexingStatusMessage = nextStatusMessage
+            )
+        }
+
+        if (completedSourceTransition) {
+            val serverState = store.state.value
+            if (serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {
+                val remoteId = resolveRemoteWorkspaceId(localWorkspaceId)
+                viewModelScope.launch {
+                    workspaceApiClient.fetchWorkspaceMap(
+                        baseUrl = serverState.serverBaseUrl,
+                        workspaceId = remoteId,
+                        username = serverState.username,
+                        pin = serverState.pin
+                    ).onSuccess { entries ->
+                        store.saveWorkspaceMap(localWorkspaceId, entries)
+                    }
+                }
             }
         }
     }
@@ -704,6 +886,7 @@ class HomeViewModel(
                             .mapTo(mutableSetOf()) { it.targetId }
                         val filtered = sources.filterNot { it.id in pendingDeletedSourceIds }
                         store.saveWorkspaceSources(localWorkspaceId, filtered)
+                        syncFallbackProgressFromSources(filtered)
                         val stillActive = if (waitForQueued) {
                             filtered.any { it.status == SourceIndexStatus.QUEUED || it.status == SourceIndexStatus.INDEXING }
                         } else {
@@ -771,11 +954,15 @@ class HomeViewModel(
                         )
                     }
                 }
+                startSilverPlaceProgressStream(effectiveLocalId, forceRestart = true)
                 var triggerResult = workspaceApiClient.triggerSilverPlace(
                     baseUrl = serverState.serverBaseUrl,
                     workspaceId = remoteId,
                     username = serverState.username,
-                    pin = serverState.pin
+                    pin = serverState.pin,
+                    onProgressEvent = { evt ->
+                        applySilverPlaceProgressEvent(effectiveLocalId, evt)
+                    }
                 )
                 val firstErr = triggerResult.exceptionOrNull()
                 if (firstErr is WorkspaceNotFoundException ||
@@ -791,7 +978,10 @@ class HomeViewModel(
                         baseUrl = serverState.serverBaseUrl,
                         workspaceId = remoteId,
                         username = serverState.username,
-                        pin = serverState.pin
+                        pin = serverState.pin,
+                        onProgressEvent = { evt ->
+                            applySilverPlaceProgressEvent(effectiveLocalId, evt)
+                        }
                     )
                 }
 
@@ -811,10 +1001,12 @@ class HomeViewModel(
                     ).getOrNull()
                     if (immediateSources != null) {
                         store.saveWorkspaceSources(effectiveLocalId, immediateSources)
+                        syncFallbackProgressFromSources(immediateSources)
                         val stillPending = immediateSources.any {
                             it.status == SourceIndexStatus.QUEUED || it.status == SourceIndexStatus.INDEXING
                         }
                         if (stillPending) {
+                            startSilverPlaceProgressStream(effectiveLocalId)
                             scheduleSourceIndexingPoll(effectiveLocalId, waitForQueued = true)
                         } else {
                             workspaceApiClient.fetchWorkspaceMap(
@@ -833,6 +1025,7 @@ class HomeViewModel(
                             }
                         }
                     } else {
+                        startSilverPlaceProgressStream(effectiveLocalId)
                         scheduleSourceIndexingPoll(effectiveLocalId, waitForQueued = true)
                     }
                 }.onFailure { err ->
@@ -917,7 +1110,9 @@ class HomeViewModel(
                     val current = store.state.value.sourcesForWorkspace(effectiveLocalId)
                     val updated = (listOf(normalizedUploaded) + current.filterNot { it.id == normalizedUploaded.id })
                     store.saveWorkspaceSources(effectiveLocalId, updated)
+                    syncFallbackProgressFromSources(updated)
                     if (normalizedUploaded.status == SourceIndexStatus.INDEXING) {
+                        startSilverPlaceProgressStream(effectiveLocalId)
                         scheduleSourceIndexingPoll(effectiveLocalId)
                     } else if (normalizedUploaded.isZipArchive) {
                         workspaceApiClient.fetchWorkspaceMap(
