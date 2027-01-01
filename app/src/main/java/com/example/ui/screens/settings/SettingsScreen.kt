@@ -1126,7 +1126,12 @@ fun SettingsScreen(
                     onClick = { activeDialog = SettingsSubDialog.DIAGNOSTICS }
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Section: Info / About
+                SettingsInfoSection()
+
+                Spacer(modifier = Modifier.height(20.dp))
             }
         }
     }

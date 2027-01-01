@@ -38,6 +38,11 @@ import com.example.domain.collam.CollamProposal
 import com.example.domain.collam.CollamUploadResult
 import com.example.domain.collam.CollamUrlHelper
 import com.example.domain.collam.StudioImageItem
+import com.example.domain.canvas.CanvasArtifact
+import com.example.domain.canvas.CanvasArtifactKind
+import com.example.domain.canvas.CanvasArtifactLanguageHelper
+import com.example.domain.canvas.CanvasDraftState
+import com.example.domain.canvas.CanvasDraftStore
 import com.example.domain.export.ConversationExporter
 import com.example.domain.export.ExportFormat
 import com.example.domain.export.ExportTraceData
@@ -231,7 +236,9 @@ data class ChatUiState(
     val queuedPrompts: List<QueuedPromptItem> = emptyList(),
     val isQueuePaused: Boolean = false,
     val queuePauseReason: String? = null,
-    val isMediaGenerating: Boolean = false
+    val isMediaGenerating: Boolean = false,
+    val activeCanvasArtifact: CanvasArtifact? = null,
+    val canvasDraftsByArtifactKey: Map<String, CanvasDraftState> = emptyMap()
 )
 
 class ChatViewModel(
@@ -258,7 +265,8 @@ class ChatViewModel(
     private val clientUiToolsStore: ClientUiToolsPreferencesStore? = null,
     private val appContext: Context? = null,
     private val promptQueueStore: PromptQueueStore = PromptQueueStore.shared,
-    private val queueAutoDispatchDelayMs: Long = 300L
+    private val queueAutoDispatchDelayMs: Long = 300L,
+    private val canvasDraftStore: CanvasDraftStore = CanvasDraftStore.shared
 ) : ViewModel() {
 
     private val initialSession = sessionModelState.current
@@ -341,6 +349,7 @@ class ChatViewModel(
 
     init {
         observePromptQueueState()
+        observeCanvasDrafts()
         observeGenerationState()
         observePersistedToolEvents()
         observeCollamState()
@@ -349,6 +358,21 @@ class ChatViewModel(
         observeVoiceAudioState()
         loadConversationAndProfiles()
         observeMessages()
+    }
+
+    private fun observeCanvasDrafts() {
+        val prefix = "$conversationId::"
+        viewModelScope.launch {
+            canvasDraftStore.drafts.collect { allDrafts ->
+                val scopedDrafts = allDrafts.entries
+                    .asSequence()
+                    .filter { it.key.startsWith(prefix) }
+                    .associate { (k, v) -> k.removePrefix(prefix) to v }
+                _uiState.update { state ->
+                    state.copy(canvasDraftsByArtifactKey = scopedDrafts)
+                }
+            }
+        }
     }
 
     private fun observePromptQueueState() {
@@ -2372,6 +2396,108 @@ class ChatViewModel(
                 dispatchNextQueuedItemIfEligible()
             }
         }
+    }
+
+    fun openCanvasArtifact(artifact: CanvasArtifact) {
+        _uiState.update { it.copy(activeCanvasArtifact = artifact) }
+    }
+
+    fun closeCanvasArtifact() {
+        _uiState.update { it.copy(activeCanvasArtifact = null) }
+    }
+
+    fun updateActiveCanvasDraft(title: String, content: String) {
+        val artifact = _uiState.value.activeCanvasArtifact ?: return
+        canvasDraftStore.updateDraft(
+            conversationId = conversationId,
+            artifact = artifact,
+            title = title,
+            content = content
+        )
+    }
+
+    fun resetActiveCanvasDraft() {
+        val artifact = _uiState.value.activeCanvasArtifact ?: return
+        canvasDraftStore.resetDraft(conversationId = conversationId, artifactKey = artifact.artifactKey)
+    }
+
+    fun submitCanvasRefinement(
+        instruction: String,
+        currentTitle: String,
+        currentContent: String
+    ) {
+        val cleanInstruction = instruction.trim()
+        if (cleanInstruction.isEmpty()) return
+
+        val state = _uiState.value
+        val artifact = state.activeCanvasArtifact
+        val profile = state.currentProfile
+        if (profile == null) {
+            _uiState.update {
+                it.copy(
+                    activeCanvasArtifact = null,
+                    errorMessage = "No model endpoint configured. Please add or select a model first."
+                )
+            }
+            return
+        }
+
+        val kind = artifact?.kind ?: CanvasArtifactKind.MARKDOWN
+        val languageTag = artifact?.languageTag
+        val (fileName, mimeType) = CanvasArtifactLanguageHelper.suggestFileNameAndMime(
+            title = currentTitle,
+            kind = kind,
+            languageTag = languageTag
+        )
+        val utf8Bytes = currentContent.toByteArray(Charsets.UTF_8).size
+        val (promptText, contextAttachments) = if (currentContent.isBlank()) {
+            cleanInstruction to emptyList()
+        } else if (utf8Bytes <= RonovaContextWindowBuilder.INLINE_TEXT_ATTACHMENT_MAX_BYTES) {
+            val contextAtt = Attachment(
+                name = fileName,
+                mimeType = mimeType,
+                sizeBytes = utf8Bytes.toLong(),
+                extractedText = currentContent,
+                lineCount = currentContent.lines().size,
+                isImage = false
+            )
+            cleanInstruction to listOf(contextAtt)
+        } else {
+            val inlineBlock = RonovaContextWindowBuilder.formatAttachedFileBlock(
+                fileName = fileName,
+                utf8Content = currentContent
+            )
+            "$cleanInstruction\n\n$inlineBlock" to emptyList()
+        }
+
+        _uiState.update {
+            it.copy(
+                activeCanvasArtifact = null,
+                errorMessage = null
+            )
+        }
+
+        val isBusy = state.isGenerating || state.isMediaGenerating
+        if (isBusy) {
+            contextAttachments.forEach { att ->
+                persistedDraftImageIds.remove(att.id)
+                if (!transientSessionAttachments.containsKey(att.id)) {
+                    transientSessionAttachments[att.id] = att
+                }
+            }
+            promptQueueStore.enqueue(
+                conversationId = conversationId,
+                text = promptText,
+                attachments = contextAttachments
+            )
+            return
+        }
+
+        dispatchPromptInternal(
+            rawPrompt = promptText,
+            attachmentsToSend = contextAttachments,
+            profile = profile
+        )
     }
 
     /**

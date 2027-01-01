@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -130,6 +131,9 @@ import com.example.rotevia.RoTeViaScheduler
 import com.example.ui.rotevia.RoTeViaAuditLogScreen
 import com.example.ui.rotevia.RoTeViaWriteApprovalCard
 import com.example.ui.rotevia.RonovaSettingsScreen
+import com.example.widget.RonovaWidgetContract
+import com.example.widget.RonovaWidgetUpdater
+import com.example.widget.WidgetLaunchAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -167,9 +171,30 @@ sealed class Screen {
 }
 
 class MainActivity : ComponentActivity() {
+    private var widgetLaunchActionState by mutableStateOf<WidgetLaunchAction?>(null)
+    private var openConversationIdState by mutableStateOf<String?>(null)
+
+    private fun handleIncomingWidgetIntent(incomingIntent: Intent?) {
+        val openConvId = RonovaWidgetContract.consumeOpenConversationId(incomingIntent)
+        if (!openConvId.isNullOrBlank()) {
+            setIntent(incomingIntent)
+            openConversationIdState = openConvId
+            return
+        }
+        val action = RonovaWidgetContract.consumeWidgetAction(incomingIntent) ?: return
+        setIntent(incomingIntent)
+        widgetLaunchActionState = action
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingWidgetIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIncomingWidgetIntent(intent)
 
         // Initialize Ronova Log diagnostic subsystem early in application lifecycle
         try {
@@ -231,7 +256,11 @@ class MainActivity : ComponentActivity() {
                             collamImageLoader = collamImageLoader,
                             sessionModelState = RonovaSessionModelState.shared,
                             appearancePreferencesStore = appearancePreferencesStore,
-                            privateVaultManager = privateVaultManager
+                            privateVaultManager = privateVaultManager,
+                            pendingWidgetAction = widgetLaunchActionState,
+                            onWidgetActionHandled = { widgetLaunchActionState = null },
+                            pendingOpenConversationId = openConversationIdState,
+                            onOpenConversationHandled = { openConversationIdState = null }
                         )
                     }
                 }
@@ -255,7 +284,11 @@ fun RonovaAppNavigation(
     mozartAudioController: MozartAudioController? = null,
     sessionModelState: RonovaSessionModelState = remember { RonovaSessionModelState() },
     appearancePreferencesStore: AppearancePreferencesStore? = null,
-    privateVaultManager: PrivateVaultManager? = null
+    privateVaultManager: PrivateVaultManager? = null,
+    pendingWidgetAction: WidgetLaunchAction? = null,
+    onWidgetActionHandled: () -> Unit = {},
+    pendingOpenConversationId: String? = null,
+    onOpenConversationHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val hostActivity = context as? Activity
@@ -304,6 +337,7 @@ fun RonovaAppNavigation(
         )
     }
     var preparedStarterConversationId by remember { mutableStateOf<String?>(savedActiveChatId) }
+    var focusInputNonce by remember { mutableStateOf(0) }
     var isLocalProfileOpen by remember { mutableStateOf(false) }
     val currentSettings by settingsRepository.settings.collectAsState(initial = AppSettings())
     val ronovaServerState by ronovaServerStore.state.collectAsState()
@@ -645,6 +679,68 @@ fun RonovaAppNavigation(
         if (startDestination == ROUTE_CHAT && currentScreen == null) {
             savedActiveChatId = starterId
             currentScreen = Screen.Chat(starterId)
+        }
+    }
+
+    LaunchedEffect(ronovaServerState.isConnected) {
+        RonovaWidgetUpdater.syncConnectionStatus(appContext, ronovaServerState.isConnected)
+    }
+
+    LaunchedEffect(pendingOpenConversationId, ronovaServerState.isOnboarded) {
+        val targetConvId = pendingOpenConversationId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (!ronovaServerState.isOnboarded) return@LaunchedEffect
+        onOpenConversationHandled()
+        if (rolivaState.isActive) {
+            rolivaSessionManager.finishExit()
+        }
+        preparedStarterConversationId = targetConvId
+        savedActiveChatId = targetConvId
+        navigateTo(Screen.Chat(targetConvId))
+    }
+
+    LaunchedEffect(pendingWidgetAction, ronovaServerState.isOnboarded) {
+        val action = pendingWidgetAction ?: return@LaunchedEffect
+        if (!ronovaServerState.isOnboarded) {
+            return@LaunchedEffect
+        }
+        onWidgetActionHandled()
+        when (action) {
+            WidgetLaunchAction.OPEN_LAST_CHAT -> {
+                if (rolivaState.isActive) {
+                    rolivaSessionManager.finishExit()
+                }
+                val activeChatId = (currentScreen as? Screen.Chat)?.conversationId
+                if (activeChatId.isNullOrBlank()) {
+                    val targetId = savedActiveChatId?.takeIf { it.isNotBlank() }
+                        ?: conversationRepository.getLatestPublicConversation()?.id
+                        ?: preparedStarterConversationId?.takeIf { it.isNotBlank() }
+                        ?: resolveStarterConversationId()
+                    navigateTo(Screen.Chat(targetId))
+                }
+            }
+            WidgetLaunchAction.NEW_CHAT_FOCUS -> {
+                if (rolivaState.isActive) {
+                    rolivaSessionManager.finishExit()
+                }
+                homeViewModel.createNewChat { newConv ->
+                    navigateTo(Screen.Chat(newConv.id))
+                    focusInputNonce++
+                }
+            }
+            WidgetLaunchAction.VOICE_INPUT -> {
+                val targetId = (currentScreen as? Screen.Chat)?.conversationId
+                    ?: savedActiveChatId?.takeIf { it.isNotBlank() }
+                    ?: conversationRepository.getLatestPublicConversation()?.id
+                    ?: preparedStarterConversationId?.takeIf { it.isNotBlank() }
+                    ?: resolveStarterConversationId()
+                if (currentScreen !is Screen.Chat || (currentScreen as Screen.Chat).conversationId != targetId) {
+                    navigateTo(Screen.Chat(targetId))
+                }
+                launchRoLiVaSession(
+                    chatId = targetId,
+                    workspaceId = homeState.currentWorkspace?.id
+                )
+            }
         }
     }
 
@@ -1598,7 +1694,9 @@ fun RonovaAppNavigation(
                                 moveConversationTarget = conv
                             }
                         }
-                    }
+                    },
+                    focusInputNonce = focusInputNonce,
+                    onFocusInputConsumed = { focusInputNonce = 0 }
                 )
             }
         }

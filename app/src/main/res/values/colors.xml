@@ -6,4 +6,14 @@
     <color name="pale_silver_ivory">#FFEAE4E6</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="widget_surface_bg">#FF141417</color>
+    <color name="widget_surface_border">#FF2D2328</color>
+    <color name="widget_input_bg">#FF1C1C21</color>
+    <color name="widget_input_border">#FF2C2C34</color>
+    <color name="widget_voice_bg">#FF2B1419</color>
+    <color name="widget_voice_border">#FFC81D35</color>
+    <color name="widget_text_primary">#FFEAECEF</color>
+    <color name="widget_text_muted">#FF8E9099</color>
+    <color name="widget_status_ready">#FF2ECC71</color>
+    <color name="widget_status_offline">#FF8E9099</color>
 </resources>

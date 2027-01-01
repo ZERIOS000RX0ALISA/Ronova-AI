@@ -9,4 +9,7 @@
     <cache-path
         name="studio_share"
         path="studio_share/" />
+    <cache-path
+        name="canvas_artifacts"
+        path="canvas_artifacts/" />
 </paths>

@@ -84,6 +84,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -135,12 +136,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -164,6 +168,9 @@ import com.example.data.model.ProfileCategory
 import com.example.data.model.ReasoningMode
 import com.example.data.model.Workspace
 import com.example.domain.audio.AudioPlaybackState
+import com.example.domain.canvas.CanvasArtifact
+import com.example.domain.canvas.CanvasArtifactDetector
+import com.example.domain.canvas.CanvasDraftState
 import com.example.domain.collam.CollamExecutionManager
 import com.example.domain.collam.CollamJobState
 import com.example.domain.collam.StudioImageItem
@@ -198,6 +205,7 @@ import com.example.ui.collam.CollamApprovalCard
 import com.example.ui.collam.CollamEditBottomSheet
 import com.example.ui.collam.CollamGenerationCard
 import com.example.ui.collam.CollamImageViewerDialog
+import com.example.ui.components.CanvasArtifactModal
 import com.example.ui.components.CollapsibleErrorCard
 import com.example.ui.components.LiveElapsedTimerText
 import com.example.ui.components.PromptQueueBar
@@ -258,7 +266,9 @@ fun ChatScreen(
     isPrivateVaultUnlocked: Boolean = false,
     onClickPrivateVault: () -> Unit = {},
     onLockAndExitVault: () -> Unit = {},
-    onMoveConversation: ((Conversation) -> Unit)? = null
+    onMoveConversation: ((Conversation) -> Unit)? = null,
+    focusInputNonce: Int = 0,
+    onFocusInputConsumed: () -> Unit = {}
 ) {
     val palette = ronovaPalette
     val state by viewModel.uiState.collectAsState()
@@ -619,6 +629,8 @@ fun ChatScreen(
                         onOpenQueueSheet = { isQueueSheetOpen = true },
                         onResumeQueue = { viewModel.resumePromptQueue() },
                         onClearQueue = { viewModel.clearPromptQueue() },
+                        focusInputNonce = focusInputNonce,
+                        onFocusInputConsumed = onFocusInputConsumed,
                         modifier = Modifier
                             .navigationBarsPadding()
                             .imePadding()
@@ -846,7 +858,10 @@ fun ChatScreen(
                                             onWebImageClick = { webImg ->
                                                 viewingWebImage = webImg
                                             },
-                                            webImageLoader = resolvedImageLoader
+                                            webImageLoader = resolvedImageLoader,
+                                            onOpenInCanvas = { artifact ->
+                                                viewModel.openCanvasArtifact(artifact)
+                                            }
                                         )
 
                                         if (isAssistant) {
@@ -1262,6 +1277,41 @@ fun ChatScreen(
             onResume = { viewModel.resumePromptQueue() },
             onClearAll = { viewModel.clearPromptQueue() },
             onDismiss = { isQueueSheetOpen = false }
+        )
+    }
+
+    state.activeCanvasArtifact?.let { activeArtifact ->
+        val draftState = state.canvasDraftsByArtifactKey[activeArtifact.artifactKey]
+            ?: CanvasDraftState(
+                title = activeArtifact.title,
+                content = activeArtifact.originalContent,
+                isDirty = false
+            )
+        CanvasArtifactModal(
+            artifact = activeArtifact,
+            draftState = draftState,
+            onDraftChange = { title, content ->
+                viewModel.updateActiveCanvasDraft(title, content)
+            },
+            onResetDraft = { viewModel.resetActiveCanvasDraft() },
+            onSubmitRefinement = { instruction, title, content ->
+                requestNotificationsIfNeededOnce()
+                viewModel.submitCanvasRefinement(
+                    instruction = instruction,
+                    currentTitle = title,
+                    currentContent = content
+                )
+            },
+            onDismiss = { viewModel.closeCanvasArtifact() },
+            imageLoader = resolvedImageLoader,
+            onImageClick = { img ->
+                viewingWebImage = WebImageResult(
+                    title = img.caption ?: "Image",
+                    imageUrl = img.url,
+                    thumbnailUrl = img.url,
+                    sourceUrl = img.url
+                )
+            }
         )
     }
 
@@ -2071,6 +2121,7 @@ internal fun AssistantSegmentsTimeline(
     thoughtDurationSecondsFallback: Int? = null,
     webImageLoader: ImageLoader? = null,
     onWebImageClick: ((WebImageResult) -> Unit)? = null,
+    onOpenCodeInCanvas: ((codeIndex: Int, block: com.example.data.model.MessageBlock.Code) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -2079,6 +2130,7 @@ internal fun AssistantSegmentsTimeline(
             .testTag("assistant_segments_timeline"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        var cumulativeCodeIndex = 0
         segments.forEachIndexed { idx, segment ->
             when (segment) {
                 is AssistantMessageSegment.Thinking -> {
@@ -2106,6 +2158,10 @@ internal fun AssistantSegmentsTimeline(
                         val parsedBlocks = remember(cleanedText) {
                             MessageParser.parse(cleanedText)
                         }
+                        val baseCodeOrdinal = cumulativeCodeIndex
+                        cumulativeCodeIndex += remember(parsedBlocks) {
+                            parsedBlocks.count { it is com.example.data.model.MessageBlock.Code }
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2125,6 +2181,13 @@ internal fun AssistantSegmentsTimeline(
                                             sourceUrl = img.url
                                         )
                                     )
+                                },
+                                onOpenCodeInCanvas = if (!isStreaming && onOpenCodeInCanvas != null) {
+                                    { localIdx, block ->
+                                        onOpenCodeInCanvas(baseCodeOrdinal + localIdx, block)
+                                    }
+                                } else {
+                                    null
                                 }
                             )
                         }
@@ -2641,7 +2704,8 @@ internal fun ChatMessageItem(
     loadImageBytes: (suspend (String) -> ByteArray?)? = null,
     webImages: List<WebImageResult> = emptyList(),
     onWebImageClick: ((WebImageResult) -> Unit)? = null,
-    webImageLoader: ImageLoader? = null
+    webImageLoader: ImageLoader? = null,
+    onOpenInCanvas: ((CanvasArtifact) -> Unit)? = null
 ) {
     val palette = ronovaPalette
     val isUser = message.role == "user"
@@ -2827,7 +2891,21 @@ internal fun ChatMessageItem(
                             messageKey = "${message.id}_${message.clampedActiveAnswerIndex}",
                             thoughtDurationSecondsFallback = activeAnswer?.thoughtDurationSeconds ?: message.thoughtDurationSeconds,
                             webImageLoader = webImageLoader,
-                            onWebImageClick = onWebImageClick
+                            onWebImageClick = onWebImageClick,
+                            onOpenCodeInCanvas = if (isCompletedAssistant && onOpenInCanvas != null) {
+                                { codeIdx, codeBlock ->
+                                    onOpenInCanvas(
+                                        CanvasArtifactDetector.createArtifactForCodeBlock(
+                                            messageId = message.id,
+                                            answerIndex = message.clampedActiveAnswerIndex,
+                                            codeIndex = codeIdx,
+                                            block = codeBlock
+                                        )
+                                    )
+                                }
+                            } else {
+                                null
+                            }
                         )
                     }
                 }
@@ -3053,13 +3131,26 @@ internal fun ChatMessageItem(
                 }
             }
 
-            // 3. Persistent Assistant Action Footer (Copy, Answer History Controls ‹ 2 / 3 ›, Regenerate, & Generation Speed t/s)
+            // 3. Persistent Assistant Action Footer (Copy, Open in Canvas, Answer History Controls ‹ 2 / 3 ›, Regenerate, & Generation Speed t/s)
             if (!isUser) {
                 val answerHistory = message.effectiveAnswerHistory
                 val totalAnswers = answerHistory.size
                 val currentIdx = message.clampedActiveAnswerIndex
                 val showHistoryControls = totalAnswers > 1 || (isLatestAssistantMessage && onRegenerateAnswer != null)
                 val showCopyAction = isCompletedAssistant && effectiveContent.isNotBlank()
+                val primaryCanvasArtifact = remember(showCopyAction, onOpenInCanvas, message.id, currentIdx, effectiveContent) {
+                    if (!showCopyAction || onOpenInCanvas == null) {
+                        null
+                    } else {
+                        val blocks = MessageParser.parse(effectiveContent)
+                        CanvasArtifactDetector.extractPrimaryArtifact(
+                            messageId = message.id,
+                            answerIndex = currentIdx,
+                            content = effectiveContent,
+                            blocks = blocks
+                        )
+                    }
+                }
 
                 if (showCopyAction || showHistoryControls || tokensPerSecondText != null) {
                     val canGoPrev = currentIdx > 0 && !isGenerating
@@ -3073,9 +3164,10 @@ internal fun ChatMessageItem(
                             .padding(top = 2.dp)
                             .testTag("assistant_message_footer_${message.id}")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                             modifier = Modifier.weight(1f, fill = false)
                         ) {
                             if (showCopyAction) {
@@ -3104,6 +3196,38 @@ internal fun ChatMessageItem(
                                         tint = if (justCopied) palette.accentFlare else palette.textMuted,
                                         modifier = Modifier.size(16.dp)
                                     )
+                                }
+
+                                if (primaryCanvasArtifact != null && onOpenInCanvas != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(palette.surfaceElevated.copy(alpha = 0.72f))
+                                            .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(8.dp))
+                                            .clickable { onOpenInCanvas(primaryCanvasArtifact) }
+                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                            .testTag("open_in_canvas_chip_${message.id}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.EditNote,
+                                            contentDescription = "Open in Canvas",
+                                            tint = palette.accentFlare,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Open in Canvas",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.textPrimary.copy(alpha = 0.9f),
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
 
                                 if (onToggleSpeakMessage != null) {
@@ -3456,13 +3580,26 @@ internal fun ChatInputBar(
     onOpenQueueSheet: () -> Unit = {},
     onResumeQueue: () -> Unit = {},
     onClearQueue: () -> Unit = {},
+    focusInputNonce: Int = 0,
+    onFocusInputConsumed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = ronovaPalette
     var isComposerExpanded by remember { mutableStateOf(false) }
     var isComposerFocused by remember { mutableStateOf(false) }
+    val inputFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     val logicalLines = remember(inputText) { inputText.count { it == '\n' } + 1 }
     val isLongDraft = logicalLines > 4 || inputText.length > 200
+
+    LaunchedEffect(focusInputNonce) {
+        if (focusInputNonce > 0) {
+            kotlinx.coroutines.delay(120L)
+            runCatching { inputFocusRequester.requestFocus() }
+            keyboardController?.show()
+            onFocusInputConsumed()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -3700,6 +3837,7 @@ internal fun ChatInputBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp)
+                            .focusRequester(inputFocusRequester)
                             .onFocusChanged { isComposerFocused = it.isFocused }
                             .testTag("chat_input_field"),
                         maxLines = if (isComposerExpanded) 16 else 4,

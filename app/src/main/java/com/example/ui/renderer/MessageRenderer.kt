@@ -27,9 +27,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -76,6 +78,7 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.example.data.model.DiagramKind
 import com.example.data.model.MessageBlock
+import com.example.domain.canvas.CanvasArtifactDetector
 import com.example.domain.ronova.WebImageResult
 import com.example.domain.uitools.ChecklistStateStore
 import com.example.localization.LocalAppStrings
@@ -126,49 +129,80 @@ fun MessageRenderer(
     textColor: Color = MaterialTheme.colorScheme.onSurface,
     messageKey: String = "",
     imageLoader: ImageLoader? = null,
-    onImageClick: ((MessageBlock.ImageBlock) -> Unit)? = null
+    onImageClick: ((MessageBlock.ImageBlock) -> Unit)? = null,
+    onOpenCodeInCanvas: ((codeIndex: Int, block: MessageBlock.Code) -> Unit)? = null
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        var codeBlockOrdinal = 0
         blocks.forEachIndexed { blockIdx, block ->
-            when (block) {
-                is MessageBlock.Markdown -> MarkdownBlockView(content = block.content, textColor = textColor)
-                is MessageBlock.Code -> CodeBlockView(block = block)
-                is MessageBlock.Diagram -> DiagramCardView(kind = block.kind, rawCode = block.rawCode)
-                is MessageBlock.Chart -> DiagramCardView(
-                    kind = DiagramKind.CHART,
-                    rawCode = DiagramHtmlBuilder.chartBlockToJson(block)
-                )
-                is MessageBlock.LatexBlock -> LatexBlockView(block = block)
-                is MessageBlock.Table -> TableBlockView(block = block)
-                is MessageBlock.Checklist -> ChecklistBlockView(
-                    block = block,
-                    messageKey = messageKey,
-                    blockIndex = blockIdx
-                )
-                is MessageBlock.ImageBlock -> ImageBlockView(
-                    block = block,
-                    imageLoader = imageLoader,
-                    onImageClick = onImageClick
-                )
-                is MessageBlock.Text -> {
-                    val isRtl = isRtlText(block.content)
-                    Text(
-                        text = block.content,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
-                            textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
-                        ),
-                        color = textColor,
-                        lineHeight = 22.sp,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            val currentCodeIndex = if (block is MessageBlock.Code) codeBlockOrdinal++ else -1
+            MessageBlockItem(
+                block = block,
+                blockIndex = blockIdx,
+                textColor = textColor,
+                messageKey = messageKey,
+                imageLoader = imageLoader,
+                onImageClick = onImageClick,
+                onOpenCodeInCanvas = if (block is MessageBlock.Code && onOpenCodeInCanvas != null) {
+                    { onOpenCodeInCanvas(currentCodeIndex, block) }
+                } else {
+                    null
                 }
-                else -> {}
-            }
+            )
         }
+    }
+}
+
+@Composable
+fun MessageBlockItem(
+    block: MessageBlock,
+    blockIndex: Int,
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    messageKey: String = "",
+    imageLoader: ImageLoader? = null,
+    onImageClick: ((MessageBlock.ImageBlock) -> Unit)? = null,
+    onOpenCodeInCanvas: (() -> Unit)? = null
+) {
+    when (block) {
+        is MessageBlock.Markdown -> MarkdownBlockView(content = block.content, textColor = textColor)
+        is MessageBlock.Code -> CodeBlockView(
+            block = block,
+            onOpenInCanvas = onOpenCodeInCanvas
+        )
+        is MessageBlock.Diagram -> DiagramCardView(kind = block.kind, rawCode = block.rawCode)
+        is MessageBlock.Chart -> DiagramCardView(
+            kind = DiagramKind.CHART,
+            rawCode = DiagramHtmlBuilder.chartBlockToJson(block)
+        )
+        is MessageBlock.LatexBlock -> LatexBlockView(block = block)
+        is MessageBlock.Table -> TableBlockView(block = block)
+        is MessageBlock.Checklist -> ChecklistBlockView(
+            block = block,
+            messageKey = messageKey,
+            blockIndex = blockIndex
+        )
+        is MessageBlock.ImageBlock -> ImageBlockView(
+            block = block,
+            imageLoader = imageLoader,
+            onImageClick = onImageClick
+        )
+        is MessageBlock.Text -> {
+            val isRtl = isRtlText(block.content)
+            Text(
+                text = block.content,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
+                    textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
+                ),
+                color = textColor,
+                lineHeight = 22.sp,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        else -> {}
     }
 }
 
@@ -176,11 +210,17 @@ fun MessageRenderer(
  * Code Block View: Always forced to LTR layout direction to avoid BiDi corruption.
  */
 @Composable
-fun CodeBlockView(block: MessageBlock.Code) {
+fun CodeBlockView(
+    block: MessageBlock.Code,
+    onOpenInCanvas: (() -> Unit)? = null
+) {
     val palette = ronovaPalette
     val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     var isCopied by remember { mutableStateOf(false) }
+    val showCanvasChip = remember(block.content, onOpenInCanvas) {
+        onOpenInCanvas != null && CanvasArtifactDetector.isCodeBlockEligible(block)
+    }
 
     LaunchedEffect(isCopied) {
         if (isCopied) {
@@ -204,12 +244,12 @@ fun CodeBlockView(block: MessageBlock.Code) {
             )
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Header Bar: Language tag and Copy button
+                // Header Bar: Language tag, optional Canvas chip, and Copy button
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(palette.surfaceElevated)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -218,32 +258,71 @@ fun CodeBlockView(block: MessageBlock.Code) {
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.accent,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
+                        letterSpacing = 0.8.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
 
                     Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable {
-                                clipboardManager.setText(AnnotatedString(block.content))
-                                isCopied = true
-                            }
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                            contentDescription = strings.copy,
-                            tint = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isCopied) strings.copied else strings.copy,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp
-                        )
+                        if (showCanvasChip && onOpenInCanvas != null) {
+                            Row(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(palette.accent.copy(alpha = 0.14f))
+                                    .clickable { onOpenInCanvas() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .testTag("code_block_open_canvas_chip"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.EditNote,
+                                    contentDescription = "Open in Canvas",
+                                    tint = palette.accentFlare,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Canvas",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.accentFlare,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable {
+                                    clipboardManager.setText(AnnotatedString(block.content))
+                                    isCopied = true
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                contentDescription = strings.copy,
+                                tint = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (isCopied) strings.copied else strings.copy,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isCopied) StatusSuccessEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 

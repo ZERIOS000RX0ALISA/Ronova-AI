@@ -129,6 +129,8 @@ class PromptQueueFeatureTest {
     fun tearDown() {
         viewModelStore.clear()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(80)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
         db.close()
     }
 
