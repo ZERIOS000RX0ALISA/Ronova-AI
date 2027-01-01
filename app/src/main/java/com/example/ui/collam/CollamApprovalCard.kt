@@ -58,17 +58,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.collam.CollamMode
 import com.example.domain.collam.CollamProposal
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.RonovaCrimsonMuted
 import com.example.ui.theme.RonovaMonospaceStyle
+import com.example.ui.theme.ronovaPalette
 import java.util.Locale
 
-private val CollamSurfaceTone = Color(0xFF151216)
 private val CollamHairline = Color.White.copy(alpha = 0.08f)
 private val CollamTonalFill = Color.White.copy(alpha = 0.05f)
 
@@ -87,6 +81,7 @@ fun CollamApprovalCard(
         mutableFloatStateOf(proposal.strength.coerceIn(0.20f, 0.95f))
     }
     var inlineTweakText by remember(proposal.proposalId) { mutableStateOf("") }
+    val palette = ronovaPalette
 
     val updatedProposal = remember(proposal, currentStrength) {
         if (proposal.mode == CollamMode.I2I) {
@@ -98,7 +93,7 @@ fun CollamApprovalCard(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = CollamSurfaceTone,
+        color = palette.surfaceCard,
         border = null,
         modifier = modifier
             .fillMaxWidth()
@@ -129,7 +124,7 @@ fun CollamApprovalCard(
                                 if (proposal.mode == CollamMode.I2I) {
                                     GazeGold.copy(alpha = 0.14f)
                                 } else {
-                                    RonovaCrimson.copy(alpha = 0.18f)
+                                    palette.accent.copy(alpha = 0.18f)
                                 }
                             )
                             .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -137,7 +132,7 @@ fun CollamApprovalCard(
                         Text(
                             text = proposal.mode.label,
                             style = RonovaMonospaceStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                            color = if (proposal.mode == CollamMode.I2I) GazeGold else HorizonFlare
+                            color = if (proposal.mode == CollamMode.I2I) GazeGold else palette.accentFlare
                         )
                     }
 
@@ -153,14 +148,14 @@ fun CollamApprovalCard(
                         Icon(
                             imageVector = Icons.Default.AutoAwesome,
                             contentDescription = null,
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = proposal.model.ifBlank { "Auto" },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -179,13 +174,13 @@ fun CollamApprovalCard(
                     Text(
                         text = if (isPromptExpanded) "Hide" else "Prompt",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         fontWeight = FontWeight.SemiBold
                     )
                     Icon(
                         imageVector = if (isPromptExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (isPromptExpanded) "Collapse prompt preview" else "Expand prompt preview",
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -207,7 +202,7 @@ fun CollamApprovalCard(
                             Text(
                                 text = "LoRA: $lora",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PaleSilverIvory.copy(alpha = 0.85f),
+                                color = palette.textPrimary.copy(alpha = 0.85f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -230,7 +225,7 @@ fun CollamApprovalCard(
                 Text(
                     text = proposal.prompt.ifBlank { "(No prompt specified)" },
                     style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                    color = PaleSilverIvory.copy(alpha = 0.92f),
+                    color = palette.textPrimary.copy(alpha = 0.92f),
                     maxLines = if (isPromptExpanded) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -242,13 +237,13 @@ fun CollamApprovalCard(
                             Text(
                                 text = "Negative Prompt",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MutedAsh,
+                                color = palette.textMuted,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = proposal.negativePrompt,
                                 style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                         val paramParts = buildList {
@@ -269,7 +264,7 @@ fun CollamApprovalCard(
                             Text(
                                 text = paramParts.joinToString(" • "),
                                 style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                     }
@@ -297,20 +292,20 @@ fun CollamApprovalCard(
                             Icon(
                                 imageVector = Icons.Default.Tune,
                                 contentDescription = null,
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "Strength",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                         }
                         Text(
                             text = String.format(Locale.US, "%.2f", currentStrength),
                             style = RonovaMonospaceStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                            color = HorizonFlare
+                            color = palette.accentFlare
                         )
                     }
                     Slider(
@@ -319,8 +314,8 @@ fun CollamApprovalCard(
                         valueRange = 0.20f..0.95f,
                         enabled = !isBusy,
                         colors = SliderDefaults.colors(
-                            thumbColor = HorizonFlare,
-                            activeTrackColor = RonovaCrimson,
+                            thumbColor = palette.accentFlare,
+                            activeTrackColor = palette.accent,
                             inactiveTrackColor = Color.White.copy(alpha = 0.12f)
                         ),
                         modifier = Modifier
@@ -335,10 +330,10 @@ fun CollamApprovalCard(
                 onClick = { onExecute(updatedProposal, 1) },
                 enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = RonovaCrimson,
+                    containerColor = palette.accent,
                     contentColor = Color.White,
-                    disabledContainerColor = RonovaCrimsonMuted.copy(alpha = 0.45f),
-                    disabledContentColor = MutedAsh
+                    disabledContainerColor = palette.accentMuted.copy(alpha = 0.45f),
+                    disabledContentColor = palette.textMuted
                 ),
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -417,7 +412,7 @@ fun CollamApprovalCard(
                         Text(
                             text = "Quick tweak to proposal...",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh,
+                            color = palette.textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -426,7 +421,7 @@ fun CollamApprovalCard(
                     enabled = !isChatGenerating,
                     shape = RoundedCornerShape(14.dp),
                     textStyle = MaterialTheme.typography.bodySmall.copy(
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         textDirection = TextDirection.Content
                     ),
                     colors = TextFieldDefaults.colors(
@@ -436,9 +431,9 @@ fun CollamApprovalCard(
                         focusedContainerColor = CollamTonalFill,
                         unfocusedContainerColor = CollamTonalFill,
                         disabledContainerColor = CollamTonalFill.copy(alpha = 0.5f),
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory,
-                        cursorColor = HorizonFlare
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        cursorColor = palette.accentFlare
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -456,10 +451,10 @@ fun CollamApprovalCard(
                     },
                     enabled = inlineTweakText.isNotBlank() && !isChatGenerating,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = RonovaCrimson,
-                        disabledContainerColor = ElevatedCrimsonSlate,
+                        containerColor = palette.accent,
+                        disabledContainerColor = palette.surfaceElevated,
                         contentColor = Color.White,
-                        disabledContentColor = MutedAsh
+                        disabledContentColor = palette.textMuted
                     ),
                     modifier = Modifier
                         .size(48.dp)
@@ -484,12 +479,13 @@ private fun CollamQuickChip(
     highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
+    val palette = ronovaPalette
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(
-                if (highlighted) RonovaCrimson.copy(alpha = 0.16f) else CollamTonalFill
+                if (highlighted) palette.accent.copy(alpha = 0.16f) else CollamTonalFill
             )
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -500,9 +496,9 @@ private fun CollamQuickChip(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            color = if (!enabled) MutedAsh.copy(alpha = 0.45f)
-            else if (highlighted) HorizonFlare
-            else PaleSilverIvory,
+            color = if (!enabled) palette.textMuted.copy(alpha = 0.45f)
+            else if (highlighted) palette.accentFlare
+            else palette.textPrimary,
             maxLines = 1
         )
     }

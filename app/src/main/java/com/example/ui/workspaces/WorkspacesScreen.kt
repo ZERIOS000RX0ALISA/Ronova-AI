@@ -67,26 +67,22 @@ import com.example.domain.workspaces.WorkspaceIconKey
 import com.example.domain.workspaces.WorkspaceMetadata
 import com.example.domain.workspaces.formatRelativeWorkspaceDate
 import com.example.localization.LocalAppStrings
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
+import com.example.ui.theme.ronovaPalette
 
 @Composable
 fun WorkspacesScreen(
     workspaces: List<Workspace>,
     currentWorkspaceId: String?,
     workspaceMetadataById: Map<String, WorkspaceMetadata>,
+    isPrivateVaultMode: Boolean = false,
     onBack: () -> Unit,
     onOpenCreateWorkspace: () -> Unit,
     onSelectWorkspaceDetail: (Workspace) -> Unit,
     onEditWorkspace: (Workspace) -> Unit,
     onDeleteWorkspace: (Workspace) -> Unit
 ) {
+    val palette = ronovaPalette
     var searchQuery by remember { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
 
@@ -108,12 +104,12 @@ fun WorkspacesScreen(
 
     val strings = LocalAppStrings.current
     Scaffold(
-        containerColor = AbyssObsidian,
+        containerColor = palette.background,
         topBar = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AbyssObsidian)
+                    .background(palette.background)
                     .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -126,15 +122,15 @@ fun WorkspacesScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = strings.back,
-                        tint = PaleSilverIvory
+                        tint = palette.textPrimary
                     )
                 }
 
                 Text(
-                    text = strings.workspacesTitle,
+                    text = if (isPrivateVaultMode) "Private Vault" else strings.workspacesTitle,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory,
+                    color = if (isPrivateVaultMode) palette.accentFlare else palette.textPrimary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
@@ -145,10 +141,10 @@ fun WorkspacesScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(ElevatedCrimsonSlate)
+                        .background(palette.surfaceElevated)
                         .border(
                             width = 1.dp,
-                            color = if (isAddPressed) RonovaCrimson else CrimsonBorderSubtle,
+                            color = if (isAddPressed) palette.accent else palette.borderSubtle,
                             shape = CircleShape
                         )
                         .clickable(
@@ -162,7 +158,7 @@ fun WorkspacesScreen(
                     Icon(
                         imageVector = Icons.Default.Add,
                         contentDescription = "Create Workspace",
-                        tint = PaleSilverIvory,
+                        tint = palette.textPrimary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -172,7 +168,7 @@ fun WorkspacesScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AbyssObsidian)
+                    .background(palette.background)
                     .navigationBarsPadding()
                     .imePadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -184,7 +180,7 @@ fun WorkspacesScreen(
                         Text(
                             text = "Search workspaces...",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     },
                     singleLine = true,
@@ -192,7 +188,7 @@ fun WorkspacesScreen(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = null,
-                            tint = MutedAsh,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(20.dp)
                         )
                     },
@@ -202,7 +198,7 @@ fun WorkspacesScreen(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Clear Search",
-                                    tint = MutedAsh,
+                                    tint = palette.textMuted,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -212,11 +208,11 @@ fun WorkspacesScreen(
                     colors = TextFieldDefaults.colors(
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
-                        focusedContainerColor = ElevatedCrimsonSlate,
-                        unfocusedContainerColor = SmokedCrimsonSlate,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory,
-                        cursorColor = RonovaCrimson
+                        focusedContainerColor = palette.surfaceElevated,
+                        unfocusedContainerColor = palette.surfaceCard,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        cursorColor = palette.accent
                     ),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         textDirection = TextDirection.Content
@@ -226,7 +222,7 @@ fun WorkspacesScreen(
                         .heightIn(min = 52.dp)
                         .border(
                             width = 1.dp,
-                            color = if (isSearchFocused) RonovaCrimson else CrimsonBorderSubtle,
+                            color = if (isSearchFocused) palette.accent else palette.borderSubtle,
                             shape = RoundedCornerShape(24.dp)
                         )
                         .onFocusChanged { isSearchFocused = it.isFocused }
@@ -256,13 +252,17 @@ fun WorkspacesScreen(
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Tap + above to create an isolated workspace with its own chats and sources.",
+                        text = if (isPrivateVaultMode) {
+                            "Tap + above to create a local, strictly isolated workspace inside your Private Vault."
+                        } else {
+                            "Tap + above to create an isolated workspace with its own chats and sources."
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -276,6 +276,28 @@ fun WorkspacesScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (isPrivateVaultMode) {
+                    item(key = "vault_banner") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.accentMuted.copy(alpha = 0.35f))
+                                .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("workspaces_vault_banner"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Private Vault Workspaces • Hidden & Excluded from Cloud Sync",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary
+                            )
+                        }
+                    }
+                }
                 items(filteredWorkspaces, key = { it.id }) { workspace ->
                     val meta = workspaceMetadataById[workspace.id]
                     val iconKey = meta?.iconKey ?: WorkspaceIconKey.FOLDER
@@ -314,6 +336,7 @@ private fun WorkspaceListRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val palette = ronovaPalette
     var menuExpanded by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -325,10 +348,10 @@ private fun WorkspaceListRow(
                 .fillMaxWidth()
                 .heightIn(min = 68.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(if (highlightBorder) ElevatedCrimsonSlate else SmokedCrimsonSlate)
+                .background(if (highlightBorder) palette.surfaceElevated else palette.surfaceCard)
                 .border(
                     width = 1.dp,
-                    color = if (highlightBorder) RonovaCrimson else CrimsonBorderSubtle,
+                    color = if (highlightBorder) palette.accent else palette.borderSubtle,
                     shape = RoundedCornerShape(16.dp)
                 )
                 .combinedClickable(
@@ -358,14 +381,14 @@ private fun WorkspaceListRow(
                         textDirection = TextDirection.Content
                     ),
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = formattedDate,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh,
+                    color = palette.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -378,7 +401,7 @@ private fun WorkspaceListRow(
                 Icon(
                     imageVector = Icons.Default.MoreVert,
                     contentDescription = "Workspace actions",
-                    tint = MutedAsh,
+                    tint = palette.textMuted,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -387,15 +410,15 @@ private fun WorkspaceListRow(
         DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
-            containerColor = SmokedCrimsonSlate
+            containerColor = palette.surfaceCard
         ) {
             DropdownMenuItem(
-                text = { Text("Edit", color = PaleSilverIvory) },
+                text = { Text("Edit", color = palette.textPrimary) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = null,
-                        tint = MutedAsh
+                        tint = palette.textMuted
                     )
                 },
                 onClick = {
@@ -404,7 +427,9 @@ private fun WorkspaceListRow(
                 },
                 modifier = Modifier.testTag("workspace_edit_menu_${workspace.id}")
             )
-            if (workspace.id != AppDatabase.DEFAULT_WORKSPACE_ID) {
+            if (workspace.id != AppDatabase.DEFAULT_WORKSPACE_ID &&
+                workspace.id != AppDatabase.DEFAULT_VAULT_WORKSPACE_ID
+            ) {
                 DropdownMenuItem(
                     text = { Text("Delete", color = StatusErrorCrimson) },
                     leadingIcon = {

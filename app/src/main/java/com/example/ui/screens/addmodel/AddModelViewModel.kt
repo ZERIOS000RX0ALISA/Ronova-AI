@@ -18,6 +18,8 @@ import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerState
 import com.example.domain.ronova.RonovaServerStore
 import com.example.domain.ronova.RonovaUserSelection
+import com.example.domain.ronova.ServerEndpointPreset
+import com.example.domain.ronova.ServerUrlSlot
 import com.example.domain.tester.ConnectionTester
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,7 +61,12 @@ data class AddModelUiState(
     val ronovaPushError: String? = null,
     val ronovaUsername: String = "",
     val ronovaPin: String = "",
-    val isRonovaPinVisible: Boolean = false
+    val isRonovaPinVisible: Boolean = false,
+    val localServerUrl: String = "",
+    val remoteServerUrl: String = "",
+    val savedServerPresets: List<ServerEndpointPreset> = emptyList(),
+    val hasSavedPasswordForActiveUrl: Boolean = false,
+    val savedPasswordUrls: Set<String> = emptySet()
 )
 
 class AddModelViewModel(
@@ -91,33 +98,168 @@ class AddModelViewModel(
             ronovaCatalog = initialRonovaState?.catalog,
             ronovaSelection = initialRonovaState?.selection ?: RonovaUserSelection(),
             ronovaUsername = initialRonovaState?.username ?: "",
-            ronovaPin = initialRonovaState?.pin ?: ""
+            ronovaPin = initialRonovaState?.pin ?: "",
+            localServerUrl = initialRonovaState?.localServerUrl ?: "",
+            remoteServerUrl = initialRonovaState?.remoteServerUrl ?: "",
+            savedServerPresets = initialRonovaState?.savedServerPresets ?: emptyList(),
+            hasSavedPasswordForActiveUrl = initialRonovaState?.hasSavedPasswordForActiveUrl ?: false,
+            savedPasswordUrls = initialRonovaState?.savedPasswordUrls ?: emptySet()
         )
     )
     val uiState: StateFlow<AddModelUiState> = _uiState.asStateFlow()
 
     private val connectionTester = ConnectionTester()
 
+    init {
+        ronovaServerStore?.let { store ->
+            viewModelScope.launch {
+                store.state.collect { serverState ->
+                    _uiState.update { current ->
+                        val activeInputNorm = RonovaServerClient.normalizeServerBaseUrl(current.ronovaServerUrl)
+                        current.copy(
+                            localServerUrl = serverState.localServerUrl,
+                            remoteServerUrl = serverState.remoteServerUrl,
+                            savedServerPresets = serverState.savedServerPresets,
+                            savedPasswordUrls = serverState.savedPasswordUrls,
+                            hasSavedPasswordForActiveUrl = if (activeInputNorm.isNotBlank()) {
+                                serverState.hasPasswordFor(activeInputNorm)
+                            } else {
+                                serverState.hasSavedPasswordForActiveUrl
+                            },
+                            isRonovaConnected = if (
+                                !current.isRonovaSyncing &&
+                                activeInputNorm.equals(RonovaServerClient.normalizeServerBaseUrl(serverState.serverBaseUrl), ignoreCase = true)
+                            ) {
+                                serverState.isConnected
+                            } else {
+                                current.isRonovaConnected
+                            },
+                            ronovaError = if (
+                                !current.isRonovaSyncing &&
+                                serverState.isConnected &&
+                                activeInputNorm.equals(RonovaServerClient.normalizeServerBaseUrl(serverState.serverBaseUrl), ignoreCase = true)
+                            ) {
+                                null
+                            } else {
+                                current.ronovaError
+                            },
+                            ronovaCatalog = if (serverState.isConnected && serverState.catalog != null) {
+                                serverState.catalog
+                            } else {
+                                current.ronovaCatalog
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     // --- Ronova Server (Local Cloud) Controller Panel actions ---
 
     fun updateRonovaServerUrl(url: String) {
+        val norm = RonovaServerClient.normalizeServerBaseUrl(url)
+        val hasPwd = if (norm.isNotBlank()) {
+            ronovaServerStore?.hasPasswordForUrl(norm) == true
+        } else {
+            false
+        }
         _uiState.update { current ->
             current.copy(
                 ronovaServerUrl = url,
                 ronovaError = null,
                 ronovaPushError = null,
-                ronovaSyncStatusMessage = null
+                ronovaSyncStatusMessage = null,
+                hasSavedPasswordForActiveUrl = hasPwd
             )
         }
     }
 
     fun applyRonovaServerPreset(url: String) {
+        val norm = RonovaServerClient.normalizeServerBaseUrl(url)
+        val hasPwd = if (norm.isNotBlank()) {
+            ronovaServerStore?.hasPasswordForUrl(norm) == true
+        } else {
+            false
+        }
         _uiState.update {
             it.copy(
                 ronovaServerUrl = url,
                 ronovaError = null,
                 ronovaPushError = null,
-                ronovaSyncStatusMessage = null
+                ronovaSyncStatusMessage = null,
+                hasSavedPasswordForActiveUrl = hasPwd
+            )
+        }
+    }
+
+    fun switchToServerUrl(url: String, slotHint: ServerUrlSlot? = null, syncNow: Boolean = true) {
+        val normalized = ronovaServerStore?.switchActiveServerUrl(url, slotHint)
+            ?: RonovaServerClient.normalizeServerBaseUrl(url)
+        if (normalized.isBlank()) return
+        val hasPwd = ronovaServerStore?.hasPasswordForUrl(normalized) == true
+        _uiState.update {
+            it.copy(
+                ronovaServerUrl = normalized,
+                baseUrl = RonovaServerClient.buildOpenAiBaseUrl(normalized),
+                ronovaError = null,
+                ronovaPushError = null,
+                ronovaSyncStatusMessage = null,
+                hasSavedPasswordForActiveUrl = hasPwd
+            )
+        }
+        viewModelScope.launch {
+            upsertRonovaEndpointProfile(
+                normalizedServerUrl = normalized,
+                selection = ronovaServerStore?.state?.value?.selection ?: _uiState.value.ronovaSelection,
+                catalog = ronovaServerStore?.state?.value?.catalog ?: _uiState.value.ronovaCatalog
+            )
+        }
+        if (syncNow) {
+            connectAndSyncRonovaServer()
+        }
+    }
+
+    fun saveCurrentUrlToSlot(slot: ServerUrlSlot) {
+        val raw = _uiState.value.ronovaServerUrl.trim()
+        if (raw.isEmpty()) return
+        ronovaServerStore?.saveServerSlotUrl(slot, raw)
+    }
+
+    fun saveCustomServerPreset(label: String, url: String = _uiState.value.ronovaServerUrl, slot: ServerUrlSlot? = null) {
+        ronovaServerStore?.saveServerPreset(label = label, url = url, slot = slot)
+    }
+
+    fun deleteCustomServerPreset(presetId: String) {
+        ronovaServerStore?.deleteServerPreset(presetId)
+    }
+
+    fun saveServerPassword(url: String, password: String, connectAfterSave: Boolean = true) {
+        val targetUrl = RonovaServerClient.normalizeServerBaseUrl(
+            url.ifBlank { _uiState.value.ronovaServerUrl }
+        )
+        if (targetUrl.isBlank()) return
+        ronovaServerStore?.savePasswordForUrl(targetUrl, password)
+        _uiState.update {
+            it.copy(
+                hasSavedPasswordForActiveUrl = true,
+                ronovaError = null
+            )
+        }
+        if (connectAfterSave &&
+            targetUrl.equals(RonovaServerClient.normalizeServerBaseUrl(_uiState.value.ronovaServerUrl), ignoreCase = true)
+        ) {
+            connectAndSyncRonovaServer()
+        }
+    }
+
+    fun clearServerPassword(url: String = _uiState.value.ronovaServerUrl) {
+        val targetUrl = RonovaServerClient.normalizeServerBaseUrl(url)
+        if (targetUrl.isBlank()) return
+        ronovaServerStore?.clearPasswordForUrl(targetUrl)
+        _uiState.update {
+            it.copy(
+                hasSavedPasswordForActiveUrl = false
             )
         }
     }
@@ -162,6 +304,8 @@ class AddModelViewModel(
         }
 
         val normalizedUrl = RonovaServerClient.normalizeServerBaseUrl(rawUrl)
+        ronovaServerStore?.resetAuthChallengeSuppression(normalizedUrl)
+        ronovaServerStore?.switchActiveServerUrl(normalizedUrl, markDisconnectedIfChanged = false)
         RonovaLogManager.getInstance().log(
             level = LogLevel.INFO,
             category = LogCategory.NETWORK,
@@ -544,7 +688,7 @@ class AddModelViewModel(
         }
 
         viewModelScope.launch {
-            val result = connectionTester.test(tempProfile)
+            val result = connectionTester.test(tempProfile, ronovaServerStore)
             val duration = System.currentTimeMillis() - startTime
             result.fold(
                 onSuccess = { status ->

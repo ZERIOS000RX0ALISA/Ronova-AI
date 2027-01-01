@@ -25,7 +25,7 @@ import com.example.data.storage.LocalAttachmentStorageManager
         AnswerVersionEntity::class,
         StorageMigrationIssueEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -43,6 +43,7 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         const val DATABASE_NAME = "ronova_ai.db"
         const val DEFAULT_WORKSPACE_ID = "default-workspace-001"
+        const val DEFAULT_VAULT_WORKSPACE_ID = "private-vault-workspace-001"
 
         internal val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -124,6 +125,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                var hasIsPrivate = false
+                db.query("PRAGMA table_info(`workspaces`)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIdx >= 0 && cursor.getString(nameIdx) == "isPrivate") {
+                            hasIsPrivate = true
+                            break
+                        }
+                    }
+                }
+                if (!hasIsPrivate) {
+                    db.execSQL("ALTER TABLE `workspaces` ADD COLUMN `isPrivate` INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+        }
+
         /**
          * Creates the controlled Room v5 -> v6 migration wired to the Phase 1 physical storage
          * subsystem for the given [context].
@@ -192,14 +211,15 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_3_4,
                     MIGRATION_4_5,
                     migration5To6,
-                    MIGRATION_6_7
+                    MIGRATION_6_7,
+                    MIGRATION_7_8
                 )
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)
                         val now = System.currentTimeMillis()
                         db.execSQL(
-                            "INSERT OR IGNORE INTO `workspaces` (`id`, `name`, `defaultEndpointProfileId`, `createdAt`) VALUES (?, ?, NULL, ?)",
+                            "INSERT OR IGNORE INTO `workspaces` (`id`, `name`, `defaultEndpointProfileId`, `createdAt`, `isPrivate`) VALUES (?, ?, NULL, ?, 0)",
                             arrayOf<Any>(DEFAULT_WORKSPACE_ID, "Default Workspace", now)
                         )
                         db.execSQL(

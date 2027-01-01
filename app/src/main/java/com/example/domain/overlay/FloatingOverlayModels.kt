@@ -316,6 +316,11 @@ data class EdgeSnapResult(
  */
 object RadialArcLayoutCalculator {
 
+    /** Semi-transparent dark backdrop rgba(0, 0, 0, 0.55) behind expanded radial arc menu */
+    const val ARC_BACKDROP_ARGB: Int = 0x8C000000.toInt()
+    const val DEFAULT_MAIN_ARC_RADIUS_DP: Float = 138f
+    const val DEFAULT_SUB_ARC_RADIUS_DP: Float = 114f
+
     fun visibleMainOrbIds(expandedSubArc: ArcOrbId?): Set<ArcOrbId> {
         return if (expandedSubArc == null) {
             ArcOrbId.entries.toSet()
@@ -380,11 +385,11 @@ object RadialArcLayoutCalculator {
         parentCenterX: Int,
         parentCenterY: Int,
         radiusPx: Float,
-        count: Int = 3
+        count: Int = 3,
+        startDeg: Float = -52f,
+        endDeg: Float = 52f
     ): List<ArcOrbPosition> {
         if (count <= 0) return emptyList()
-        val startDeg = -46f
-        val endDeg = 46f
         val span = if (count == 1) 0f else (endDeg - startDeg) / (count - 1).toFloat()
         val xSign = if (isDockedLeft) 1f else -1f
 

@@ -534,20 +534,26 @@ class RonovaFloatingOverlayService : Service() {
         val orbSize = dp(ORB_SIZE_DP)
         val (screenW, screenH) = getScreenMetrics()
         val strings = RonovaLocalization.currentStrings(this)
+        val mainRadiusPx = dp(RadialArcLayoutCalculator.DEFAULT_MAIN_ARC_RADIUS_DP).toFloat()
+        val verticalMargin = dp(156f)
         val anchorCx = lpOrb.x + orbSize / 2
-        val anchorCy = (lpOrb.y + orbSize / 2).coerceIn(dp(135f), (screenH - dp(135f)).coerceAtLeast(dp(135f)))
+        val anchorCy = (lpOrb.y + orbSize / 2).coerceIn(
+            verticalMargin,
+            (screenH - verticalMargin).coerceAtLeast(verticalMargin)
+        )
 
         val container = arcOverlayView ?: FrameLayout(this).apply {
-            setBackgroundColor(0x00000000)
+            setBackgroundColor(RadialArcLayoutCalculator.ARC_BACKDROP_ARGB)
             setOnClickListener { collapseArc() }
         }
+        container.setBackgroundColor(RadialArcLayoutCalculator.ARC_BACKDROP_ARGB)
         container.removeAllViews()
 
         val mainPositions = RadialArcLayoutCalculator.computeMainArcPositions(
             isDockedLeft = isDockedLeft,
             anchorCenterX = anchorCx,
             anchorCenterY = anchorCy,
-            radiusPx = dp(104f).toFloat(),
+            radiusPx = mainRadiusPx,
             count = 5
         )
         val itemWidth = dp(64f)
@@ -609,7 +615,7 @@ class RonovaFloatingOverlayService : Service() {
                 isDockedLeft = isDockedLeft,
                 parentCenterX = parentPos.centerX,
                 parentCenterY = parentPos.centerY,
-                radiusPx = dp(92f).toFloat(),
+                radiusPx = dp(RadialArcLayoutCalculator.DEFAULT_SUB_ARC_RADIUS_DP).toFloat(),
                 count = 3
             )
             val miniSizeW = dp(70f)

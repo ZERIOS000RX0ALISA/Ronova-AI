@@ -73,18 +73,11 @@ import com.example.domain.rotevia.RonovaSettings
 import com.example.domain.rotevia.ScheduledNote
 import com.example.domain.rotevia.ShizukuStatus
 import com.example.domain.rotevia.isLocalHomeNetworkUrl
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
 import com.example.ui.theme.StatusWarningOrange
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -107,6 +100,7 @@ fun RonovaSettingsScreen(
     onOpenAuditLog: () -> Unit,
     onBack: () -> Unit
 ) {
+    val palette = ronovaPalette
     BackHandler(onBack = onBack)
     val scope = rememberCoroutineScope()
     var settings by remember(initialSettings) { mutableStateOf(initialSettings) }
@@ -145,12 +139,12 @@ fun RonovaSettingsScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = AbyssObsidian,
+        containerColor = palette.background,
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AbyssObsidian)
+                    .background(palette.background)
                     .statusBarsPadding()
             ) {
                 val strings = LocalAppStrings.current
@@ -167,7 +161,7 @@ fun RonovaSettingsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = strings.back,
-                            tint = PaleSilverIvory
+                            tint = palette.textPrimary
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -175,7 +169,7 @@ fun RonovaSettingsScreen(
                             text = strings.ronovaAndRoTeVia,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = if (isSaving) "Syncing..." else feedbackMessage ?: "Brain, RoTeVia, Bridges & Safety",
@@ -183,7 +177,7 @@ fun RonovaSettingsScreen(
                             color = when {
                                 feedbackMessage == "Saved to Ronova" -> StatusSuccessEmerald
                                 feedbackMessage != null -> StatusWarningOrange
-                                else -> MutedAsh
+                                else -> palette.textMuted
                             }
                         )
                     }
@@ -194,7 +188,7 @@ fun RonovaSettingsScreen(
                         Icon(
                             imageVector = Icons.Default.History,
                             contentDescription = "Open RoTeVia Audit Log",
-                            tint = HorizonFlare
+                            tint = palette.accentFlare
                         )
                     }
                 }
@@ -261,20 +255,20 @@ fun RonovaSettingsScreen(
                     Text(
                         text = "Startup timeout: ${settings.brain.startupTimeoutSecs}s • Max handoffs: ${settings.brain.maxHandoffs}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     if (settings.brain.mmprojPaths.isNotEmpty()) {
-                        HorizontalDivider(thickness = 0.5.dp, color = CrimsonBorderSubtle)
+                        HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
                         Text(
                             text = "Vision mmproj Paths",
                             style = MaterialTheme.typography.labelMedium,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         settings.brain.mmprojPaths.forEach { (model, path) ->
                             Text(
                                 text = "$model -> $path",
                                 style = RonovaMonospaceStyle,
-                                color = MutedAsh,
+                                color = palette.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -340,7 +334,7 @@ fun RonovaSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Shizuku Bridge", style = MaterialTheme.typography.bodyMedium, color = PaleSilverIvory)
+                            Text("Shizuku Bridge", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
                             Text(
                                 text = shizukuStatus.label,
                                 style = MaterialTheme.typography.bodySmall,
@@ -351,24 +345,24 @@ fun RonovaSettingsScreen(
                         if (shizukuStatus.isBinderAlive && !shizukuStatus.isPermissionGranted) {
                             OutlinedButton(
                                 onClick = onRequestShizukuPermission,
-                                border = BorderStroke(1.dp, RonovaCrimson),
+                                border = BorderStroke(1.dp, palette.accent),
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("rotevia_request_shizuku_button")
                             ) {
-                                Text("Grant", color = HorizonFlare, maxLines = 1, softWrap = false)
+                                Text("Grant", color = palette.accentFlare, maxLines = 1, softWrap = false)
                             }
                         }
                     }
 
-                    HorizontalDivider(thickness = 0.5.dp, color = CrimsonBorderSubtle)
+                    HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
 
                     // App Blacklist button
                     OutlinedButton(
                         onClick = { showBlacklistDialog = true },
-                        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                        border = BorderStroke(1.dp, palette.borderSubtle),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -378,7 +372,7 @@ fun RonovaSettingsScreen(
                         Icon(Icons.Default.Shield, contentDescription = null, tint = StatusErrorCrimson, modifier = Modifier.size(18.dp))
                         Text(
                             text = "  App Blacklist (${settings.rotevia.appBlacklist.size} blocked)",
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                     }
 
@@ -391,7 +385,7 @@ fun RonovaSettingsScreen(
                         Text(
                             text = "Calibrated Send Buttons (${settings.rotevia.calibratedActions.size})",
                             style = MaterialTheme.typography.labelMedium,
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
@@ -403,17 +397,17 @@ fun RonovaSettingsScreen(
                                 editingProfile = null
                                 showCalibrateDialog = true
                             },
-                            border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                            border = BorderStroke(1.dp, palette.borderSubtle),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("rotevia_add_calibration_button")
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = HorizonFlare, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Add, contentDescription = null, tint = palette.accentFlare, modifier = Modifier.size(16.dp))
                             Text(
                                 text = " Calibrate",
-                                color = PaleSilverIvory,
+                                color = palette.textPrimary,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -423,13 +417,13 @@ fun RonovaSettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(ElevatedCrimsonSlate, RoundedCornerShape(8.dp))
+                                .background(palette.surfaceElevated, RoundedCornerShape(8.dp))
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(profile.appLabel.ifBlank { profile.packageName }, color = PaleSilverIvory, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                Text(profile.resourceId.ifBlank { "rel (${profile.relX}, ${profile.relY})" }, color = MutedAsh, style = RonovaMonospaceStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(profile.appLabel.ifBlank { profile.packageName }, color = palette.textPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text(profile.resourceId.ifBlank { "rel (${profile.relX}, ${profile.relY})" }, color = palette.textMuted, style = RonovaMonospaceStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             IconButton(
                                 onClick = {
@@ -438,7 +432,7 @@ fun RonovaSettingsScreen(
                                     persist(settings.copy(rotevia = settings.rotevia.copy(calibratedActions = next)))
                                 }
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Remove calibration", tint = MutedAsh)
+                                Icon(Icons.Default.Delete, contentDescription = "Remove calibration", tint = palette.textMuted)
                             }
                         }
                     }
@@ -460,18 +454,18 @@ fun RonovaSettingsScreen(
                     if (settings.rotevia.autoUnlockEnabled || hasStoredAutoUnlockPin) {
                         OutlinedButton(
                             onClick = { showAutoUnlockPinDialog = true },
-                            border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                            border = BorderStroke(1.dp, palette.borderSubtle),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag("rotevia_manage_pin_button")
                         ) {
-                            Text(if (hasStoredAutoUnlockPin) "Manage Encrypted PIN" else "Set Encrypted PIN", color = PaleSilverIvory)
+                            Text(if (hasStoredAutoUnlockPin) "Manage Encrypted PIN" else "Set Encrypted PIN", color = palette.textPrimary)
                         }
                     }
 
-                    HorizontalDivider(thickness = 0.5.dp, color = CrimsonBorderSubtle)
+                    HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
 
                     // Scheduled Notes
                     Row(
@@ -482,7 +476,7 @@ fun RonovaSettingsScreen(
                         Text(
                             text = "Scheduled Notes (${schedules.size})",
                             style = MaterialTheme.typography.labelMedium,
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
@@ -491,22 +485,22 @@ fun RonovaSettingsScreen(
                         )
                         OutlinedButton(
                             onClick = { showAddScheduleDialog = true },
-                            border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                            border = BorderStroke(1.dp, palette.borderSubtle),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("rotevia_add_schedule_button")
                         ) {
-                            Icon(Icons.Default.Schedule, contentDescription = null, tint = HorizonFlare, modifier = Modifier.size(16.dp))
-                            Text(" Add Note", color = PaleSilverIvory, maxLines = 1, softWrap = false)
+                            Icon(Icons.Default.Schedule, contentDescription = null, tint = palette.accentFlare, modifier = Modifier.size(16.dp))
+                            Text(" Add Note", color = palette.textPrimary, maxLines = 1, softWrap = false)
                         }
                     }
                     schedules.forEach { note ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(ElevatedCrimsonSlate, RoundedCornerShape(8.dp))
+                                .background(palette.surfaceElevated, RoundedCornerShape(8.dp))
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -514,12 +508,12 @@ fun RonovaSettingsScreen(
                                 Text(
                                     text = "${note.timeHhMm} • ${note.executionTarget.uppercase()} • ${if (note.preApproved) "Auto" else "Ask"}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = HorizonFlare
+                                    color = palette.accentFlare
                                 )
                                 Text(
                                     text = note.rawNote,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = PaleSilverIvory,
+                                    color = palette.textPrimary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -529,7 +523,7 @@ fun RonovaSettingsScreen(
                                     scope.launch { onDeleteSchedule(note.id) }
                                 }
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete schedule", tint = MutedAsh)
+                                Icon(Icons.Default.Delete, contentDescription = "Delete schedule", tint = palette.textMuted)
                             }
                         }
                     }
@@ -570,16 +564,16 @@ fun RonovaSettingsScreen(
                                 onClick = { persist(settings.copy(safety = settings.safety.copy(autonomyMode = mode))) },
                                 label = { Text(label) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = RonovaCrimson.copy(alpha = 0.25f),
-                                    selectedLabelColor = PaleSilverIvory,
-                                    containerColor = ElevatedCrimsonSlate,
-                                    labelColor = MutedAsh
+                                    selectedContainerColor = palette.accent.copy(alpha = 0.25f),
+                                    selectedLabelColor = palette.textPrimary,
+                                    containerColor = palette.surfaceElevated,
+                                    labelColor = palette.textMuted
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
                                     selected = selected,
-                                    borderColor = CrimsonBorderSubtle,
-                                    selectedBorderColor = RonovaCrimson
+                                    borderColor = palette.borderSubtle,
+                                    selectedBorderColor = palette.accent
                                 ),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
@@ -678,13 +672,14 @@ private fun SectionCard(
     testTag: String,
     content: @Composable () -> Unit
 ) {
+    val palette = ronovaPalette
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag),
         shape = RoundedCornerShape(14.dp),
-        color = SmokedCrimsonSlate,
-        border = BorderStroke(0.5.dp, CrimsonBorderSubtle)
+        color = palette.surfaceCard,
+        border = BorderStroke(0.5.dp, palette.borderSubtle)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -694,7 +689,7 @@ private fun SectionCard(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = HorizonFlare
+                color = palette.accentFlare
             )
             content()
         }
@@ -709,6 +704,7 @@ private fun ToggleRow(
     testTag: String,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val palette = ronovaPalette
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -717,17 +713,17 @@ private fun ToggleRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = PaleSilverIvory)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MutedAsh)
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = RonovaCrimson,
-                uncheckedThumbColor = MutedAsh,
-                uncheckedTrackColor = ElevatedCrimsonSlate
+                checkedTrackColor = palette.accent,
+                uncheckedThumbColor = palette.textMuted,
+                uncheckedTrackColor = palette.surfaceElevated
             ),
             modifier = Modifier.testTag(testTag)
         )
@@ -744,13 +740,14 @@ private fun SliderRow(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit
 ) {
+    val palette = ronovaPalette
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = PaleSilverIvory)
-            Text(valueText, style = MaterialTheme.typography.labelMedium, color = HorizonFlare)
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+            Text(valueText, style = MaterialTheme.typography.labelMedium, color = palette.accentFlare)
         }
         Slider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
@@ -758,9 +755,9 @@ private fun SliderRow(
             valueRange = valueRange,
             onValueChangeFinished = onValueChangeFinished,
             colors = SliderDefaults.colors(
-                thumbColor = RonovaCrimson,
-                activeTrackColor = RonovaCrimson,
-                inactiveTrackColor = ElevatedCrimsonSlate
+                thumbColor = palette.accent,
+                activeTrackColor = palette.accent,
+                inactiveTrackColor = palette.surfaceElevated
             ),
             modifier = if (sliderTestTag != null) Modifier.testTag(sliderTestTag) else Modifier
         )
@@ -772,6 +769,7 @@ private fun AgentTimeoutRow(
     timeoutSecs: Int,
     onApply: (Int) -> Unit
 ) {
+    val palette = ronovaPalette
     var draftText by remember(timeoutSecs) { mutableStateOf(timeoutSecs.coerceAtLeast(0).toString()) }
     val parsedValue = draftText.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
@@ -785,12 +783,12 @@ private fun AgentTimeoutRow(
                 Text(
                     text = "Agent Timeout (seconds)",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = PaleSilverIvory
+                    color = palette.textPrimary
                 )
                 Text(
                     text = "0 = Unlimited",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
             }
             OutlinedTextField(
@@ -811,10 +809,10 @@ private fun AgentTimeoutRow(
                     }
                 ),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = RonovaCrimson,
-                    unfocusedBorderColor = CrimsonBorderSubtle,
-                    focusedTextColor = PaleSilverIvory,
-                    unfocusedTextColor = PaleSilverIvory
+                    focusedBorderColor = palette.accent,
+                    unfocusedBorderColor = palette.borderSubtle,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary
                 ),
                 modifier = Modifier
                     .widthIn(min = 84.dp, max = 104.dp)
@@ -826,7 +824,7 @@ private fun AgentTimeoutRow(
                     draftText = normalized.toString()
                     onApply(normalized)
                 },
-                border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                border = BorderStroke(1.dp, palette.borderSubtle),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
@@ -835,7 +833,7 @@ private fun AgentTimeoutRow(
             ) {
                 Text(
                     text = "Apply",
-                    color = HorizonFlare,
+                    color = palette.accentFlare,
                     maxLines = 1,
                     softWrap = false
                 )

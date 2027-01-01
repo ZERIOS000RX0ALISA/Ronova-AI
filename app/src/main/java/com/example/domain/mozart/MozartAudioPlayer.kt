@@ -288,6 +288,23 @@ class AndroidMozartAudioController(
 }
 
 object MozartAudioHelper {
+    internal fun resolveAudioMimeType(
+        fileName: String,
+        fallbackMimeType: String = "audio/wav"
+    ): String {
+        val ext = fileName.substringAfterLast('.', "").trim().lowercase()
+        return when (ext) {
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
+            "ogg", "oga" -> "audio/ogg"
+            "m4a" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "opus" -> "audio/opus"
+            else -> fallbackMimeType.trim().takeIf { it.startsWith("audio/", ignoreCase = true) } ?: "audio/wav"
+        }
+    }
+
     suspend fun saveAudioToDownloads(
         context: Context,
         bytes: ByteArray,
@@ -298,23 +315,34 @@ object MozartAudioHelper {
             return@withContext Result.failure(IllegalArgumentException("Audio payload is empty."))
         }
         val cleanName = fileName.trim().ifBlank { "mozart_${System.currentTimeMillis()}.wav" }
+        val resolvedMimeType = resolveAudioMimeType(cleanName, mimeType)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
                 val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
-                    put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/Ronova Mozart/")
-                    put(MediaStore.Downloads.IS_PENDING, 1)
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, cleanName)
+                    put(MediaStore.Audio.Media.MIME_TYPE, resolvedMimeType)
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/Ronova Mozart")
+                    put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
                 }
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
                     ?: return@withContext Result.failure(IOException("Unable to create MediaStore entry."))
-                resolver.openOutputStream(uri)?.use { out ->
-                    out.write(bytes)
-                } ?: return@withContext Result.failure(IOException("Unable to write audio output stream."))
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    } ?: run {
+                        resolver.delete(uri, null, null)
+                        return@withContext Result.failure(IOException("Unable to write audio output stream."))
+                    }
+                    values.clear()
+                    values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (writeError: Exception) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw writeError
+                }
                 Result.success("Saved $cleanName to Music/Ronova Mozart")
             } else {
                 @Suppress("DEPRECATION")

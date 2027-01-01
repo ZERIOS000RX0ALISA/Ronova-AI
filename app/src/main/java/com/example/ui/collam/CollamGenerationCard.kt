@@ -82,19 +82,14 @@ import com.example.domain.collam.cleanCollamStageLabel
 import com.example.domain.collam.extractCollamStepPair
 import com.example.domain.collam.formatCollamProgressBadge
 import com.example.domain.safety.SafetyEvent
+import com.example.ui.components.CollapsibleErrorCard
+import com.example.ui.components.LiveElapsedTimerText
 import com.example.ui.safety.CollamSanitizedNoticeBadge
 import com.example.ui.safety.RonovaSafetyBlockCard
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
+import com.example.ui.theme.ronovaPalette
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -133,6 +128,7 @@ fun CollamGenerationCard(
     ) {
         return
     }
+    val palette = ronovaPalette
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -180,6 +176,7 @@ fun CollamGenerationCard(
                             totalSteps = progress.totalSteps,
                             jobIndex = progress.jobIndex,
                             jobTotal = progress.jobTotal,
+                            startedAtMs = job.startedAtMs,
                             onCancel = onCancelJob,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -203,69 +200,19 @@ fun CollamGenerationCard(
                 }
                 2 -> {
                     val error = errorMsg ?: "Collam generation failed."
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-                        border = null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("collam_generation_error_card")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = StatusErrorCrimson,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = PaleSilverIvory
-                                )
-                            }
-                            if (onRetryJob != null) {
-                                Row(
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable(onClick = onRetryJob)
-                                        .padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = "Retry generation",
-                                        tint = HorizonFlare,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Retry",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = HorizonFlare
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    CollapsibleErrorCard(
+                        rawError = error,
+                        cornerRadiusDp = 16,
+                        borderColor = null,
+                        cardTestTag = "collam_generation_error_card",
+                        retryTestTag = "collam_error_retry_button",
+                        onRetry = onRetryJob
+                    )
                 }
                 3 -> {
                     Card(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+                        colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
                         border = null,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -286,7 +233,7 @@ fun CollamGenerationCard(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = null,
-                                    tint = MutedAsh,
+                                    tint = palette.textMuted,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -294,12 +241,12 @@ fun CollamGenerationCard(
                                         text = "Cancelled",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = PaleSilverIvory
+                                        color = palette.textPrimary
                                     )
                                     Text(
                                         text = "Image generation stopped.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MutedAsh
+                                        color = palette.textMuted
                                     )
                                 }
                             }
@@ -317,14 +264,14 @@ fun CollamGenerationCard(
                                     Icon(
                                         imageVector = Icons.Default.Refresh,
                                         contentDescription = "Run generation again",
-                                        tint = HorizonFlare,
+                                        tint = palette.accentFlare,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = "Run Again",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = HorizonFlare
+                                        color = palette.accentFlare
                                     )
                                 }
                             }
@@ -344,6 +291,7 @@ fun CollamLiveDottedGridCard(
     totalSteps: Int? = null,
     jobIndex: Int? = null,
     jobTotal: Int? = null,
+    startedAtMs: Long? = null,
     onCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -365,6 +313,7 @@ fun CollamLiveDottedGridCard(
             totalSteps = resolvedTotalSteps
         )
     }
+    val palette = ronovaPalette
     val animatedPercentRatio by animateFloatAsState(
         targetValue = effectivePercent / 100f,
         animationSpec = tween(durationMillis = 260),
@@ -383,7 +332,7 @@ fun CollamLiveDottedGridCard(
 
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = AbyssObsidian),
+        colors = CardDefaults.cardColors(containerColor = palette.background),
         border = null,
         modifier = modifier.testTag("collam_live_dotted_grid_card")
     ) {
@@ -395,9 +344,9 @@ fun CollamLiveDottedGridCard(
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                RonovaCrimson.copy(alpha = 0.16f),
-                                SmokedCrimsonSlate.copy(alpha = 0.88f),
-                                AbyssObsidian
+                                palette.accent.copy(alpha = 0.16f),
+                                palette.surfaceCard.copy(alpha = 0.88f),
+                                palette.background
                             )
                         )
                     )
@@ -431,9 +380,9 @@ fun CollamLiveDottedGridCard(
                         val dotColor = if (wave > 0.82f && revealed) {
                             GazeGold.copy(alpha = dotAlpha * 0.78f)
                         } else if (revealed) {
-                            HorizonFlare.copy(alpha = dotAlpha)
+                            palette.accentFlare.copy(alpha = dotAlpha)
                         } else {
-                            RonovaCrimson.copy(alpha = dotAlpha)
+                            palette.accent.copy(alpha = dotAlpha)
                         }
                         drawCircle(
                             color = dotColor,
@@ -457,7 +406,7 @@ fun CollamLiveDottedGridCard(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(SmokedCrimsonSlate.copy(alpha = 0.88f))
+                        .background(palette.surfaceCard.copy(alpha = 0.88f))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -465,7 +414,7 @@ fun CollamLiveDottedGridCard(
                     Icon(
                         imageVector = Icons.Default.AutoAwesome,
                         contentDescription = null,
-                        tint = HorizonFlare,
+                        tint = palette.accentFlare,
                         modifier = Modifier.size(14.dp)
                     )
                     AnimatedContent(
@@ -481,7 +430,7 @@ fun CollamLiveDottedGridCard(
                                 textDirection = TextDirection.Content
                             ),
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("collam_progress_stage_label")
@@ -495,6 +444,15 @@ fun CollamLiveDottedGridCard(
                             maxLines = 1
                         )
                     }
+                    if (startedAtMs != null) {
+                        LiveElapsedTimerText(
+                            startedAtMs = startedAtMs,
+                            isRunning = true,
+                            color = palette.textMuted,
+                            prefix = "• ",
+                            modifier = Modifier.testTag("collam_live_timer")
+                        )
+                    }
                 }
 
                 if (onCancel != null) {
@@ -502,13 +460,13 @@ fun CollamLiveDottedGridCard(
                         onClick = onCancel,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(SmokedCrimsonSlate.copy(alpha = 0.85f))
+                            .background(palette.surfaceCard.copy(alpha = 0.85f))
                             .testTag("collam_cancel_job_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Cancel Image Generation",
-                            tint = PaleSilverIvory,
+                            tint = palette.textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -521,14 +479,14 @@ fun CollamLiveDottedGridCard(
                     .align(Alignment.BottomEnd)
                     .padding(12.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(SmokedCrimsonSlate.copy(alpha = 0.88f))
+                    .background(palette.surfaceCard.copy(alpha = 0.88f))
                     .padding(horizontal = 10.dp, vertical = 5.dp)
                     .testTag("collam_progress_percent_pill")
             ) {
                 Text(
                     text = badgeText,
                     style = RonovaMonospaceStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                    color = HorizonFlare
+                    color = palette.accentFlare
                 )
             }
         }
@@ -545,6 +503,7 @@ private fun CollamRenderedResultCard(
     onCompareWithOriginal: () -> Unit
 ) {
     val resolvedUrl = CollamUrlHelper.resolveStudioImageUrl(serverBaseUrl, item)
+    val palette = ronovaPalette
 
     Column(
         modifier = Modifier
@@ -554,7 +513,7 @@ private fun CollamRenderedResultCard(
     ) {
         Card(
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+            colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
             border = null,
             modifier = Modifier
                 .fillMaxWidth()
@@ -594,7 +553,7 @@ private fun CollamRenderedResultCard(
                             .align(Alignment.TopStart)
                             .padding(10.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(AbyssObsidian.copy(alpha = 0.72f))
+                            .background(palette.background.copy(alpha = 0.72f))
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -602,14 +561,14 @@ private fun CollamRenderedResultCard(
                         Text(
                             text = if (item.isUpscaled) item.scaleFactor ?: "4x Upscaled" else item.mode,
                             style = RonovaMonospaceStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                            color = if (item.isUpscaled) GazeGold else HorizonFlare
+                            color = if (item.isUpscaled) GazeGold else palette.accentFlare
                         )
                         if (item.model.isNotBlank()) {
                             Text(
                                 text = item.model,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 10.sp,
-                                color = PaleSilverIvory,
+                                color = palette.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -627,7 +586,7 @@ private fun CollamRenderedResultCard(
             ResultActionPill(
                 icon = Icons.Default.Edit,
                 label = "Edit Result",
-                accentColor = HorizonFlare,
+                accentColor = palette.accentFlare,
                 testTag = "collam_edit_result_${item.id}",
                 onClick = onEditResult,
                 modifier = Modifier.weight(1f)
@@ -636,7 +595,7 @@ private fun CollamRenderedResultCard(
                 ResultActionPill(
                     icon = Icons.Default.Compare,
                     label = "Compare with Original",
-                    accentColor = HorizonFlare,
+                    accentColor = palette.accentFlare,
                     testTag = "collam_compare_result_${item.id}",
                     onClick = onCompareWithOriginal,
                     modifier = Modifier.weight(1f)
@@ -655,6 +614,7 @@ private fun ResultActionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -677,7 +637,7 @@ private fun ResultActionPill(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            color = PaleSilverIvory,
+            color = palette.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -695,6 +655,7 @@ fun CollamNetworkImage(
     onIntrinsicRatio: ((Float) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val palette = ronovaPalette
     var retryNonce by remember(imageUrl) { mutableIntStateOf(0) }
     var isLoading by remember(imageUrl, retryNonce) {
         mutableStateOf(imageUrl.isNotBlank())
@@ -729,7 +690,7 @@ fun CollamNetworkImage(
     }
 
     Box(
-        modifier = modifier.background(SmokedCrimsonSlate),
+        modifier = modifier.background(palette.surfaceCard),
         contentAlignment = Alignment.Center
     ) {
         if (imageUrl.isNotBlank() && errorMessage == null) {
@@ -780,7 +741,7 @@ fun CollamNetworkImage(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(AbyssObsidian.copy(alpha = 0.86f))
+                    .background(palette.background.copy(alpha = 0.86f))
                     .padding(horizontal = if (compactErrorUi) 10.dp else 18.dp, vertical = 14.dp)
                     .testTag("collam_image_error_state"),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -799,7 +760,7 @@ fun CollamNetworkImage(
                         textDirection = TextDirection.Content
                     ),
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     textAlign = TextAlign.Center,
                     maxLines = if (compactErrorUi) 1 else 2,
                     overflow = TextOverflow.Ellipsis
@@ -809,7 +770,7 @@ fun CollamNetworkImage(
                     Text(
                         text = currentError,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -826,7 +787,7 @@ fun CollamNetworkImage(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White.copy(alpha = 0.08f),
-                        contentColor = HorizonFlare
+                        contentColor = palette.accentFlare
                     ),
                     border = null,
                     shape = RoundedCornerShape(10.dp),
@@ -837,7 +798,7 @@ fun CollamNetworkImage(
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = null,
-                        tint = HorizonFlare,
+                        tint = palette.accentFlare,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.size(6.dp))
@@ -858,6 +819,7 @@ fun CollamNetworkImage(
 
 @Composable
 private fun CollamImageLoadingShimmer(modifier: Modifier = Modifier) {
+    val palette = ronovaPalette
     val transition = rememberInfiniteTransition(label = "collam_image_shimmer")
     val shift by transition.animateFloat(
         initialValue = -0.4f,
@@ -874,10 +836,10 @@ private fun CollamImageLoadingShimmer(modifier: Modifier = Modifier) {
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        SmokedCrimsonSlate,
-                        ElevatedCrimsonSlate.copy(alpha = 0.92f),
-                        RonovaCrimson.copy(alpha = 0.18f),
-                        SmokedCrimsonSlate
+                        palette.surfaceCard,
+                        palette.surfaceElevated.copy(alpha = 0.92f),
+                        palette.accent.copy(alpha = 0.18f),
+                        palette.surfaceCard
                     ),
                     start = Offset(x = shift * 500f - 220f, y = 0f),
                     end = Offset(x = shift * 500f + 220f, y = 420f)

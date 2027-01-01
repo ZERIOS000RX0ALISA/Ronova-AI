@@ -39,17 +39,28 @@ object ModelAdapterFactory {
                 val serverState = ronovaServerStore.state.value
                 val cleanUser = RonovaServerClient.sanitizeUsername(serverState.username)
                 val cleanPin = RonovaServerClient.sanitizePin(serverState.pin)
+                val origRequest = chain.request()
+                val reqUrl = origRequest.url.toString()
+                val savedPassword = ronovaServerStore.getPasswordForRequestUrl(reqUrl)
 
-                val requestBuilder = chain.request().newBuilder()
+                val requestBuilder = origRequest.newBuilder()
                 if (cleanUser.isNotEmpty()) {
                     requestBuilder.header(RonovaServerClient.HEADER_RONOVA_USER, cleanUser)
                 }
                 if (cleanPin.isNotEmpty()) {
                     requestBuilder.header(RonovaServerClient.HEADER_RONOVA_PIN, cleanPin)
                 }
+                if (!savedPassword.isNullOrBlank() && origRequest.header("Authorization").isNullOrBlank()) {
+                    requestBuilder.header("Authorization", "Bearer $savedPassword")
+                }
 
                 val response = chain.proceed(requestBuilder.build())
                 if (response.code == 401) {
+                    ronovaServerStore.reportUnauthorized(
+                        requestUrl = reqUrl,
+                        requestPath = origRequest.url.encodedPath,
+                        isStalePassword = !savedPassword.isNullOrBlank()
+                    )
                     response.close()
                     throw IOException(RonovaServerClient.INVALID_CREDENTIALS_MESSAGE)
                 }

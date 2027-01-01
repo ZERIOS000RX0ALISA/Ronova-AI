@@ -40,7 +40,8 @@ data class RonovaToolEvent(
     val hits: Int? = null,
     val sources: List<String> = emptyList(),
     val reason: String? = null,
-    val timestampMs: Long = System.currentTimeMillis()
+    val timestampMs: Long = System.currentTimeMillis(),
+    val id: String? = null
 ) {
     fun displayToolName(): String = formatToolName(tool)
 
@@ -153,6 +154,7 @@ data class RonovaToolEvent(
             }
             reason?.let { put("reason", it) }
             put("timestamp_ms", timestampMs)
+            id?.let { put("id", it) }
         }
     }
 
@@ -210,6 +212,8 @@ object RonovaToolParser {
         }
         val sources = parseSources(obj.opt("sources"))
         val reason = readOptionalString(obj, "reason")
+        val id = listOf("id", "call_id", "tool_call_id")
+            .firstNotNullOfOrNull { key -> readOptionalString(obj, key) }
         val timestampMs = obj.optLong("timestamp_ms", 0L).takeIf { it > 0L }
             ?: System.currentTimeMillis()
 
@@ -222,7 +226,8 @@ object RonovaToolParser {
             hits = hits,
             sources = sources,
             reason = reason,
-            timestampMs = timestampMs
+            timestampMs = timestampMs,
+            id = id
         )
     }
 

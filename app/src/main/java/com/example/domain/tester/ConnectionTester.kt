@@ -4,6 +4,8 @@ import com.example.data.model.ConnectionStatus
 import com.example.data.model.EndpointProfile
 import com.example.domain.adapter.ModelAdapter
 import com.example.domain.adapter.ModelAdapterFactory
+import com.example.domain.ronova.RonovaServerAuthCoordinator
+import com.example.domain.ronova.RonovaServerStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -12,8 +14,11 @@ import java.util.concurrent.atomic.AtomicReference
 class ConnectionTester {
     private val currentAdapter = AtomicReference<ModelAdapter?>(null)
 
-    suspend fun test(profile: EndpointProfile): Result<ConnectionStatus> = withContext(Dispatchers.IO) {
-        val adapter = ModelAdapterFactory.create(profile)
+    suspend fun test(
+        profile: EndpointProfile,
+        ronovaServerStore: RonovaServerStore? = RonovaServerAuthCoordinator.currentStore
+    ): Result<ConnectionStatus> = withContext(Dispatchers.IO) {
+        val adapter = ModelAdapterFactory.create(profile, ronovaServerStore)
         currentAdapter.set(adapter)
         try {
             adapter.testConnection()

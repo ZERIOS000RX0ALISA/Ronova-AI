@@ -278,7 +278,7 @@ class RoTeViaApiClient(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        val defaultClient: OkHttpClient = OkHttpClient.Builder()
+        val defaultClient: OkHttpClient = RonovaServerClient.defaultClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)

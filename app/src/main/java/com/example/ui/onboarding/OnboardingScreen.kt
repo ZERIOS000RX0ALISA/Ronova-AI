@@ -89,16 +89,9 @@ import com.example.domain.ronova.RonovaServerState
 import com.example.ui.components.RONOVA_PRESET_AVATARS
 import com.example.ui.components.RonovaHorizonDivider
 import com.example.ui.components.RonovaPresetAvatar
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
+import com.example.ui.theme.ronovaPalette
 
 val DEFAULT_ONBOARDING_TRAITS = listOf(
     "Technical",
@@ -128,6 +121,7 @@ fun OnboardingScreen(
         personaTraits: Set<String>
     ) -> Unit
 ) {
+    val palette = ronovaPalette
     var selectedAvatarIndex by remember { mutableIntStateOf(initialAvatarIndex) }
     var username by remember { mutableStateOf(RonovaServerClient.sanitizeUsername(initialUsername)) }
     var pin by remember { mutableStateOf(RonovaServerClient.sanitizePin(initialPin)) }
@@ -154,9 +148,9 @@ fun OnboardingScreen(
                 customTraitInput = ""
                 isAddTraitDialogOpen = false
             },
-            containerColor = SmokedCrimsonSlate,
-            titleContentColor = PaleSilverIvory,
-            textContentColor = PaleSilverIvory,
+            containerColor = palette.surfaceCard,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textPrimary,
             title = { Text("Add Persona Trait") },
             text = {
                 OutlinedTextField(
@@ -187,7 +181,7 @@ fun OnboardingScreen(
                         isAddTraitDialogOpen = false
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = RonovaCrimson,
+                        containerColor = palette.accent,
                         contentColor = Color.White
                     ),
                     shape = RoundedCornerShape(10.dp),
@@ -206,7 +200,7 @@ fun OnboardingScreen(
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Cancel", color = MutedAsh)
+                    Text("Cancel", color = palette.textMuted)
                 }
             }
         )
@@ -215,7 +209,7 @@ fun OnboardingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AbyssObsidian)
+            .background(palette.background)
     ) {
         // Subtle ambient crimson radial top glow
         Box(
@@ -225,9 +219,9 @@ fun OnboardingScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            RonovaCrimson.copy(alpha = 0.20f),
-                            AbyssObsidian.copy(alpha = 0.40f),
-                            AbyssObsidian
+                            palette.accent.copy(alpha = 0.20f),
+                            palette.background.copy(alpha = 0.40f),
+                            palette.background
                         )
                     )
                 )
@@ -265,8 +259,8 @@ fun OnboardingScreen(
                                 .background(
                                     Brush.radialGradient(
                                         colors = listOf(
-                                            HorizonFlare.copy(alpha = 0.25f),
-                                            RonovaCrimson.copy(alpha = 0.08f),
+                                            palette.accentFlare.copy(alpha = 0.25f),
+                                            palette.accent.copy(alpha = 0.08f),
                                             Color.Transparent
                                         )
                                     )
@@ -297,13 +291,13 @@ fun OnboardingScreen(
                         text = "Welcome to Ronova AI",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = "Set up your local sovereign identity",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         textAlign = TextAlign.Center
                     )
                     RonovaHorizonDivider(
@@ -323,7 +317,7 @@ fun OnboardingScreen(
                         style = MaterialTheme.typography.labelSmall,
                         letterSpacing = 1.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     Row(
                         modifier = Modifier
@@ -361,8 +355,8 @@ fun OnboardingScreen(
                 // Required Fields Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-                    border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                    colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(
@@ -376,7 +370,7 @@ fun OnboardingScreen(
                             style = MaterialTheme.typography.labelSmall,
                             letterSpacing = 1.sp,
                             fontWeight = FontWeight.Bold,
-                            color = HorizonFlare
+                            color = palette.accentFlare
                         )
 
                         OutlinedTextField(
@@ -392,14 +386,14 @@ fun OnboardingScreen(
                                 Icon(
                                     imageVector = Icons.Default.Person,
                                     contentDescription = null,
-                                    tint = MutedAsh
+                                    tint = palette.textMuted
                                 )
                             },
                             supportingText = {
                                 Text(
                                     text = "Used to create your dedicated memory folder on Ronova Server",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -424,7 +418,7 @@ fun OnboardingScreen(
                                 Icon(
                                     imageVector = Icons.Default.Lock,
                                     contentDescription = null,
-                                    tint = MutedAsh
+                                    tint = palette.textMuted
                                 )
                             },
                             trailingIcon = {
@@ -435,7 +429,7 @@ fun OnboardingScreen(
                                     Icon(
                                         imageVector = if (isPinVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                         contentDescription = if (isPinVisible) "Hide PIN" else "Show PIN",
-                                        tint = MutedAsh
+                                        tint = palette.textMuted
                                     )
                                 }
                             },
@@ -463,7 +457,7 @@ fun OnboardingScreen(
                                 Icon(
                                     imageVector = Icons.Default.Lock,
                                     contentDescription = null,
-                                    tint = if (hasConfirmMismatch) StatusErrorCrimson else MutedAsh
+                                    tint = if (hasConfirmMismatch) StatusErrorCrimson else palette.textMuted
                                 )
                             },
                             trailingIcon = {
@@ -474,7 +468,7 @@ fun OnboardingScreen(
                                     Icon(
                                         imageVector = if (isConfirmPinVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                         contentDescription = if (isConfirmPinVisible) "Hide Confirm PIN" else "Show Confirm PIN",
-                                        tint = MutedAsh
+                                        tint = palette.textMuted
                                     )
                                 }
                             },
@@ -499,8 +493,8 @@ fun OnboardingScreen(
                 // Optional Fields Expandable Section
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-                    border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                    colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -519,19 +513,19 @@ fun OnboardingScreen(
                                     text = "Optional Details",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                                 Text(
                                     text = "Age & email for future search & browser integration",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontSize = 11.sp,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             }
                             Icon(
                                 imageVector = if (isOptionalExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                                 contentDescription = if (isOptionalExpanded) "Collapse optional details" else "Expand optional details",
-                                tint = MutedAsh
+                                tint = palette.textMuted
                             )
                         }
 
@@ -542,7 +536,7 @@ fun OnboardingScreen(
                                     .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                HorizontalDivider(color = CrimsonBorderSubtle.copy(alpha = 0.7f))
+                                HorizontalDivider(color = palette.borderSubtle.copy(alpha = 0.7f))
                                 OutlinedTextField(
                                     value = age,
                                     onValueChange = { raw ->
@@ -569,14 +563,14 @@ fun OnboardingScreen(
                                         Icon(
                                             imageVector = Icons.Default.Email,
                                             contentDescription = null,
-                                            tint = MutedAsh
+                                            tint = palette.textMuted
                                         )
                                     },
                                     supportingText = {
                                         Text(
                                             text = "Used for future search & browser integration",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MutedAsh
+                                            color = palette.textMuted
                                         )
                                     },
                                     shape = RoundedCornerShape(12.dp),
@@ -593,8 +587,8 @@ fun OnboardingScreen(
                 // AI Persona Traits Multi-Select Chips
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-                    border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                    colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(
@@ -618,13 +612,13 @@ fun OnboardingScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 letterSpacing = 1.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                         Text(
                             text = "Select preferred response styles for your local sovereign assistant.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
@@ -662,16 +656,16 @@ fun OnboardingScreen(
                                         .heightIn(min = 48.dp)
                                         .testTag("onboarding_trait_$trait"),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = RonovaCrimson.copy(alpha = 0.22f),
-                                        selectedLabelColor = PaleSilverIvory,
-                                        selectedLeadingIconColor = HorizonFlare,
-                                        containerColor = ElevatedCrimsonSlate,
-                                        labelColor = MutedAsh
+                                        selectedContainerColor = palette.accent.copy(alpha = 0.22f),
+                                        selectedLabelColor = palette.textPrimary,
+                                        selectedLeadingIconColor = palette.accentFlare,
+                                        containerColor = palette.surfaceElevated,
+                                        labelColor = palette.textMuted
                                     ),
                                     border = FilterChipDefaults.filterChipBorder(
                                         enabled = true,
                                         selected = isSelected,
-                                        borderColor = if (isSelected) RonovaCrimson else CrimsonBorderSubtle
+                                        borderColor = if (isSelected) palette.accent else palette.borderSubtle
                                     )
                                 )
                             }
@@ -733,7 +727,7 @@ fun OnboardingScreen(
                             Text(
                                 text = err,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                         }
                     }
@@ -772,7 +766,7 @@ fun OnboardingScreen(
                         .heightIn(min = 54.dp)
                         .testTag("onboarding_confirm_button"),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = RonovaCrimson,
+                        containerColor = palette.accent,
                         contentColor = Color.White
                     ),
                     shape = RoundedCornerShape(14.dp)
@@ -792,15 +786,15 @@ fun OnboardingScreen(
 
 @Composable
 private fun onboardingTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = RonovaCrimson,
-    unfocusedBorderColor = CrimsonBorderSubtle,
+    focusedBorderColor = ronovaPalette.accent,
+    unfocusedBorderColor = ronovaPalette.borderSubtle,
     errorBorderColor = StatusErrorCrimson,
-    focusedContainerColor = ElevatedCrimsonSlate,
-    unfocusedContainerColor = ElevatedCrimsonSlate,
-    focusedLabelColor = RonovaCrimson,
-    unfocusedLabelColor = MutedAsh,
-    focusedTextColor = PaleSilverIvory,
-    unfocusedTextColor = PaleSilverIvory,
-    focusedPlaceholderColor = MutedAsh,
-    unfocusedPlaceholderColor = MutedAsh
+    focusedContainerColor = ronovaPalette.surfaceElevated,
+    unfocusedContainerColor = ronovaPalette.surfaceElevated,
+    focusedLabelColor = ronovaPalette.accent,
+    unfocusedLabelColor = ronovaPalette.textMuted,
+    focusedTextColor = ronovaPalette.textPrimary,
+    unfocusedTextColor = ronovaPalette.textPrimary,
+    focusedPlaceholderColor = ronovaPalette.textMuted,
+    unfocusedPlaceholderColor = ronovaPalette.textMuted
 )

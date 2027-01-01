@@ -29,15 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.rotevia.RoTeViaConstants
 import com.example.domain.rotevia.WaitingApprovalPayload
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusWarningOrange
+import com.example.ui.theme.ronovaPalette
 
 @Composable
 fun RoTeViaWriteApprovalCard(
@@ -48,13 +42,14 @@ fun RoTeViaWriteApprovalCard(
     onReject: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("rotevia_write_approval_card"),
         shape = RoundedCornerShape(16.dp),
-        color = SmokedCrimsonSlate,
-        border = BorderStroke(1.dp, if (cancelledMessage != null) StatusWarningOrange else RonovaCrimson)
+        color = palette.surfaceCard,
+        border = BorderStroke(1.dp, if (cancelledMessage != null) StatusWarningOrange else palette.accent)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -67,25 +62,25 @@ fun RoTeViaWriteApprovalCard(
                 Icon(
                     imageVector = if (cancelledMessage != null) Icons.Default.Warning else Icons.Default.Security,
                     contentDescription = "Approval Required",
-                    tint = if (cancelledMessage != null) StatusWarningOrange else HorizonFlare,
+                    tint = if (cancelledMessage != null) StatusWarningOrange else palette.accentFlare,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = if (cancelledMessage != null) RoTeViaConstants.CANCELLED_BY_KILL_SWITCH else "Write Approval Required",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = ElevatedCrimsonSlate,
-                    border = BorderStroke(0.5.dp, CrimsonBorderSubtle)
+                    color = palette.surfaceElevated,
+                    border = BorderStroke(0.5.dp, palette.borderSubtle)
                 ) {
                     Text(
                         text = payload.layer,
                         style = MaterialTheme.typography.labelSmall,
-                        color = HorizonFlare,
+                        color = palette.accentFlare,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -95,13 +90,13 @@ fun RoTeViaWriteApprovalCard(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
-                    color = ElevatedCrimsonSlate,
-                    border = BorderStroke(0.5.dp, CrimsonBorderSubtle)
+                    color = palette.surfaceElevated,
+                    border = BorderStroke(0.5.dp, palette.borderSubtle)
                 ) {
                     Text(
                         text = payload.command,
                         style = RonovaMonospaceStyle,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         modifier = Modifier
                             .padding(10.dp)
                             .testTag("rotevia_approval_command_text")
@@ -113,7 +108,7 @@ fun RoTeViaWriteApprovalCard(
                 Text(
                     text = payload.reason,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh,
+                    color = palette.textMuted,
                     modifier = Modifier.testTag("rotevia_approval_reason_text")
                 )
             }
@@ -137,20 +132,20 @@ fun RoTeViaWriteApprovalCard(
                     OutlinedButton(
                         onClick = onReject,
                         enabled = !isSubmitting,
-                        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                        border = BorderStroke(1.dp, palette.borderSubtle),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("rotevia_approval_reject_button")
                     ) {
-                        Text("Reject", color = HorizonFlare)
+                        Text("Reject", color = palette.accentFlare)
                     }
                     Button(
                         onClick = onApprove,
                         enabled = !isSubmitting,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = RonovaCrimson,
+                            containerColor = palette.accent,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),

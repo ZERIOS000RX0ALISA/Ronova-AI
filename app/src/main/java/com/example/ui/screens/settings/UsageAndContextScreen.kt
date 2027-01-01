@@ -64,17 +64,10 @@ import androidx.compose.ui.unit.sp
 import com.example.domain.ronova.RonovaServerCatalog
 import com.example.domain.ronova.RonovaServerState
 import com.example.domain.ronova.RonovaUsageTelemetry
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.ronovaPalette
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -90,6 +83,7 @@ fun UsageAndContextScreen(
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val palette = ronovaPalette
 
     val allModels = remember(serverState, activeModelName) {
         val ordered = linkedSetOf<String>()
@@ -147,12 +141,12 @@ fun UsageAndContextScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = AbyssObsidian,
+        containerColor = palette.background,
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AbyssObsidian)
+                    .background(palette.background)
                     .statusBarsPadding()
             ) {
                 Row(
@@ -174,7 +168,7 @@ fun UsageAndContextScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
-                                tint = PaleSilverIvory
+                                tint = palette.textPrimary
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -182,14 +176,14 @@ fun UsageAndContextScreen(
                                 text = "Usage & Context",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = PaleSilverIvory,
+                                color = palette.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Session tokens, context window & KV cache",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MutedAsh,
+                                color = palette.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -209,7 +203,7 @@ fun UsageAndContextScreen(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Reset Session Usage",
-                            tint = MutedAsh
+                            tint = palette.textMuted
                         )
                     }
                 }
@@ -269,10 +263,10 @@ fun UsageAndContextScreen(
                                     .heightIn(min = 48.dp)
                                     .testTag("usage_model_chip_$modelName"),
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = RonovaCrimson.copy(alpha = 0.22f),
-                                    selectedLabelColor = PaleSilverIvory,
+                                    selectedContainerColor = palette.accent.copy(alpha = 0.22f),
+                                    selectedLabelColor = palette.textPrimary,
                                     containerColor = Color.White.copy(alpha = 0.05f),
-                                    labelColor = MutedAsh
+                                    labelColor = palette.textMuted
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
@@ -291,7 +285,7 @@ fun UsageAndContextScreen(
                         .fillMaxWidth()
                         .testTag("usage_context_bar_card"),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF151216)),
+                    colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
                     border = null
                 ) {
                     Column(
@@ -313,7 +307,7 @@ fun UsageAndContextScreen(
                                 Icon(
                                     imageVector = Icons.Default.Memory,
                                     contentDescription = null,
-                                    tint = HorizonFlare,
+                                    tint = palette.accentFlare,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
@@ -324,7 +318,7 @@ fun UsageAndContextScreen(
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = PaleSilverIvory,
+                                    color = palette.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -336,7 +330,7 @@ fun UsageAndContextScreen(
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = PaleSilverIvory,
+                                color = palette.textPrimary,
                                 modifier = Modifier
                                     .padding(start = 8.dp)
                                     .testTag("usage_context_ratio_text")
@@ -358,7 +352,7 @@ fun UsageAndContextScreen(
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(
                                         Brush.horizontalGradient(
-                                            colors = listOf(RonovaCrimson, HorizonFlare)
+                                            colors = listOf(palette.accent, palette.accentFlare)
                                         )
                                     )
                             )
@@ -372,12 +366,12 @@ fun UsageAndContextScreen(
                             Text(
                                 text = "$usedPercentLabel used",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (fillFraction >= 0.85f) HorizonFlare else MutedAsh
+                                color = if (fillFraction >= 0.85f) palette.accentFlare else palette.textMuted
                             )
                             Text(
                                 text = "${formatCompactTokens(remainingContext.toLong())} remaining",
                                 style = RonovaMonospaceStyle.copy(fontSize = 12.sp),
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                     }
@@ -387,7 +381,7 @@ fun UsageAndContextScreen(
                 TelemetrySectionCard(
                     title = "Across All Turns",
                     icon = Icons.Default.DataUsage,
-                    accentColor = HorizonFlare,
+                    accentColor = palette.accentFlare,
                     testTag = "usage_across_turns_card"
                 ) {
                     TelemetryMetricRow(
@@ -410,7 +404,7 @@ fun UsageAndContextScreen(
                 TelemetrySectionCard(
                     title = "This Turn · KV Cache",
                     icon = Icons.Default.Speed,
-                    accentColor = HorizonFlare,
+                    accentColor = palette.accentFlare,
                     testTag = "usage_this_turn_card"
                 ) {
                     TelemetryMetricRow(
@@ -452,7 +446,7 @@ fun UsageAndContextScreen(
                     TelemetrySectionCard(
                         title = "All Models Overview",
                         icon = Icons.Default.Layers,
-                        accentColor = RonovaCrimson,
+                        accentColor = palette.accent,
                         testTag = "usage_all_models_overview_card"
                     ) {
                         allModels.forEachIndexed { idx, model ->
@@ -479,14 +473,14 @@ fun UsageAndContextScreen(
                                         text = model,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) GazeGold else PaleSilverIvory,
+                                        color = if (isSelected) GazeGold else palette.textPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "${modelTelemetry.totalTurnsRecorded} turns",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MutedAsh
+                                        color = palette.textMuted
                                     )
                                 }
                                 Text(
@@ -495,7 +489,7 @@ fun UsageAndContextScreen(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                             }
                         }
@@ -516,12 +510,13 @@ private fun TelemetrySectionCard(
     testTag: String,
     content: @Composable () -> Unit
 ) {
+    val palette = ronovaPalette
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF151216)),
+        colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
         border = null
     ) {
         Column(
@@ -544,7 +539,7 @@ private fun TelemetrySectionCard(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = PaleSilverIvory
+                    color = palette.textPrimary
                 )
             }
             content()
@@ -558,6 +553,7 @@ private fun TelemetryMetricRow(
     value: String,
     highlightValue: Boolean = false
 ) {
+    val palette = ronovaPalette
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -568,7 +564,7 @@ private fun TelemetryMetricRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = MutedAsh,
+            color = palette.textMuted,
             modifier = Modifier.weight(1f)
         )
         Text(
@@ -577,7 +573,7 @@ private fun TelemetryMetricRow(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             ),
-            color = if (highlightValue) GazeGold else PaleSilverIvory
+            color = if (highlightValue) GazeGold else palette.textPrimary
         )
     }
 }

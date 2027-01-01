@@ -281,6 +281,7 @@ class AgentApiClient(
             .readTimeout(0, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
+            .addInterceptor(com.example.domain.ronova.RonovaAuthInterceptor(alwaysTreatAsRonovaServer = true))
             .build()
 
         private val stopClient: OkHttpClient = defaultAgentClient.newBuilder()

@@ -103,15 +103,9 @@ import com.example.domain.roliva.RoLiVaConnectionState
 import com.example.domain.roliva.RoLiVaSessionManager
 import com.example.domain.roliva.RoLiVaState
 import com.example.domain.roliva.RoLiVaVadMode
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.max
@@ -133,6 +127,7 @@ fun RoLiVaLiveScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val haptic = LocalHapticFeedback.current
+    val palette = ronovaPalette
 
     val glSupported = remember(context) { RoLiVaShaderShaders.isOpenGlEs20Supported(context) }
     var shaderFailed by remember { mutableStateOf(false) }
@@ -290,7 +285,7 @@ fun RoLiVaLiveScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                         contentDescription = "Exit RoLiVa Live Voice",
-                        tint = PaleSilverIvory,
+                        tint = palette.textPrimary,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -305,7 +300,7 @@ fun RoLiVaLiveScreen(
                         text = "RoLiVa",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
                         text = uiState.sessionState.bilingualSubtitle,
@@ -314,8 +309,8 @@ fun RoLiVaLiveScreen(
                         ),
                         color = when (uiState.sessionState) {
                             RoLiVaState.SPEAKING -> GazeGold
-                            RoLiVaState.LISTENING -> HorizonFlare
-                            else -> MutedAsh
+                            RoLiVaState.LISTENING -> palette.accentFlare
+                            else -> palette.textMuted
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -339,7 +334,7 @@ fun RoLiVaLiveScreen(
                             } else {
                                 "Audio output: Earpiece. Tap for Speaker"
                             },
-                            tint = if (isSpeaker) PaleSilverIvory else HorizonFlare,
+                            tint = if (isSpeaker) palette.textPrimary else palette.accentFlare,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -359,7 +354,7 @@ fun RoLiVaLiveScreen(
                             } else {
                                 "Show live captions"
                             },
-                            tint = if (uiState.captionsEnabled) HorizonFlare else MutedAsh,
+                            tint = if (uiState.captionsEnabled) palette.accentFlare else palette.textMuted,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -380,7 +375,7 @@ fun RoLiVaLiveScreen(
                 val connectionDotColor = when (uiState.connectionState) {
                     RoLiVaConnectionState.CONNECTED -> StatusSuccessEmerald
                     RoLiVaConnectionState.CONNECTING -> GazeGold
-                    RoLiVaConnectionState.DISCONNECTED, RoLiVaConnectionState.ERROR -> HorizonFlare
+                    RoLiVaConnectionState.DISCONNECTED, RoLiVaConnectionState.ERROR -> palette.accentFlare
                 }
                 val connectionLabel = if (uiState.isAutoReconnecting) {
                     "Reconnecting"
@@ -389,8 +384,8 @@ fun RoLiVaLiveScreen(
                 }
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = SmokedCrimsonSlate,
-                    border = BorderStroke(1.dp, CrimsonBorderSubtle)
+                    color = palette.surfaceCard,
+                    border = BorderStroke(1.dp, palette.borderSubtle)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -414,7 +409,7 @@ fun RoLiVaLiveScreen(
                         Text(
                             text = "RoLiVa Live • $connectionLabel",
                             style = MaterialTheme.typography.labelSmall,
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             maxLines = 1
                         )
                     }
@@ -422,13 +417,13 @@ fun RoLiVaLiveScreen(
 
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = SmokedCrimsonSlate,
-                    border = BorderStroke(1.dp, CrimsonBorderSubtle)
+                    color = palette.surfaceCard,
+                    border = BorderStroke(1.dp, palette.borderSubtle)
                 ) {
                     Text(
                         text = "${uiState.speakerDisplayName} • ${uiState.audioOutputRoute.displayLabel}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
@@ -444,7 +439,7 @@ fun RoLiVaLiveScreen(
                 Text(
                     text = err,
                     style = MaterialTheme.typography.labelSmall,
-                    color = HorizonFlare,
+                    color = palette.accentFlare,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
@@ -533,8 +528,8 @@ fun RoLiVaLiveScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = SmokedCrimsonSlate.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                    color = palette.surfaceCard.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp, vertical = 6.dp)
@@ -545,7 +540,7 @@ fun RoLiVaLiveScreen(
                         style = MaterialTheme.typography.bodySmall.copy(
                             textDirection = TextDirection.Content
                         ),
-                        color = PaleSilverIvory.copy(alpha = 0.92f),
+                        color = palette.textPrimary.copy(alpha = 0.92f),
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -584,10 +579,10 @@ fun RoLiVaLiveScreen(
             if (uiState.vadMode == RoLiVaVadMode.PTT) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = if (uiState.isPttPressed) RonovaCrimson.copy(alpha = 0.22f) else SmokedCrimsonSlate,
+                    color = if (uiState.isPttPressed) palette.accent.copy(alpha = 0.22f) else palette.surfaceCard,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (uiState.isPttPressed) RonovaCrimson else CrimsonBorderSubtle
+                        color = if (uiState.isPttPressed) palette.accent else palette.borderSubtle
                     ),
                     modifier = Modifier
                         .padding(bottom = 10.dp)
@@ -613,14 +608,14 @@ fun RoLiVaLiveScreen(
                         Icon(
                             imageVector = Icons.Default.TouchApp,
                             contentDescription = "Hold to Talk",
-                            tint = if (uiState.isPttPressed) HorizonFlare else PaleSilverIvory,
+                            tint = if (uiState.isPttPressed) palette.accentFlare else palette.textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = if (uiState.isPttPressed) "Release to Send" else "Hold to Talk",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                     }
                 }
@@ -638,8 +633,8 @@ fun RoLiVaLiveScreen(
                 val muteActive = uiState.isMuted
                 Surface(
                     shape = CircleShape,
-                    color = if (muteActive) RonovaCrimson.copy(alpha = 0.18f) else SmokedCrimsonSlate,
-                    border = BorderStroke(1.dp, if (muteActive) RonovaCrimson else CrimsonBorderSubtle),
+                    color = if (muteActive) palette.accent.copy(alpha = 0.18f) else palette.surfaceCard,
+                    border = BorderStroke(1.dp, if (muteActive) palette.accent else palette.borderSubtle),
                     modifier = Modifier
                         .size(56.dp)
                         .clip(CircleShape)
@@ -650,7 +645,7 @@ fun RoLiVaLiveScreen(
                         Icon(
                             imageVector = if (muteActive) Icons.Default.MicOff else Icons.Default.Mic,
                             contentDescription = if (muteActive) "Unmute microphone" else "Mute microphone",
-                            tint = if (muteActive) HorizonFlare else PaleSilverIvory,
+                            tint = if (muteActive) palette.accentFlare else palette.textPrimary,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -660,8 +655,8 @@ fun RoLiVaLiveScreen(
                 val isPtt = uiState.vadMode == RoLiVaVadMode.PTT
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = ElevatedCrimsonSlate,
-                    border = BorderStroke(1.dp, if (isPtt) RonovaCrimson else CrimsonBorderSubtle),
+                    color = palette.surfaceElevated,
+                    border = BorderStroke(1.dp, if (isPtt) palette.accent else palette.borderSubtle),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(999.dp))
@@ -679,14 +674,14 @@ fun RoLiVaLiveScreen(
                         Icon(
                             imageVector = Icons.Default.RecordVoiceOver,
                             contentDescription = "Voice detection mode",
-                            tint = if (isPtt) HorizonFlare else PaleSilverIvory,
+                            tint = if (isPtt) palette.accentFlare else palette.textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = uiState.vadMode.displayLabel,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Medium,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                     }
                 }
@@ -694,7 +689,7 @@ fun RoLiVaLiveScreen(
                 // Crimson End Call Button
                 Surface(
                     shape = CircleShape,
-                    color = RonovaCrimson,
+                    color = palette.accent,
                     modifier = Modifier
                         .size(60.dp)
                         .clip(CircleShape)
@@ -723,6 +718,7 @@ private fun RoLiVaBottomWaveform(
     isSpeaking: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     Canvas(modifier = modifier) {
         val midY = size.height * 0.5f
         val width = size.width
@@ -746,7 +742,7 @@ private fun RoLiVaBottomWaveform(
 
         drawPath(
             path = path,
-            color = RonovaCrimson.copy(alpha = if (isReadyFlat) 0.55f else 0.92f),
+            color = palette.accent.copy(alpha = if (isReadyFlat) 0.55f else 0.92f),
             style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
         )
     }

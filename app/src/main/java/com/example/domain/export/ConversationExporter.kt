@@ -4,8 +4,11 @@ import com.example.data.model.Attachment
 import com.example.data.model.Conversation
 import com.example.data.model.Message
 import com.example.data.model.MessageGenerationStatus
+import com.example.domain.ronova.AssistantMessageSegment
+import com.example.domain.ronova.AssistantSegmentAccumulator
 import com.example.domain.ronova.RonovaTimelineEntry
 import com.example.domain.ronova.RonovaToolEvent
+import com.example.domain.ronova.SegmentStorageKey
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -43,7 +46,8 @@ data class ExportTraceData(
     val workspaceName: String? = null,
     val exportedAtMs: Long = System.currentTimeMillis(),
     val toolEventsByMessageId: Map<String, List<RonovaToolEvent>> = emptyMap(),
-    val timelinesByMessageId: Map<String, List<RonovaTimelineEntry>> = emptyMap()
+    val timelinesByMessageId: Map<String, List<RonovaTimelineEntry>> = emptyMap(),
+    val segmentsByMessageId: Map<String, List<AssistantMessageSegment>> = emptyMap()
 )
 
 object ConversationExporter {
@@ -136,7 +140,8 @@ object ConversationExporter {
     private fun resolveMessageTraceParts(
         message: Message,
         recordedToolEvents: List<RonovaToolEvent> = emptyList(),
-        recordedTimeline: List<RonovaTimelineEntry> = emptyList()
+        recordedTimeline: List<RonovaTimelineEntry> = emptyList(),
+        recordedSegmentsByKey: Map<String, List<AssistantMessageSegment>> = emptyMap()
     ): ResolvedMessageParts {
         val isUser = message.role.equals("user", ignoreCase = true)
         return if (isUser) {
@@ -159,6 +164,7 @@ object ConversationExporter {
                 toolEvents = emptyList(),
                 timelineEntries = emptyList(),
                 toolSteps = emptyList(),
+                segments = emptyList(),
                 bodyText = message.content
             )
         } else {
@@ -168,6 +174,10 @@ object ConversationExporter {
             val duration = activeAnswer?.thoughtDurationSeconds ?: message.thoughtDurationSeconds
             val body = activeAnswer?.content?.takeIf { it.isNotEmpty() } ?: message.content
             val toolSteps = extractToolAndSilverPlaceSteps(reasoning, body)
+            val resolvedSegments = SegmentStorageKey.resolveExplicitForAssistantMessage(
+                segmentsByKey = recordedSegmentsByKey,
+                message = message
+            )
             ResolvedMessageParts(
                 roleLabel = "ASSISTANT",
                 markdownHeading = "Assistant",
@@ -179,6 +189,7 @@ object ConversationExporter {
                 toolEvents = recordedToolEvents,
                 timelineEntries = recordedTimeline,
                 toolSteps = toolSteps,
+                segments = resolvedSegments,
                 bodyText = body
             )
         }
@@ -217,7 +228,8 @@ object ConversationExporter {
                 val parts = resolveMessageTraceParts(
                     message = message,
                     recordedToolEvents = data.toolEventsByMessageId[message.id].orEmpty(),
-                    recordedTimeline = data.timelinesByMessageId[message.id].orEmpty()
+                    recordedTimeline = data.timelinesByMessageId[message.id].orEmpty(),
+                    recordedSegmentsByKey = data.segmentsByMessageId
                 )
                 append("## ${parts.markdownHeading}")
                 val metaBits = buildList {
@@ -238,64 +250,105 @@ object ConversationExporter {
                     appendLine()
                 }
 
-                if (!parts.reasoning.isNullOrBlank()) {
-                    val summaryLabel = if (parts.thoughtDurationSeconds != null && parts.thoughtDurationSeconds > 0) {
-                        "Thinking (${parts.thoughtDurationSeconds}s)"
-                    } else {
-                        "Thinking"
-                    }
-                    appendLine("<details>")
-                    appendLine("<summary>$summaryLabel</summary>")
-                    appendLine()
-                    appendLine(parts.reasoning.trimEnd())
-                    appendLine()
-                    appendLine("</details>")
-                    appendLine()
-                }
-
-                val combinedToolEntries = buildList {
-                    if (parts.timelineEntries.isNotEmpty()) {
-                        parts.timelineEntries.forEach { entry ->
-                            when (entry) {
-                                is RonovaTimelineEntry.StepNote -> add(entry.note.formatExportTraceLine())
-                                is RonovaTimelineEntry.ToolEvent -> add(entry.event.formatExportTraceLine())
+                if (!parts.roleLabel.equals("USER", ignoreCase = true) && parts.segments.isNotEmpty()) {
+                    parts.segments.forEachIndexed { segIdx, segment ->
+                        when (segment) {
+                            is AssistantMessageSegment.Thinking -> {
+                                if (segment.content.isNotBlank()) {
+                                    val summaryLabel = AssistantSegmentAccumulator.formatThinkingLabel(
+                                        segment = segment,
+                                        isActiveSegment = false,
+                                        fallbackDurationSeconds = if (segIdx == 0) parts.thoughtDurationSeconds else null
+                                    )
+                                    appendLine("<details>")
+                                    appendLine("<summary>$summaryLabel</summary>")
+                                    appendLine()
+                                    appendLine(segment.content.trimEnd())
+                                    appendLine()
+                                    appendLine("</details>")
+                                    appendLine()
+                                }
+                            }
+                            is AssistantMessageSegment.Text -> {
+                                if (segment.content.isNotBlank()) {
+                                    appendLine(segment.content.trimEnd())
+                                    appendLine()
+                                }
+                            }
+                            is AssistantMessageSegment.Tool -> {
+                                val toolEvent = segment.toRonovaToolEvent()
+                                appendLine("<details>")
+                                appendLine("<summary>Tool: ${toolEvent.displayToolName()} (${segment.state.wireValue})</summary>")
+                                appendLine()
+                                appendLine("```text")
+                                appendLine(toolEvent.formatExportTraceLine())
+                                appendLine("```")
+                                appendLine()
+                                appendLine("</details>")
+                                appendLine()
                             }
                         }
-                        parts.toolEvents.forEach { event ->
-                            val line = event.formatExportTraceLine()
-                            if (line !in this) add(line)
-                        }
-                    } else {
-                        parts.toolEvents.forEach { event ->
-                            add(event.formatExportTraceLine())
-                        }
                     }
-                    parts.toolSteps.forEach { step ->
-                        if (step !in this) add(step)
-                    }
-                }
-                if (combinedToolEntries.isNotEmpty()) {
-                    appendLine("<details>")
-                    appendLine("<summary>Tool Calls / SilverPlace Steps (${combinedToolEntries.size})</summary>")
-                    appendLine()
-                    combinedToolEntries.forEach { step ->
-                        appendLine("```text")
-                        appendLine(step)
-                        appendLine("```")
+                } else {
+                    if (!parts.reasoning.isNullOrBlank()) {
+                        val summaryLabel = if (parts.thoughtDurationSeconds != null && parts.thoughtDurationSeconds > 0) {
+                            "Thinking (${parts.thoughtDurationSeconds}s)"
+                        } else {
+                            "Thinking"
+                        }
+                        appendLine("<details>")
+                        appendLine("<summary>$summaryLabel</summary>")
+                        appendLine()
+                        appendLine(parts.reasoning.trimEnd())
+                        appendLine()
+                        appendLine("</details>")
                         appendLine()
                     }
-                    appendLine()
-                    appendLine("</details>")
-                    appendLine()
-                }
 
-                val responseHeading = if (parts.roleLabel == "USER") "### Prompt" else "### Response"
-                appendLine(responseHeading)
-                appendLine()
-                if (parts.bodyText.isNotEmpty()) {
-                    appendLine(parts.bodyText)
-                } else {
-                    appendLine("_(Empty)_")
+                    val combinedToolEntries = buildList {
+                        if (parts.timelineEntries.isNotEmpty()) {
+                            parts.timelineEntries.forEach { entry ->
+                                when (entry) {
+                                    is RonovaTimelineEntry.StepNote -> add(entry.note.formatExportTraceLine())
+                                    is RonovaTimelineEntry.ToolEvent -> add(entry.event.formatExportTraceLine())
+                                }
+                            }
+                            parts.toolEvents.forEach { event ->
+                                val line = event.formatExportTraceLine()
+                                if (line !in this) add(line)
+                            }
+                        } else {
+                            parts.toolEvents.forEach { event ->
+                                add(event.formatExportTraceLine())
+                            }
+                        }
+                        parts.toolSteps.forEach { step ->
+                            if (step !in this) add(step)
+                        }
+                    }
+                    if (combinedToolEntries.isNotEmpty()) {
+                        appendLine("<details>")
+                        appendLine("<summary>Tool Calls / SilverPlace Steps (${combinedToolEntries.size})</summary>")
+                        appendLine()
+                        combinedToolEntries.forEach { step ->
+                            appendLine("```text")
+                            appendLine(step)
+                            appendLine("```")
+                            appendLine()
+                        }
+                        appendLine()
+                        appendLine("</details>")
+                        appendLine()
+                    }
+
+                    val responseHeading = if (parts.roleLabel == "USER") "### Prompt" else "### Response"
+                    appendLine(responseHeading)
+                    appendLine()
+                    if (parts.bodyText.isNotEmpty()) {
+                        appendLine(parts.bodyText)
+                    } else {
+                        appendLine("_(Empty)_")
+                    }
                 }
 
                 if (index < orderedMessages.lastIndex) {
@@ -546,7 +599,8 @@ object ConversationExporter {
                     val parts = resolveMessageTraceParts(
                         message = message,
                         recordedToolEvents = data.toolEventsByMessageId[message.id].orEmpty(),
-                        recordedTimeline = data.timelinesByMessageId[message.id].orEmpty()
+                        recordedTimeline = data.timelinesByMessageId[message.id].orEmpty(),
+                        recordedSegmentsByKey = data.segmentsByMessageId
                     )
                     val roleClass = if (parts.roleLabel == "USER") "user" else "assistant"
                     appendLine("<article class=\"message-card $roleClass\" dir=\"auto\">")
@@ -570,80 +624,125 @@ object ConversationExporter {
                         appendLine("</ul></div>")
                     }
 
-                    if (!parts.reasoning.isNullOrBlank()) {
-                        val summaryLabel = if (parts.thoughtDurationSeconds != null && parts.thoughtDurationSeconds > 0) {
-                            "Thinking (${parts.thoughtDurationSeconds}s)"
-                        } else {
-                            "Thinking"
+                    if (!parts.roleLabel.equals("USER", ignoreCase = true) && parts.segments.isNotEmpty()) {
+                        parts.segments.forEachIndexed { segIdx, segment ->
+                            when (segment) {
+                                is AssistantMessageSegment.Thinking -> {
+                                    if (segment.content.isNotBlank()) {
+                                        val summaryLabel = AssistantSegmentAccumulator.formatThinkingLabel(
+                                            segment = segment,
+                                            isActiveSegment = false,
+                                            fallbackDurationSeconds = if (segIdx == 0) parts.thoughtDurationSeconds else null
+                                        )
+                                        appendLine("<details class=\"thinking-block\">")
+                                        appendLine("<summary>${escapeHtml(summaryLabel)}</summary>")
+                                        appendLine("<div class=\"details-body\" dir=\"auto\">${renderRichTextAsHtml(segment.content)}</div>")
+                                        appendLine("</details>")
+                                    }
+                                }
+                                is AssistantMessageSegment.Text -> {
+                                    if (segment.content.isNotBlank()) {
+                                        appendLine("<div class=\"msg-body\" dir=\"auto\">")
+                                        appendLine(renderRichTextAsHtml(segment.content))
+                                        appendLine("</div>")
+                                    }
+                                }
+                                is AssistantMessageSegment.Tool -> {
+                                    val event = segment.toRonovaToolEvent()
+                                    val stateClass = event.state.code
+                                    val detail = event.formatDetailMeta()?.let { " · $it" }.orEmpty()
+                                    appendLine("<details class=\"tool-block\">")
+                                    appendLine("<summary>${escapeHtml("Tool: ${event.displayToolName()} (${segment.state.wireValue})")}</summary>")
+                                    appendLine("<div class=\"details-body\" dir=\"ltr\">")
+                                    append("<div class=\"tool-event-row\">")
+                                    append("<span class=\"tool-pill $stateClass\">${escapeHtml(segment.state.wireValue)}</span>")
+                                    append("<span dir=\"auto\">${escapeHtml(event.formatSummaryLine())}</span>")
+                                    if (detail.isNotEmpty()) {
+                                        append("<span style=\"color:var(--muted);font-size:12px;\">${escapeHtml(detail)}</span>")
+                                    }
+                                    appendLine("</div>")
+                                    appendLine("<pre><code>${escapeHtml(event.formatExportTraceLine())}</code></pre>")
+                                    appendLine("</div>")
+                                    appendLine("</details>")
+                                }
+                            }
                         }
-                        appendLine("<details class=\"thinking-block\">")
-                        appendLine("<summary>${escapeHtml(summaryLabel)}</summary>")
-                        appendLine("<div class=\"details-body\" dir=\"auto\">${renderRichTextAsHtml(parts.reasoning)}</div>")
-                        appendLine("</details>")
-                    }
-
-                    val timelineOrToolsCount = if (parts.timelineEntries.isNotEmpty()) {
-                        parts.timelineEntries.size
                     } else {
-                        parts.toolEvents.size
-                    }
-                    val totalToolCount = timelineOrToolsCount + parts.toolSteps.size
-                    if (totalToolCount > 0) {
-                        appendLine("<details class=\"tool-block\">")
-                        appendLine("<summary>Tool Calls / SilverPlace Steps ($totalToolCount)</summary>")
-                        appendLine("<div class=\"details-body\" dir=\"ltr\">")
-                        if (parts.timelineEntries.isNotEmpty()) {
-                            parts.timelineEntries.forEach { entry ->
-                                when (entry) {
-                                    is RonovaTimelineEntry.StepNote -> {
-                                        append("<div class=\"tool-event-row\" dir=\"auto\">")
-                                        append("<span class=\"tool-pill running\">step note</span>")
-                                        append("<span>${escapeHtml(entry.note.text)}</span>")
-                                        appendLine("</div>")
-                                    }
-                                    is RonovaTimelineEntry.ToolEvent -> {
-                                        val event = entry.event
-                                        val stateClass = event.state.code
-                                        val detail = event.formatDetailMeta()?.let { " · $it" }.orEmpty()
-                                        append("<div class=\"tool-event-row\">")
-                                        append("<span class=\"tool-pill $stateClass\">${escapeHtml(event.state.code)}</span>")
-                                        append("<span dir=\"auto\">${escapeHtml(event.formatSummaryLine())}</span>")
-                                        if (detail.isNotEmpty()) {
-                                            append("<span style=\"color:var(--muted);font-size:12px;\">${escapeHtml(detail)}</span>")
-                                        }
-                                        appendLine("</div>")
-                                        appendLine("<pre><code>${escapeHtml(event.formatExportTraceLine())}</code></pre>")
-                                    }
-                                }
+                        if (!parts.reasoning.isNullOrBlank()) {
+                            val summaryLabel = if (parts.thoughtDurationSeconds != null && parts.thoughtDurationSeconds > 0) {
+                                "Thinking (${parts.thoughtDurationSeconds}s)"
+                            } else {
+                                "Thinking"
                             }
-                        } else {
-                            parts.toolEvents.forEach { event ->
-                                val stateClass = event.state.code
-                                val detail = event.formatDetailMeta()?.let { " · $it" }.orEmpty()
-                                append("<div class=\"tool-event-row\">")
-                                append("<span class=\"tool-pill $stateClass\">${escapeHtml(event.state.code)}</span>")
-                                append("<span dir=\"auto\">${escapeHtml(event.formatSummaryLine())}</span>")
-                                if (detail.isNotEmpty()) {
-                                    append("<span style=\"color:var(--muted);font-size:12px;\">${escapeHtml(detail)}</span>")
-                                }
-                                appendLine("</div>")
-                                appendLine("<pre><code>${escapeHtml(event.formatExportTraceLine())}</code></pre>")
-                            }
+                            appendLine("<details class=\"thinking-block\">")
+                            appendLine("<summary>${escapeHtml(summaryLabel)}</summary>")
+                            appendLine("<div class=\"details-body\" dir=\"auto\">${renderRichTextAsHtml(parts.reasoning)}</div>")
+                            appendLine("</details>")
                         }
-                        parts.toolSteps.forEach { step ->
-                            appendLine("<pre><code>${escapeHtml(step)}</code></pre>")
+
+                        val timelineOrToolsCount = if (parts.timelineEntries.isNotEmpty()) {
+                            parts.timelineEntries.size
+                        } else {
+                            parts.toolEvents.size
+                        }
+                        val totalToolCount = timelineOrToolsCount + parts.toolSteps.size
+                        if (totalToolCount > 0) {
+                            appendLine("<details class=\"tool-block\">")
+                            appendLine("<summary>Tool Calls / SilverPlace Steps ($totalToolCount)</summary>")
+                            appendLine("<div class=\"details-body\" dir=\"ltr\">")
+                            if (parts.timelineEntries.isNotEmpty()) {
+                                parts.timelineEntries.forEach { entry ->
+                                    when (entry) {
+                                        is RonovaTimelineEntry.StepNote -> {
+                                            append("<div class=\"tool-event-row\" dir=\"auto\">")
+                                            append("<span class=\"tool-pill running\">step note</span>")
+                                            append("<span>${escapeHtml(entry.note.text)}</span>")
+                                            appendLine("</div>")
+                                        }
+                                        is RonovaTimelineEntry.ToolEvent -> {
+                                            val event = entry.event
+                                            val stateClass = event.state.code
+                                            val detail = event.formatDetailMeta()?.let { " · $it" }.orEmpty()
+                                            append("<div class=\"tool-event-row\">")
+                                            append("<span class=\"tool-pill $stateClass\">${escapeHtml(event.state.code)}</span>")
+                                            append("<span dir=\"auto\">${escapeHtml(event.formatSummaryLine())}</span>")
+                                            if (detail.isNotEmpty()) {
+                                                append("<span style=\"color:var(--muted);font-size:12px;\">${escapeHtml(detail)}</span>")
+                                            }
+                                            appendLine("</div>")
+                                            appendLine("<pre><code>${escapeHtml(event.formatExportTraceLine())}</code></pre>")
+                                        }
+                                    }
+                                }
+                            } else {
+                                parts.toolEvents.forEach { event ->
+                                    val stateClass = event.state.code
+                                    val detail = event.formatDetailMeta()?.let { " · $it" }.orEmpty()
+                                    append("<div class=\"tool-event-row\">")
+                                    append("<span class=\"tool-pill $stateClass\">${escapeHtml(event.state.code)}</span>")
+                                    append("<span dir=\"auto\">${escapeHtml(event.formatSummaryLine())}</span>")
+                                    if (detail.isNotEmpty()) {
+                                        append("<span style=\"color:var(--muted);font-size:12px;\">${escapeHtml(detail)}</span>")
+                                    }
+                                    appendLine("</div>")
+                                    appendLine("<pre><code>${escapeHtml(event.formatExportTraceLine())}</code></pre>")
+                                }
+                            }
+                            parts.toolSteps.forEach { step ->
+                                appendLine("<pre><code>${escapeHtml(step)}</code></pre>")
+                            }
+                            appendLine("</div>")
+                            appendLine("</details>")
+                        }
+
+                        appendLine("<div class=\"msg-body\" dir=\"auto\">")
+                        if (parts.bodyText.isNotEmpty()) {
+                            appendLine(renderRichTextAsHtml(parts.bodyText))
+                        } else {
+                            appendLine("<p style=\"color: var(--muted);\"><em>(Empty)</em></p>")
                         }
                         appendLine("</div>")
-                        appendLine("</details>")
                     }
-
-                    appendLine("<div class=\"msg-body\" dir=\"auto\">")
-                    if (parts.bodyText.isNotEmpty()) {
-                        appendLine(renderRichTextAsHtml(parts.bodyText))
-                    } else {
-                        appendLine("<p style=\"color: var(--muted);\"><em>(Empty)</em></p>")
-                    }
-                    appendLine("</div>")
                     appendLine("</article>")
                 }
             }
@@ -764,6 +863,7 @@ object ConversationExporter {
         val toolEvents: List<RonovaToolEvent>,
         val timelineEntries: List<RonovaTimelineEntry>,
         val toolSteps: List<String>,
+        val segments: List<AssistantMessageSegment>,
         val bodyText: String
     )
 }

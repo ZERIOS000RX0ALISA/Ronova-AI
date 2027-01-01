@@ -86,16 +86,9 @@ import com.example.ui.safety.RonovaSafetyBlockCard
 import com.example.ui.safety.SafetyPinDialog
 import com.example.ui.safety.SafetyPinDialogMode
 import com.example.ui.safety.SupportResourcesBottomSheet
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.launch
 
 @Composable
@@ -163,6 +156,7 @@ fun CollamImageViewerDialog(
 
     val resolvedUrl = CollamUrlHelper.resolveStudioImageUrl(serverBaseUrl, activeItem)
     val isUpscalingNow = upscaleJob?.isRunning == true
+    val palette = ronovaPalette
 
     Dialog(
         onDismissRequest = {
@@ -176,7 +170,7 @@ fun CollamImageViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(AbyssObsidian)
+                .background(palette.background)
                 .testTag("collam_fullscreen_viewer")
         ) {
             // Center Zoomable Image or Markup Canvas
@@ -288,7 +282,7 @@ fun CollamImageViewerDialog(
                                 .testTag("collam_markup_canvas")
                         ) {
                             val strokePx = (minOf(size.width, size.height) * 0.018f).coerceAtLeast(8f)
-                            val highlightColor = HorizonFlare.copy(alpha = 0.62f)
+                            val highlightColor = palette.accentFlare.copy(alpha = 0.62f)
 
                             val allStrokes = if (activeStrokePoints.isNotEmpty()) {
                                 markupStrokes + MarkupStrokeData(normalizedPoints = activeStrokePoints)
@@ -339,6 +333,7 @@ fun CollamImageViewerDialog(
                             percent = upscaleJob.progress.percent,
                             step = upscaleJob.progress.step,
                             totalSteps = upscaleJob.progress.totalSteps,
+                            startedAtMs = upscaleJob.startedAtMs,
                             onCancel = onCancelUpscale,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -379,7 +374,7 @@ fun CollamImageViewerDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .background(AbyssObsidian.copy(alpha = 0.80f))
+                    .background(palette.background.copy(alpha = 0.80f))
                     .statusBarsPadding()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -399,7 +394,7 @@ fun CollamImageViewerDialog(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close Viewer",
-                        tint = PaleSilverIvory
+                        tint = palette.textPrimary
                     )
                 }
 
@@ -408,7 +403,7 @@ fun CollamImageViewerDialog(
                         text = "Draw to highlight edit area",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = HorizonFlare
+                        color = palette.accentFlare
                     )
                     Spacer(modifier = Modifier.size(48.dp))
                 } else {
@@ -453,7 +448,7 @@ fun CollamImageViewerDialog(
                             Icon(
                                 imageVector = Icons.Default.Download,
                                 contentDescription = "Download to Gallery",
-                                tint = PaleSilverIvory
+                                tint = palette.textPrimary
                             )
                         }
 
@@ -493,7 +488,7 @@ fun CollamImageViewerDialog(
                             Icon(
                                 imageVector = Icons.Default.Share,
                                 contentDescription = "Share Image",
-                                tint = PaleSilverIvory
+                                tint = palette.textPrimary
                             )
                         }
 
@@ -504,7 +499,7 @@ fun CollamImageViewerDialog(
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
                                 contentDescription = "Image Metadata",
-                                tint = PaleSilverIvory
+                                tint = palette.textPrimary
                             )
                         }
                     }
@@ -517,11 +512,11 @@ fun CollamImageViewerDialog(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .clip(CircleShape)
-                        .background(SmokedCrimsonSlate.copy(alpha = 0.90f))
+                        .background(palette.surfaceCard.copy(alpha = 0.90f))
                         .padding(14.dp)
                 ) {
                     CircularProgressIndicator(
-                        color = HorizonFlare,
+                        color = palette.accentFlare,
                         modifier = Modifier.size(28.dp),
                         strokeWidth = 2.5.dp
                     )
@@ -533,7 +528,7 @@ fun CollamImageViewerDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(AbyssObsidian.copy(alpha = 0.88f))
+                    .background(palette.background.copy(alpha = 0.88f))
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
@@ -546,7 +541,7 @@ fun CollamImageViewerDialog(
                         ViewerActionPill(
                             icon = Icons.AutoMirrored.Filled.Undo,
                             label = "Undo",
-                            tint = PaleSilverIvory,
+                            tint = palette.textPrimary,
                             enabled = markupStrokes.isNotEmpty() && !isActionBusy,
                             testTag = "collam_markup_undo_button",
                             onClick = {
@@ -559,7 +554,7 @@ fun CollamImageViewerDialog(
                         ViewerActionPill(
                             icon = Icons.Default.DeleteOutline,
                             label = "Clear",
-                            tint = MutedAsh,
+                            tint = palette.textMuted,
                             enabled = markupStrokes.isNotEmpty() && !isActionBusy,
                             testTag = "collam_markup_clear_button",
                             onClick = { markupStrokes.clear() },
@@ -608,7 +603,7 @@ fun CollamImageViewerDialog(
                             },
                             enabled = markupStrokes.isNotEmpty() && !isActionBusy,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = RonovaCrimson,
+                                containerColor = palette.accent,
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(12.dp),
@@ -638,7 +633,7 @@ fun CollamImageViewerDialog(
                         ViewerActionPill(
                             icon = Icons.Default.Edit,
                             label = "Edit",
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             enabled = !isActionBusy && !isUpscalingNow,
                             testTag = "collam_viewer_edit_button",
                             onClick = {
@@ -665,7 +660,7 @@ fun CollamImageViewerDialog(
                         ViewerActionPill(
                             icon = Icons.Default.AspectRatio,
                             label = "Resize",
-                            tint = PaleSilverIvory,
+                            tint = palette.textPrimary,
                             enabled = !isActionBusy && !isUpscalingNow,
                             testTag = "collam_viewer_resize_button",
                             onClick = { isUpscaleSheetOpen = true },
@@ -728,15 +723,15 @@ fun CollamImageViewerDialog(
     if (isDeleteConfirmOpen) {
         AlertDialog(
             onDismissRequest = { if (!isActionBusy) isDeleteConfirmOpen = false },
-            containerColor = SmokedCrimsonSlate,
-            titleContentColor = PaleSilverIvory,
-            textContentColor = PaleSilverIvory,
+            containerColor = palette.surfaceCard,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textPrimary,
             title = { Text("Remove Studio Image?") },
             text = {
                 Text(
                     text = "This permanently deletes the image from Ronova Studio on the server.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
             },
             confirmButton = {
@@ -777,7 +772,7 @@ fun CollamImageViewerDialog(
                     onClick = { isDeleteConfirmOpen = false },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Cancel", color = MutedAsh)
+                    Text("Cancel", color = palette.textMuted)
                 }
             }
         )
@@ -830,6 +825,7 @@ private fun ViewerActionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     Column(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -844,7 +840,7 @@ private fun ViewerActionPill(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (enabled) tint else MutedAsh.copy(alpha = 0.4f),
+            tint = if (enabled) tint else palette.textMuted.copy(alpha = 0.4f),
             modifier = Modifier.size(18.dp)
         )
         Text(
@@ -852,7 +848,7 @@ private fun ViewerActionPill(
             style = MaterialTheme.typography.labelSmall,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (enabled) PaleSilverIvory else MutedAsh.copy(alpha = 0.4f),
+            color = if (enabled) palette.textPrimary else palette.textMuted.copy(alpha = 0.4f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

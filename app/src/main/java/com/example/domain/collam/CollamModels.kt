@@ -349,6 +349,7 @@ data class CollamJobState(
     val kind: CollamExecutionKind = CollamExecutionKind.GENERATE,
     val isRunning: Boolean = false,
     val isCancelled: Boolean = false,
+    val startedAtMs: Long? = null,
     val progress: CollamProgress = CollamProgress(stage = "Preparing...", percent = 0),
     val results: List<StudioImageItem> = emptyList(),
     val errorMessage: String? = null,

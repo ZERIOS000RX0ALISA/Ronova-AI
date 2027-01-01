@@ -68,16 +68,9 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.collam.StudioImageItem
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.ronovaPalette
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -88,12 +81,13 @@ fun CollamMetadataBottomSheet(
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val palette = ronovaPalette
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SmokedCrimsonSlate,
-        contentColor = PaleSilverIvory
+        containerColor = palette.surfaceCard,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -113,7 +107,7 @@ fun CollamMetadataBottomSheet(
                     text = "Image Metadata",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = PaleSilverIvory
+                    color = palette.textPrimary
                 )
                 if (item.prompt.isNotBlank()) {
                     TextButton(
@@ -132,14 +126,14 @@ fun CollamMetadataBottomSheet(
                         Icon(
                             imageVector = Icons.Default.ContentCopy,
                             contentDescription = null,
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Copy Prompt",
                             style = MaterialTheme.typography.labelMedium,
-                            color = HorizonFlare
+                            color = palette.accentFlare
                         )
                     }
                 }
@@ -193,7 +187,7 @@ fun CollamMetadataBottomSheet(
                         text = "LoRAs",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -209,7 +203,7 @@ fun CollamMetadataBottomSheet(
                                 Text(
                                     text = lora,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                             }
                         }
@@ -227,6 +221,7 @@ private fun MetadataFieldBlock(
     label: String,
     value: String
 ) {
+    val palette = ronovaPalette
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -237,12 +232,12 @@ private fun MetadataFieldBlock(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = MutedAsh
+            color = palette.textMuted
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-            color = PaleSilverIvory
+            color = palette.textPrimary
         )
     }
 }
@@ -252,6 +247,7 @@ private fun MetadataStatChip(
     label: String,
     value: String
 ) {
+    val palette = ronovaPalette
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
@@ -262,12 +258,12 @@ private fun MetadataStatChip(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontSize = 10.sp,
-            color = MutedAsh
+            color = palette.textMuted
         )
         Text(
             text = value,
             style = RonovaMonospaceStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-            color = PaleSilverIvory
+            color = palette.textPrimary
         )
     }
 }
@@ -287,12 +283,13 @@ fun CollamEditBottomSheet(
     var strength by remember(item.id, initialStrength) {
         mutableFloatStateOf(initialStrength.coerceIn(0.20f, 0.95f))
     }
+    val palette = ronovaPalette
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SmokedCrimsonSlate,
-        contentColor = PaleSilverIvory
+        containerColor = palette.surfaceCard,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -310,7 +307,7 @@ fun CollamEditBottomSheet(
                 Icon(
                     imageVector = if (hasMarkupOverlay) Icons.Default.Brush else Icons.Default.AutoAwesome,
                     contentDescription = null,
-                    tint = if (hasMarkupOverlay) HorizonFlare else GazeGold,
+                    tint = if (hasMarkupOverlay) palette.accentFlare else GazeGold,
                     modifier = Modifier.size(20.dp)
                 )
                 Column {
@@ -318,7 +315,7 @@ fun CollamEditBottomSheet(
                         text = if (hasMarkupOverlay) "Edit Marked Area (I2I)" else "Edit Image (I2I)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
                         text = if (hasMarkupOverlay) {
@@ -327,7 +324,7 @@ fun CollamEditBottomSheet(
                             "Describe the changes to apply in chat"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 }
             }
@@ -343,7 +340,7 @@ fun CollamEditBottomSheet(
                 maxLines = 4,
                 shape = RoundedCornerShape(14.dp),
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     textDirection = TextDirection.Content
                 ),
                 colors = TextFieldDefaults.colors(
@@ -351,11 +348,11 @@ fun CollamEditBottomSheet(
                     unfocusedIndicatorColor = Color.Transparent,
                     focusedContainerColor = Color.White.copy(alpha = 0.05f),
                     unfocusedContainerColor = Color.White.copy(alpha = 0.05f),
-                    focusedLabelColor = HorizonFlare,
-                    unfocusedLabelColor = MutedAsh,
-                    focusedTextColor = PaleSilverIvory,
-                    unfocusedTextColor = PaleSilverIvory,
-                    cursorColor = HorizonFlare
+                    focusedLabelColor = palette.accentFlare,
+                    unfocusedLabelColor = palette.textMuted,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    cursorColor = palette.accentFlare
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -382,20 +379,20 @@ fun CollamEditBottomSheet(
                         Icon(
                             imageVector = Icons.Default.Tune,
                             contentDescription = null,
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Denoise Strength",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                     }
                     Text(
                         text = String.format(Locale.US, "%.2f", strength),
                         style = RonovaMonospaceStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                        color = HorizonFlare
+                        color = palette.accentFlare
                     )
                 }
                 Slider(
@@ -403,8 +400,8 @@ fun CollamEditBottomSheet(
                     onValueChange = { strength = it },
                     valueRange = 0.20f..0.95f,
                     colors = SliderDefaults.colors(
-                        thumbColor = HorizonFlare,
-                        activeTrackColor = RonovaCrimson,
+                        thumbColor = palette.accentFlare,
+                        activeTrackColor = palette.accent,
                         inactiveTrackColor = Color.White.copy(alpha = 0.12f)
                     ),
                     modifier = Modifier
@@ -421,7 +418,7 @@ fun CollamEditBottomSheet(
                 },
                 enabled = instruction.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = RonovaCrimson,
+                    containerColor = palette.accent,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(12.dp),
@@ -456,6 +453,7 @@ fun CollamUpscaleBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val palette = ronovaPalette
     var selectedTargetSize by remember(item.id) { mutableStateOf<Int?>(null) }
     val sizeOptions: List<Pair<String, Int?>> = listOf(
         "Original" to null,
@@ -467,8 +465,8 @@ fun CollamUpscaleBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SmokedCrimsonSlate,
-        contentColor = PaleSilverIvory
+        containerColor = palette.surfaceCard,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -493,12 +491,12 @@ fun CollamUpscaleBottomSheet(
                         text = "Resize & Upscale",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
                         text = item.formattedDimensions()?.let { "Current: $it" } ?: "High-detail upscaling via Collam",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 }
             }
@@ -520,24 +518,24 @@ fun CollamUpscaleBottomSheet(
                             text = "4x AnimeSharp",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = "Crisp linework & texture restoration",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(RonovaCrimson.copy(alpha = 0.18f))
+                            .background(palette.accent.copy(alpha = 0.18f))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = "4x",
                             style = RonovaMonospaceStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                            color = HorizonFlare
+                            color = palette.accentFlare
                         )
                     }
                 }
@@ -548,7 +546,7 @@ fun CollamUpscaleBottomSheet(
                     text = "Post-Resize Output Cap",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory
+                    color = palette.textPrimary
                 )
                 Row(
                     modifier = Modifier
@@ -563,7 +561,7 @@ fun CollamUpscaleBottomSheet(
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
-                                    if (isSelected) RonovaCrimson.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f)
+                                    if (isSelected) palette.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f)
                                 )
                                 .clickable { selectedTargetSize = sizeValue }
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -576,7 +574,7 @@ fun CollamUpscaleBottomSheet(
                                     fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                 ),
-                                color = if (isSelected) HorizonFlare else PaleSilverIvory
+                                color = if (isSelected) palette.accentFlare else palette.textPrimary
                             )
                         }
                     }
@@ -586,7 +584,7 @@ fun CollamUpscaleBottomSheet(
             Button(
                 onClick = { onStartUpscale("4x AnimeSharp", selectedTargetSize) },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = RonovaCrimson,
+                    containerColor = palette.accent,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(12.dp),

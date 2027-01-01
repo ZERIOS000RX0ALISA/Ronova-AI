@@ -850,19 +850,19 @@ class RonovaUpgradeFeaturesTest {
         }
 
         composeTestRule.onNodeWithTag("composer_model_switcher_pill").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Flash • Low").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Flash • Low").assertIsDisplayed()
         composeTestRule.onNodeWithTag("composer_model_switcher_pill").performClick()
 
         composeTestRule.onNodeWithTag("select_model_bottom_sheet").assertIsDisplayed()
         composeTestRule.onNodeWithTag("effort_option_HIGH").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithText("Flash • High").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Flash • High").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("select_tier_item_ASTRA").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithText("Astra • High").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Astra • High").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("composer_model_switcher_pill").performClick()
         composeTestRule.onNodeWithTag("effort_option_OFF").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithText("Astra • Off").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Astra • Off").assertIsDisplayed()
 
         db.close()
     }

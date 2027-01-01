@@ -75,7 +75,8 @@ data class WorkspaceEntity(
     @PrimaryKey val id: String,
     val name: String,
     val defaultEndpointProfileId: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val isPrivate: Boolean = false
 )
 
 @Entity(

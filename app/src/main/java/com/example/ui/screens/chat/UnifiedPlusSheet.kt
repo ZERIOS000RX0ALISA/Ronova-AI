@@ -47,13 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.ronova.CatalogToolItem
 import com.example.domain.ronova.ToolsCatalogParser
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.ronovaPalette
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,12 +60,13 @@ internal fun UnifiedPlusBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val palette = ronovaPalette
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SmokedCrimsonSlate,
-        contentColor = PaleSilverIvory
+        containerColor = palette.surfaceCard,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -86,7 +81,7 @@ internal fun UnifiedPlusBottomSheet(
                 text = "Media",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = HorizonFlare,
+                color = palette.accentFlare,
                 modifier = Modifier.testTag("plus_media_section_header")
             )
 
@@ -105,13 +100,13 @@ internal fun UnifiedPlusBottomSheet(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(RonovaCrimson.copy(alpha = 0.14f)),
+                        .background(palette.accent.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Image,
                         contentDescription = "Photos and Images",
-                        tint = HorizonFlare,
+                        tint = palette.accentFlare,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -120,12 +115,12 @@ internal fun UnifiedPlusBottomSheet(
                         text = "Photos / Images",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
                         text = "Select one or more images from device",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -149,13 +144,13 @@ internal fun UnifiedPlusBottomSheet(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(RonovaCrimson.copy(alpha = 0.14f)),
+                        .background(palette.accent.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Description,
                         contentDescription = "Documents and Text Files",
-                        tint = HorizonFlare,
+                        tint = palette.accentFlare,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -164,12 +159,12 @@ internal fun UnifiedPlusBottomSheet(
                         text = "Documents / Text Files",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
                         text = "Select one or more files, code snippets, logs",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -189,14 +184,14 @@ internal fun UnifiedPlusBottomSheet(
                     text = "Tools",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = HorizonFlare,
+                    color = palette.accentFlare,
                     modifier = Modifier.testTag("plus_tools_section_header")
                 )
                 if (enabledTools.isNotEmpty()) {
                     Text(
                         text = "${enabledTools.size} active",
                         style = MaterialTheme.typography.labelSmall,
-                        color = HorizonFlare,
+                        color = palette.accentFlare,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -217,11 +212,11 @@ internal fun UnifiedPlusBottomSheet(
                         .heightIn(min = 54.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(
-                            if (isEnabled) RonovaCrimson.copy(alpha = 0.08f) else Color.Transparent
+                            if (isEnabled) palette.accent.copy(alpha = 0.08f) else Color.Transparent
                         )
                         .border(
                             width = if (isEnabled) 1.dp else 0.75.dp,
-                            color = if (isEnabled) RonovaCrimson.copy(alpha = 0.65f) else CrimsonBorderSubtle.copy(alpha = 0.45f),
+                            color = if (isEnabled) palette.accent.copy(alpha = 0.65f) else palette.borderSubtle.copy(alpha = 0.45f),
                             shape = RoundedCornerShape(12.dp)
                         )
                         .clickable { onToggleTool(tool.id) }
@@ -235,14 +230,14 @@ internal fun UnifiedPlusBottomSheet(
                             .size(34.dp)
                             .clip(CircleShape)
                             .background(
-                                if (isEnabled) RonovaCrimson.copy(alpha = 0.18f) else ElevatedCrimsonSlate
+                                if (isEnabled) palette.accent.copy(alpha = 0.18f) else palette.surfaceElevated
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = resolveToolIcon(tool.id),
                             contentDescription = tool.name,
-                            tint = if (isEnabled) HorizonFlare else MutedAsh,
+                            tint = if (isEnabled) palette.accentFlare else palette.textMuted,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -259,7 +254,7 @@ internal fun UnifiedPlusBottomSheet(
                                 text = tool.name,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = PaleSilverIvory,
+                                color = palette.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -269,15 +264,15 @@ internal fun UnifiedPlusBottomSheet(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(RonovaCrimson.copy(alpha = 0.18f))
-                                        .border(0.75.dp, RonovaCrimson.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                        .background(palette.accent.copy(alpha = 0.18f))
+                                        .border(0.75.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
                                         .padding(horizontal = 6.dp, vertical = 1.dp)
                                         .testTag("plus_mcp_server_badge")
                                 ) {
                                     Text(
                                         text = "${tool.activeServerCount} active",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = HorizonFlare,
+                                        color = palette.accentFlare,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -287,7 +282,7 @@ internal fun UnifiedPlusBottomSheet(
                             Text(
                                 text = subtitleText,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MutedAsh,
+                                color = palette.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -299,11 +294,11 @@ internal fun UnifiedPlusBottomSheet(
                         onCheckedChange = { onToggleTool(tool.id) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = RonovaCrimson,
-                            checkedBorderColor = RonovaCrimson,
-                            uncheckedThumbColor = MutedAsh,
-                            uncheckedTrackColor = ElevatedCrimsonSlate,
-                            uncheckedBorderColor = CrimsonBorderSubtle
+                            checkedTrackColor = palette.accent,
+                            checkedBorderColor = palette.accent,
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.surfaceElevated,
+                            uncheckedBorderColor = palette.borderSubtle
                         ),
                         modifier = Modifier.testTag("plus_tool_switch_${tool.id}")
                     )

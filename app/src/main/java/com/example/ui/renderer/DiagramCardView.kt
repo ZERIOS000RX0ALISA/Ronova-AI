@@ -81,15 +81,11 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.DiagramKind
 import com.example.data.model.MessageBlock
 import com.example.localization.LocalAppStrings
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.RonovaPalette
+import com.example.ui.theme.RonovaThemeMode
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.paletteForMode
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -164,23 +160,27 @@ object DiagramHtmlBuilder {
         }.toString()
     }
 
-    fun buildHtml(kind: DiagramKind, rawCode: String): String {
+    fun buildHtml(
+        kind: DiagramKind,
+        rawCode: String,
+        palette: RonovaPalette = paletteForMode(RonovaThemeMode.CRIMSON)
+    ): String {
         return when (kind) {
-            DiagramKind.SVG -> buildSvgHtml(rawCode)
-            DiagramKind.CHART -> buildChartHtml(rawCode)
-            DiagramKind.MERMAID -> buildMermaidHtml(rawCode)
+            DiagramKind.SVG -> buildSvgHtml(rawCode, palette)
+            DiagramKind.CHART -> buildChartHtml(rawCode, palette)
+            DiagramKind.MERMAID -> buildMermaidHtml(rawCode, palette)
         }
     }
 
-    private fun buildSvgHtml(rawSvg: String): String {
+    private fun buildSvgHtml(rawSvg: String, palette: RonovaPalette): String {
         val safeSvg = sanitizeSvg(rawSvg)
         return """
             <!DOCTYPE html>
-            <html>
+            <html dir="ltr">
             <head>
               <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
               <style>
-                html, body { margin:0; padding:8px; background:transparent; color:#F2F2F7; font-family:sans-serif; display:flex; justify-content:center; align-items:center; min-height:180px; box-sizing:border-box; }
+                html, body { margin:0; padding:8px; background:transparent; color:${palette.textHex}; font-family:sans-serif; display:flex; justify-content:center; align-items:center; min-height:180px; box-sizing:border-box; direction:ltr; unicode-bidi:isolate; }
                 svg { max-width:100%; height:auto; display:block; }
               </style>
             </head>
@@ -191,19 +191,19 @@ object DiagramHtmlBuilder {
         """.trimIndent()
     }
 
-    private fun buildChartHtml(rawJson: String): String {
+    private fun buildChartHtml(rawJson: String, palette: RonovaPalette): String {
         val specJson = normalizeChartSpecJson(rawJson)
         return """
             <!DOCTYPE html>
-            <html>
+            <html dir="ltr">
             <head>
               <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=4.0, user-scalable=yes">
               <style>
-                html, body { margin:0; padding:6px; background:transparent; color:#F2F2F7; font-family:sans-serif; }
+                html, body { margin:0; padding:6px; background:transparent; color:${palette.textHex}; font-family:sans-serif; direction:ltr; }
                 #wrap { width:100%; box-sizing:border-box; }
-                #title { font-size:13px; font-weight:700; color:#F2F2F7; text-align:center; margin-bottom:6px; }
+                #title { font-size:13px; font-weight:700; color:${palette.textHex}; text-align:center; margin-bottom:6px; }
                 canvas { width:100%; height:220px; display:block; }
-                #legend { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin-top:6px; font-size:11px; color:#D4D4DC; }
+                #legend { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin-top:6px; font-size:11px; color:${palette.mutedHex}; }
                 .leg-item { display:flex; align-items:center; gap:5px; }
                 .leg-dot { width:9px; height:9px; border-radius:2px; display:inline-block; }
               </style>
@@ -217,7 +217,7 @@ object DiagramHtmlBuilder {
               <script>
                 (function() {
                   const spec = $specJson;
-                  const palette = ['#DC143C','#F97316','#10B981','#38BDF8','#A855F7','#EAB308','#FB7185'];
+                  const palette = ['${palette.accentHex}','${palette.flareHex}','#10B981','#38BDF8','#A855F7','#EAB308','#FB7185'];
                   const titleEl = document.getElementById('title');
                   if (spec.title) titleEl.textContent = spec.title;
                   const canvas = document.getElementById('c');
@@ -385,24 +385,29 @@ object DiagramHtmlBuilder {
         """.trimIndent()
     }
 
-    private fun buildMermaidHtml(rawMermaid: String): String {
+    private fun buildMermaidHtml(rawMermaid: String, palette: RonovaPalette): String {
         val quotedSource = JSONObject.quote(rawMermaid.trim())
         return """
             <!DOCTYPE html>
-            <html>
+            <html dir="ltr">
             <head>
               <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
               <style>
-                html, body { margin:0; padding:8px; background:transparent; color:#F2F2F7; font-family:sans-serif; }
+                html, body { margin:0; padding:8px; background:transparent; color:${palette.textHex}; font-family:sans-serif; direction:ltr; }
                 #out { width:100%; overflow:auto; display:flex; justify-content:center; }
                 svg { max-width:100%; height:auto; }
-                pre { white-space:pre-wrap; font-size:12px; color:#D4D4DC; background:#141418; padding:10px; border-radius:8px; border:1px solid #4A1822; }
+                pre { white-space:pre-wrap; font-size:12px; color:${palette.textHex}; background:${palette.surfaceHex}; padding:10px; border-radius:8px; border:1px solid ${palette.borderHex}; }
               </style>
             </head>
             <body>
               <div id="out"></div>
               <script>
                 (function() {
+                  const ACCENT = '${palette.accentHex}';
+                  const BORDER = '${palette.borderHex}';
+                  const BG = '${palette.backgroundHex}';
+                  const SURF = '${palette.surfaceHex}';
+                  const TEXT = '${palette.textHex}';
                   const src = $quotedSource;
                   const out = document.getElementById('out');
                   const lines = src.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('%%'));
@@ -440,20 +445,20 @@ object DiagramHtmlBuilder {
                     const w = Math.max(300, participants.length * colW + padX * 2);
                     const h = topY + boxH + (msgs.length + 1) * stepY + 24;
                     let svg = '<svg viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" xmlns="http://www.w3.org/2000/svg">';
-                    svg += '<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#DC143C"/></marker></defs>';
+                    svg += '<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="' + ACCENT + '"/></marker></defs>';
                     participants.forEach((p, idx) => {
                       const cx = padX + idx * colW + colW / 2;
-                      svg += '<line x1="' + cx + '" y1="' + (topY + boxH) + '" x2="' + cx + '" y2="' + (h - 14) + '" stroke="#4A1822" stroke-dasharray="4 4" stroke-width="1.4"/>';
-                      svg += '<rect x="' + (cx - 52) + '" y="' + topY + '" width="104" height="' + boxH + '" rx="8" fill="#18181D" stroke="#DC143C" stroke-width="1.4"/>';
-                      svg += '<text x="' + cx + '" y="' + (topY + 21) + '" fill="#F2F2F7" font-size="11.5" font-weight="600" text-anchor="middle">' + esc(p.label.slice(0,15)) + '</text>';
+                      svg += '<line x1="' + cx + '" y1="' + (topY + boxH) + '" x2="' + cx + '" y2="' + (h - 14) + '" stroke="' + BORDER + '" stroke-dasharray="4 4" stroke-width="1.4"/>';
+                      svg += '<rect x="' + (cx - 52) + '" y="' + topY + '" width="104" height="' + boxH + '" rx="8" fill="' + SURF + '" stroke="' + ACCENT + '" stroke-width="1.4"/>';
+                      svg += '<text x="' + cx + '" y="' + (topY + 21) + '" fill="' + TEXT + '" font-size="11.5" font-weight="600" text-anchor="middle">' + esc(p.label.slice(0,15)) + '</text>';
                     });
                     msgs.forEach((m, idx) => {
                       const y = topY + boxH + 34 + idx * stepY;
                       const x1 = padX + pMap[m.from] * colW + colW / 2;
                       const x2 = padX + pMap[m.to] * colW + colW / 2;
                       const dashed = m.arrow.startsWith('--') ? ' stroke-dasharray="5 3"' : '';
-                      svg += '<line x1="' + x1 + '" y1="' + y + '" x2="' + x2 + '" y2="' + y + '" stroke="#DC143C" stroke-width="1.8"' + dashed + ' marker-end="url(#arr)"/>';
-                      svg += '<text x="' + ((x1 + x2) / 2) + '" y="' + (y - 6) + '" fill="#E4E4EB" font-size="10.5" text-anchor="middle">' + esc(m.text.slice(0, 28)) + '</text>';
+                      svg += '<line x1="' + x1 + '" y1="' + y + '" x2="' + x2 + '" y2="' + y + '" stroke="' + ACCENT + '" stroke-width="1.8"' + dashed + ' marker-end="url(#arr)"/>';
+                      svg += '<text x="' + ((x1 + x2) / 2) + '" y="' + (y - 6) + '" fill="' + TEXT + '" font-size="10.5" text-anchor="middle">' + esc(m.text.slice(0, 28)) + '</text>';
                     });
                     svg += '</svg>';
                     out.innerHTML = svg;
@@ -580,7 +585,7 @@ object DiagramHtmlBuilder {
                   });
 
                   let svg = '<svg viewBox="0 0 ' + svgW + ' ' + svgH + '" width="' + svgW + '" height="' + svgH + '" xmlns="http://www.w3.org/2000/svg">';
-                  svg += '<defs><marker id="marr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#DC143C"/></marker></defs>';
+                  svg += '<defs><marker id="marr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="' + ACCENT + '"/></marker></defs>';
 
                   edges.forEach(e => {
                     const a = coords[e.from], b = coords[e.to];
@@ -589,10 +594,10 @@ object DiagramHtmlBuilder {
                     if (isLR) { x1 = a.x + nodeW; x2 = b.x; } else { y1 = a.y + nodeH; y2 = b.y; }
                     if (e.from === e.to) return;
                     const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-                    svg += '<path d="M ' + x1 + ' ' + y1 + ' Q ' + mx + ' ' + my + ' ' + x2 + ' ' + y2 + '" fill="none" stroke="#DC143C" stroke-width="1.6" marker-end="url(#marr)"/>';
+                    svg += '<path d="M ' + x1 + ' ' + y1 + ' Q ' + mx + ' ' + my + ' ' + x2 + ' ' + y2 + '" fill="none" stroke="' + ACCENT + '" stroke-width="1.6" marker-end="url(#marr)"/>';
                     if (e.label) {
-                      svg += '<rect x="' + (mx - 28) + '" y="' + (my - 9) + '" width="56" height="16" rx="4" fill="#0B0B0D"/>';
-                      svg += '<text x="' + mx + '" y="' + (my + 2) + '" fill="#F2F2F7" font-size="9.5" text-anchor="middle">' + esc(e.label.slice(0, 14)) + '</text>';
+                      svg += '<rect x="' + (mx - 28) + '" y="' + (my - 9) + '" width="56" height="16" rx="4" fill="' + BG + '"/>';
+                      svg += '<text x="' + mx + '" y="' + (my + 2) + '" fill="' + TEXT + '" font-size="9.5" text-anchor="middle">' + esc(e.label.slice(0, 14)) + '</text>';
                     }
                   });
 
@@ -600,14 +605,14 @@ object DiagramHtmlBuilder {
                     const n = nodes[id], c = coords[id];
                     if (n.shape === 'diamond') {
                       const pts = c.cx + ',' + c.y + ' ' + (c.x + nodeW) + ',' + c.cy + ' ' + c.cx + ',' + (c.y + nodeH) + ' ' + c.x + ',' + c.cy;
-                      svg += '<polygon points="' + pts + '" fill="#1A1215" stroke="#DC143C" stroke-width="1.5"/>';
+                      svg += '<polygon points="' + pts + '" fill="' + SURF + '" stroke="' + ACCENT + '" stroke-width="1.5"/>';
                     } else if (n.shape === 'circle') {
-                      svg += '<circle cx="' + c.cx + '" cy="' + c.cy + '" r="' + (nodeH * 0.45) + '" fill="#18181D" stroke="#DC143C" stroke-width="1.6"/>';
+                      svg += '<circle cx="' + c.cx + '" cy="' + c.cy + '" r="' + (nodeH * 0.45) + '" fill="' + SURF + '" stroke="' + ACCENT + '" stroke-width="1.6"/>';
                     } else {
                       const rx = (n.shape === 'pill') ? 21 : (n.shape === 'round' ? 12 : 5);
-                      svg += '<rect x="' + c.x + '" y="' + c.y + '" width="' + nodeW + '" height="' + nodeH + '" rx="' + rx + '" fill="#141418" stroke="#DC143C" stroke-width="1.5"/>';
+                      svg += '<rect x="' + c.x + '" y="' + c.y + '" width="' + nodeW + '" height="' + nodeH + '" rx="' + rx + '" fill="' + SURF + '" stroke="' + ACCENT + '" stroke-width="1.5"/>';
                     }
-                    svg += '<text x="' + c.cx + '" y="' + (c.cy + 4) + '" fill="#F2F2F7" font-size="11" font-weight="600" text-anchor="middle">' + esc(n.label.slice(0, 18)) + '</text>';
+                    svg += '<text x="' + c.cx + '" y="' + (c.cy + 4) + '" fill="' + TEXT + '" font-size="11" font-weight="600" text-anchor="middle">' + esc(n.label.slice(0, 18)) + '</text>';
                   });
 
                   svg += '</svg>';
@@ -626,6 +631,7 @@ fun DiagramCardView(
     rawCode: String,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     var isCopied by remember { mutableStateOf(false) }
@@ -639,8 +645,8 @@ fun DiagramCardView(
         }
     }
 
-    val htmlPayload = remember(kind, rawCode) {
-        DiagramHtmlBuilder.buildHtml(kind, rawCode)
+    val htmlPayload = remember(kind, rawCode, palette.mode) {
+        DiagramHtmlBuilder.buildHtml(kind, rawCode, palette)
     }
 
     val badgeIcon = when (kind) {
@@ -656,9 +662,9 @@ fun DiagramCardView(
                 .padding(vertical = 4.dp)
                 .testTag("diagram_card_${kind.name.lowercase()}"),
             shape = RoundedCornerShape(10.dp),
-            colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+            colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
             border = CardDefaults.outlinedCardBorder().copy(
-                brush = SolidColor(RonovaCrimson.copy(alpha = 0.55f)),
+                brush = SolidColor(palette.accent.copy(alpha = 0.55f)),
                 width = 1.dp
             )
         ) {
@@ -666,7 +672,7 @@ fun DiagramCardView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ElevatedCrimsonSlate)
+                        .background(palette.surfaceElevated)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -678,13 +684,13 @@ fun DiagramCardView(
                         Icon(
                             imageVector = badgeIcon,
                             contentDescription = kind.badgeLabel,
-                            tint = RonovaCrimson,
+                            tint = palette.accent,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = kind.badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = RonovaCrimson,
+                            color = palette.accent,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.9.sp
                         )
@@ -707,13 +713,13 @@ fun DiagramCardView(
                             Icon(
                                 imageVector = if (showCode) Icons.Default.Visibility else Icons.Default.Code,
                                 contentDescription = if (showCode) strings.visual else strings.code,
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = if (showCode) strings.visual else strings.code,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = HorizonFlare,
+                                color = palette.accentFlare,
                                 fontSize = 11.sp
                             )
                         }
@@ -725,7 +731,7 @@ fun DiagramCardView(
                             Icon(
                                 imageVector = Icons.Default.Fullscreen,
                                 contentDescription = strings.expand,
-                                tint = PaleSilverIvory,
+                                tint = palette.textPrimary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -740,14 +746,14 @@ fun DiagramCardView(
                             Icon(
                                 imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
                                 contentDescription = strings.copy,
-                                tint = if (isCopied) StatusSuccessEmerald else PaleSilverIvory,
+                                tint = if (isCopied) StatusSuccessEmerald else palette.textPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                     }
                 }
 
-                HorizontalDivider(color = CrimsonBorderSubtle, thickness = 0.5.dp)
+                HorizontalDivider(color = palette.borderSubtle, thickness = 0.5.dp)
 
                 if (showCode) {
                     Box(
@@ -762,7 +768,7 @@ fun DiagramCardView(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.5.sp,
                                 lineHeight = 18.sp,
-                                color = PaleSilverIvory,
+                                color = palette.textPrimary,
                                 style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr)
                             )
                         }
@@ -771,7 +777,7 @@ fun DiagramCardView(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(AbyssObsidian.copy(alpha = 0.65f))
+                            .background(palette.background.copy(alpha = 0.65f))
                             .clickable { showZoomDialog = true }
                             .padding(6.dp)
                     ) {
@@ -793,7 +799,7 @@ fun DiagramCardView(
                         Text(
                             text = strings.tapToZoom,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MutedAsh,
+                            color = palette.textMuted,
                             fontSize = 10.5.sp
                         )
                     }
@@ -867,6 +873,7 @@ private fun DiagramFullscreenZoomDialog(
     html: String,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     val strings = LocalAppStrings.current
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
@@ -882,16 +889,16 @@ private fun DiagramFullscreenZoomDialog(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .background(AbyssObsidian)
+                .background(palette.background)
                 .statusBarsPadding()
                 .navigationBarsPadding(),
-            color = AbyssObsidian
+            color = palette.background
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(SmokedCrimsonSlate)
+                        .background(palette.surfaceCard)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -900,29 +907,29 @@ private fun DiagramFullscreenZoomDialog(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = RonovaCrimson
+                        color = palette.accent
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { scale = (scale - 0.3f).coerceAtLeast(0.6f) }) {
-                            Icon(Icons.Default.ZoomOut, contentDescription = "Zoom out", tint = PaleSilverIvory)
+                            Icon(Icons.Default.ZoomOut, contentDescription = "Zoom out", tint = palette.textPrimary)
                         }
                         IconButton(onClick = {
                             scale = 1f
                             offsetX = 0f
                             offsetY = 0f
                         }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Reset zoom", tint = PaleSilverIvory)
+                            Icon(Icons.Default.Refresh, contentDescription = "Reset zoom", tint = palette.textPrimary)
                         }
                         IconButton(onClick = { scale = (scale + 0.3f).coerceAtMost(4f) }) {
-                            Icon(Icons.Default.ZoomIn, contentDescription = "Zoom in", tint = PaleSilverIvory)
+                            Icon(Icons.Default.ZoomIn, contentDescription = "Zoom in", tint = palette.textPrimary)
                         }
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = strings.close, tint = PaleSilverIvory)
+                            Icon(Icons.Default.Close, contentDescription = strings.close, tint = palette.textPrimary)
                         }
                     }
                 }
 
-                HorizontalDivider(color = CrimsonBorderSubtle, thickness = 0.5.dp)
+                HorizontalDivider(color = palette.borderSubtle, thickness = 0.5.dp)
 
                 Box(
                     modifier = Modifier

@@ -17,12 +17,17 @@ import com.example.domain.collam.CollamProposal
 import com.example.domain.collam.extractCollamProposal
 import com.example.domain.mozart.MozartProposal
 import com.example.domain.mozart.extractMozartProposal
+import com.example.domain.notifications.CompletionTaskKind
+import com.example.domain.notifications.GenerationCompletionNotifier
+import com.example.domain.ronova.AssistantMessageSegment
+import com.example.domain.ronova.AssistantSegmentAccumulator
 import com.example.domain.ronova.MessagePerformanceMetrics
 import com.example.domain.ronova.PerformanceMetricsCalculator
 import com.example.domain.ronova.RonovaServerStore
 import com.example.domain.ronova.RonovaTimelineEntry
 import com.example.domain.ronova.RonovaToolEvent
 import com.example.domain.ronova.RonovaToolState
+import com.example.domain.ronova.SegmentStorageKey
 import com.example.domain.ronova.WebImageResult
 import com.example.domain.safety.SafetyEvent
 import com.example.domain.uitools.ClientUiToolsConfig
@@ -44,6 +49,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+enum class GenerationOutcomeStatus {
+    SUCCESS,
+    ERROR,
+    CANCELLED
+}
+
+data class GenerationTerminalOutcome(
+    val outcomeId: String = UUID.randomUUID().toString(),
+    val conversationId: String,
+    val userMessageId: String,
+    val status: GenerationOutcomeStatus,
+    val reason: String? = null,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 data class RonovaGenerationState(
     val activeConversationId: String? = null,
     val generatingForUserMessageId: String? = null,
@@ -61,13 +81,16 @@ data class RonovaGenerationState(
     val activeToolEvent: RonovaToolEvent? = null,
     val toolEventHistory: List<RonovaToolEvent> = emptyList(),
     val timelineEntries: List<RonovaTimelineEntry> = emptyList(),
+    val streamingSegments: List<AssistantMessageSegment> = emptyList(),
     val lastHeartbeatAtMs: Long? = null,
     val heartbeatCount: Int = 0,
     val streamingCollamProposal: CollamProposal? = null,
     val streamingMozartProposal: MozartProposal? = null,
     val streamingWebImages: List<WebImageResult> = emptyList(),
     val activeSafetyEvent: SafetyEvent? = null,
-    val safetyConversationId: String? = null
+    val safetyConversationId: String? = null,
+    val startedAtMs: Long? = null,
+    val lastTerminalOutcome: GenerationTerminalOutcome? = null
 )
 
 interface GenerationServiceController {
@@ -91,6 +114,10 @@ class RonovaGenerationManager(
     private val _persistedTimelineByMessageId = MutableStateFlow<Map<String, List<RonovaTimelineEntry>>>(emptyMap())
     val persistedTimelineByMessageId: StateFlow<Map<String, List<RonovaTimelineEntry>>> =
         _persistedTimelineByMessageId.asStateFlow()
+
+    private val _persistedSegmentsByMessageId = MutableStateFlow<Map<String, List<AssistantMessageSegment>>>(emptyMap())
+    val persistedSegmentsByMessageId: StateFlow<Map<String, List<AssistantMessageSegment>>> =
+        _persistedSegmentsByMessageId.asStateFlow()
 
     private val _persistedCollamProposalsByMessageId = MutableStateFlow<Map<String, CollamProposal>>(emptyMap())
     val persistedCollamProposalsByMessageId: StateFlow<Map<String, CollamProposal>> =
@@ -155,10 +182,12 @@ class RonovaGenerationManager(
             activeToolEvent = null,
             toolEventHistory = emptyList(),
             timelineEntries = emptyList(),
+            streamingSegments = emptyList(),
             lastHeartbeatAtMs = null,
             heartbeatCount = 0,
             streamingCollamProposal = null,
-            streamingMozartProposal = null
+            streamingMozartProposal = null,
+            startedAtMs = streamStartTime
         )
 
         serviceController?.startForeground(profile.selectedModel)
@@ -177,6 +206,10 @@ class RonovaGenerationManager(
             val contentBuffer = StringBuilder()
             val toolHistoryBuffer = mutableListOf<RonovaToolEvent>()
             val timelineBuffer = mutableListOf<RonovaTimelineEntry>()
+            var segmentsBuffer: List<AssistantMessageSegment> = emptyList()
+            var toolSeqCounter = 0
+            var lastTextWasFromStepNote = false
+            var didEmitNonTextAfterText = false
             val webImagesBuffer = mutableListOf<WebImageResult>()
             var latestCollamProposal: CollamProposal? = null
             var latestMozartProposal: MozartProposal? = null
@@ -188,6 +221,7 @@ class RonovaGenerationManager(
             var streamFailed = false
             var handledSafetyBlock = false
             var answerPersisted = false
+            var completionAlertDispatched = false
             var latestUsageMetrics: StreamUsageMetrics? = null
             var usageRecorded = false
             var firstTokenTimeMs: Long? = null
@@ -321,6 +355,29 @@ class RonovaGenerationManager(
                         }
                     }
 
+                    val finalizedSegments = AssistantSegmentAccumulator.finalizeSegments(
+                        segments = segmentsBuffer,
+                        nowMs = endTimeMs
+                    )
+                    if (finalizedSegments.isNotEmpty()) {
+                        ronovaServerStore?.saveMessageSegments(
+                            messageId = singleAnswerMessageKey,
+                            answerId = createdAnswerId,
+                            segments = finalizedSegments
+                        )
+                        _persistedSegmentsByMessageId.update { existing ->
+                            buildMap {
+                                putAll(existing)
+                                createdAnswerId?.takeIf { it.isNotBlank() }?.let { ansId ->
+                                    put(SegmentStorageKey.answerKey(ansId), finalizedSegments)
+                                }
+                                singleAnswerMessageKey?.let { msgKey ->
+                                    put(msgKey, finalizedSegments)
+                                }
+                            }
+                        }
+                    }
+
                     if (proposalSnapshot != null) {
                         ronovaServerStore?.saveMessageCollamProposal(targetMessageId, proposalSnapshot)
                         _persistedCollamProposalsByMessageId.update { existing ->
@@ -403,11 +460,19 @@ class RonovaGenerationManager(
                                 activeToolEvent = null,
                                 toolEventHistory = emptyList(),
                                 timelineEntries = emptyList(),
+                                streamingSegments = emptyList(),
                                 lastHeartbeatAtMs = null,
                                 heartbeatCount = 0,
                                 streamingCollamProposal = null,
                                 streamingMozartProposal = null,
-                                streamingWebImages = emptyList()
+                                streamingWebImages = emptyList(),
+                                startedAtMs = null,
+                                lastTerminalOutcome = GenerationTerminalOutcome(
+                                    conversationId = conversationId,
+                                    userMessageId = userMessageId,
+                                    status = GenerationOutcomeStatus.ERROR,
+                                    reason = e.localizedMessage ?: "Stream connection error."
+                                )
                             )
                         }
                     }
@@ -516,13 +581,21 @@ class RonovaGenerationManager(
                                     activeToolEvent = null,
                                     toolEventHistory = emptyList(),
                                     timelineEntries = emptyList(),
+                                    streamingSegments = emptyList(),
                                     lastHeartbeatAtMs = null,
                                     heartbeatCount = 0,
                                     streamingCollamProposal = null,
                                     streamingMozartProposal = null,
                                     streamingWebImages = emptyList(),
                                     activeSafetyEvent = safetyEvent,
-                                    safetyConversationId = conversationId
+                                    safetyConversationId = conversationId,
+                                    startedAtMs = null,
+                                    lastTerminalOutcome = GenerationTerminalOutcome(
+                                        conversationId = conversationId,
+                                        userMessageId = userMessageId,
+                                        status = GenerationOutcomeStatus.ERROR,
+                                        reason = safetyEvent.title.ifBlank { "Safety filter triggered" }
+                                    )
                                 )
                             }
                             serviceController?.stopForeground()
@@ -531,20 +604,45 @@ class RonovaGenerationManager(
 
                         val stepNoteChunk = chunk.stepNote
                         if (stepNoteChunk != null) {
+                            val now = System.currentTimeMillis()
                             timelineBuffer.add(RonovaTimelineEntry.StepNote(stepNoteChunk))
+                            val duplicateOfTailText = segmentsBuffer.lastOrNull().let { tail ->
+                                tail is AssistantMessageSegment.Text &&
+                                    tail.content.trim().equals(stepNoteChunk.text.trim(), ignoreCase = false)
+                            }
+                            if (!duplicateOfTailText) {
+                                segmentsBuffer = AssistantSegmentAccumulator.appendText(
+                                    segments = segmentsBuffer,
+                                    delta = stepNoteChunk.text,
+                                    forceNewSegment = true,
+                                    nowMs = now
+                                )
+                                lastTextWasFromStepNote = true
+                                if (contentBuffer.isNotEmpty()) didEmitNonTextAfterText = true
+                            }
                             _state.update {
                                 if (it.generatingForUserMessageId != userMessageId) it
                                 else it.copy(
                                     isWaitingForFirstToken = false,
-                                    timelineEntries = timelineBuffer.toList()
+                                    timelineEntries = timelineBuffer.toList(),
+                                    streamingSegments = segmentsBuffer
                                 )
                             }
                         }
 
                         val toolEvent = chunk.toolEvent
                         if (toolEvent != null) {
+                            val now = System.currentTimeMillis()
                             toolHistoryBuffer.add(toolEvent)
                             timelineBuffer.add(RonovaTimelineEntry.ToolEvent(toolEvent))
+                            segmentsBuffer = AssistantSegmentAccumulator.applyToolEvent(
+                                segments = segmentsBuffer,
+                                event = toolEvent,
+                                fallbackId = "tool_${toolSeqCounter++}",
+                                nowMs = now
+                            )
+                            lastTextWasFromStepNote = false
+                            if (contentBuffer.isNotEmpty()) didEmitNonTextAfterText = true
                             RonovaLogManager.getInstance().log(
                                 level = if (toolEvent.state == RonovaToolState.FROZEN || toolEvent.state == RonovaToolState.FAILED) {
                                     LogLevel.WARN
@@ -563,7 +661,8 @@ class RonovaGenerationManager(
                                     isWaitingForFirstToken = false,
                                     activeToolEvent = toolEvent,
                                     toolEventHistory = toolHistoryBuffer.toList(),
-                                    timelineEntries = timelineBuffer.toList()
+                                    timelineEntries = timelineBuffer.toList(),
+                                    streamingSegments = segmentsBuffer
                                 )
                             }
                         }
@@ -616,16 +715,25 @@ class RonovaGenerationManager(
 
                         val reasoningChunk = chunk.reasoningContent
                         if (acceptReasoningChunks && !reasoningChunk.isNullOrEmpty() && reasoningChunk != "null") {
+                            val now = System.currentTimeMillis()
                             if (reasoningStartTime == null) {
-                                reasoningStartTime = System.currentTimeMillis()
+                                reasoningStartTime = now
                             }
                             reasoningBuffer.append(reasoningChunk)
+                            segmentsBuffer = AssistantSegmentAccumulator.appendThinking(
+                                segments = segmentsBuffer,
+                                delta = reasoningChunk,
+                                nowMs = now
+                            )
+                            lastTextWasFromStepNote = false
+                            if (contentBuffer.isNotEmpty()) didEmitNonTextAfterText = true
                             _state.update {
                                 if (it.generatingForUserMessageId != userMessageId) it
                                 else it.copy(
                                     isWaitingForFirstToken = false,
                                     isReasoningActive = true,
                                     streamingReasoningContent = reasoningBuffer.toString(),
+                                    streamingSegments = segmentsBuffer,
                                     liveStatusMessage = null
                                 )
                             }
@@ -633,10 +741,26 @@ class RonovaGenerationManager(
 
                         val contentChunk = chunk.text
                         if (contentChunk.isNotEmpty() && contentChunk != "null") {
+                            val now = System.currentTimeMillis()
                             if (reasoningStartTime != null && thoughtDurationSeconds == null) {
-                                thoughtDurationSeconds = ((System.currentTimeMillis() - reasoningStartTime) / 1000).toInt().coerceAtLeast(1)
+                                thoughtDurationSeconds = ((now - reasoningStartTime) / 1000).toInt().coerceAtLeast(1)
+                            }
+                            if (didEmitNonTextAfterText &&
+                                contentBuffer.isNotEmpty() &&
+                                !contentBuffer.last().isWhitespace() &&
+                                !contentChunk.first().isWhitespace()
+                            ) {
+                                contentBuffer.append("\n\n")
                             }
                             contentBuffer.append(contentChunk)
+                            segmentsBuffer = AssistantSegmentAccumulator.appendText(
+                                segments = segmentsBuffer,
+                                delta = contentChunk,
+                                forceNewSegment = lastTextWasFromStepNote || didEmitNonTextAfterText,
+                                nowMs = now
+                            )
+                            lastTextWasFromStepNote = false
+                            didEmitNonTextAfterText = false
                             val updatedAnswer = contentBuffer.toString()
                             if (latestCollamProposal == null &&
                                 (updatedAnswer.contains("collam_proposal", ignoreCase = true) ||
@@ -662,6 +786,7 @@ class RonovaGenerationManager(
                                     isReasoningActive = false,
                                     streamingAnswerContent = updatedAnswer,
                                     streamingThoughtDurationSeconds = thoughtDurationSeconds,
+                                    streamingSegments = segmentsBuffer,
                                     liveStatusMessage = null,
                                     streamingCollamProposal = it.streamingCollamProposal ?: latestCollamProposal,
                                     streamingMozartProposal = it.streamingMozartProposal ?: latestMozartProposal
@@ -708,6 +833,14 @@ class RonovaGenerationManager(
                                 component = "RonovaGenerationManager"
                             )
                             val persisted = persistCompletedAnswer()
+                            if (persisted && !completionAlertDispatched && !streamFailed && !handledSafetyBlock) {
+                                completionAlertDispatched = true
+                                GenerationCompletionNotifier.notifyIfEligible(
+                                    context = appContext,
+                                    taskKind = CompletionTaskKind.CHAT_REPLY,
+                                    elapsedMs = streamDuration
+                                )
+                            }
                             val terminalTool = toolHistoryBuffer.lastOrNull()
                             val emptyOutcomeError = if (!persisted && (terminalTool?.state == RonovaToolState.FAILED || terminalTool?.state == RonovaToolState.FROZEN)) {
                                 terminalTool.formatSummaryLine()
@@ -722,6 +855,11 @@ class RonovaGenerationManager(
                                         newStatus = MessageGenerationStatus.FAILED
                                     )
                                 }
+                            }
+                            val finishOutcomeStatus = if (persisted && emptyOutcomeError == null) {
+                                GenerationOutcomeStatus.SUCCESS
+                            } else {
+                                GenerationOutcomeStatus.ERROR
                             }
                             _state.update {
                                 if (it.generatingForUserMessageId != userMessageId) it
@@ -742,11 +880,19 @@ class RonovaGenerationManager(
                                     activeToolEvent = null,
                                     toolEventHistory = emptyList(),
                                     timelineEntries = emptyList(),
+                                    streamingSegments = emptyList(),
                                     lastHeartbeatAtMs = null,
                                     heartbeatCount = 0,
                                     streamingCollamProposal = null,
                                     streamingMozartProposal = null,
-                                    streamingWebImages = emptyList()
+                                    streamingWebImages = emptyList(),
+                                    startedAtMs = null,
+                                    lastTerminalOutcome = GenerationTerminalOutcome(
+                                        conversationId = conversationId,
+                                        userMessageId = userMessageId,
+                                        status = finishOutcomeStatus,
+                                        reason = emptyOutcomeError
+                                    )
                                 )
                             }
                         }
@@ -780,10 +926,19 @@ class RonovaGenerationManager(
                                     state = if (ok) RonovaToolState.SUCCESS else RonovaToolState.FAILED,
                                     backend = "local",
                                     query = component?.wireName ?: tc.argumentsJson.take(40),
-                                    reason = if (!ok) "spec_unavailable" else null
+                                    reason = if (!ok) "spec_unavailable" else null,
+                                    id = tc.id.takeIf { it.isNotBlank() }
                                 )
                                 toolHistoryBuffer.add(toolEvent)
                                 timelineBuffer.add(RonovaTimelineEntry.ToolEvent(toolEvent))
+                                segmentsBuffer = AssistantSegmentAccumulator.applyToolEvent(
+                                    segments = segmentsBuffer,
+                                    event = toolEvent,
+                                    fallbackId = tc.id.ifBlank { "tool_${toolSeqCounter++}" },
+                                    nowMs = System.currentTimeMillis()
+                                )
+                                lastTextWasFromStepNote = false
+                                if (contentBuffer.isNotEmpty()) didEmitNonTextAfterText = true
                                 RonovaLogManager.getInstance().log(
                                     level = if (ok) LogLevel.INFO else LogLevel.WARN,
                                     category = LogCategory.STREAMING,
@@ -798,6 +953,7 @@ class RonovaGenerationManager(
                                         activeToolEvent = toolEvent,
                                         toolEventHistory = toolHistoryBuffer.toList(),
                                         timelineEntries = timelineBuffer.toList(),
+                                        streamingSegments = segmentsBuffer,
                                         liveStatusMessage = if (ok && component != null) {
                                             "Loaded ${component.displayName} spec"
                                         } else {
@@ -835,6 +991,14 @@ class RonovaGenerationManager(
 
                 if (!streamFailed && !handledSafetyBlock && !answerPersisted) {
                     val persisted = persistCompletedAnswer()
+                    if (persisted && !completionAlertDispatched) {
+                        completionAlertDispatched = true
+                        GenerationCompletionNotifier.notifyIfEligible(
+                            context = appContext,
+                            taskKind = CompletionTaskKind.CHAT_REPLY,
+                            elapsedMs = System.currentTimeMillis() - streamStartTime
+                        )
+                    }
                     val terminalTool = toolHistoryBuffer.lastOrNull()
                     val emptyOutcomeError = if (!persisted && (terminalTool?.state == RonovaToolState.FAILED || terminalTool?.state == RonovaToolState.FROZEN)) {
                         terminalTool.formatSummaryLine()
@@ -849,6 +1013,11 @@ class RonovaGenerationManager(
                                 newStatus = MessageGenerationStatus.FAILED
                             )
                         }
+                    }
+                    val fallbackOutcomeStatus = if (persisted && emptyOutcomeError == null) {
+                        GenerationOutcomeStatus.SUCCESS
+                    } else {
+                        GenerationOutcomeStatus.ERROR
                     }
                     _state.update {
                         if (it.generatingForUserMessageId != userMessageId) it
@@ -869,11 +1038,19 @@ class RonovaGenerationManager(
                             activeToolEvent = null,
                             toolEventHistory = emptyList(),
                             timelineEntries = emptyList(),
+                            streamingSegments = emptyList(),
                             lastHeartbeatAtMs = null,
                             heartbeatCount = 0,
                             streamingCollamProposal = null,
                             streamingMozartProposal = null,
-                            streamingWebImages = emptyList()
+                            streamingWebImages = emptyList(),
+                            startedAtMs = null,
+                            lastTerminalOutcome = GenerationTerminalOutcome(
+                                conversationId = conversationId,
+                                userMessageId = userMessageId,
+                                status = fallbackOutcomeStatus,
+                                reason = emptyOutcomeError
+                            )
                         )
                     }
                 }
@@ -913,11 +1090,19 @@ class RonovaGenerationManager(
                         activeToolEvent = null,
                         toolEventHistory = emptyList(),
                         timelineEntries = emptyList(),
+                        streamingSegments = emptyList(),
                         lastHeartbeatAtMs = null,
                         heartbeatCount = 0,
                         streamingCollamProposal = null,
                         streamingMozartProposal = null,
-                        streamingWebImages = emptyList()
+                        streamingWebImages = emptyList(),
+                        startedAtMs = null,
+                        lastTerminalOutcome = GenerationTerminalOutcome(
+                            conversationId = conversationId,
+                            userMessageId = userMessageId,
+                            status = GenerationOutcomeStatus.CANCELLED,
+                            reason = "Cancelled"
+                        )
                     )
                 }
             } catch (e: Exception) {
@@ -957,11 +1142,19 @@ class RonovaGenerationManager(
                         activeToolEvent = null,
                         toolEventHistory = emptyList(),
                         timelineEntries = emptyList(),
+                        streamingSegments = emptyList(),
                         lastHeartbeatAtMs = null,
                         heartbeatCount = 0,
                         streamingCollamProposal = null,
                         streamingMozartProposal = null,
-                        streamingWebImages = emptyList()
+                        streamingWebImages = emptyList(),
+                        startedAtMs = null,
+                        lastTerminalOutcome = GenerationTerminalOutcome(
+                            conversationId = conversationId,
+                            userMessageId = userMessageId,
+                            status = GenerationOutcomeStatus.ERROR,
+                            reason = e.localizedMessage ?: "Failed to generate response."
+                        )
                     )
                 }
             } finally {
@@ -1019,11 +1212,23 @@ class RonovaGenerationManager(
                 activeToolEvent = null,
                 toolEventHistory = emptyList(),
                 timelineEntries = emptyList(),
+                streamingSegments = emptyList(),
                 lastHeartbeatAtMs = null,
                 heartbeatCount = 0,
                 streamingCollamProposal = null,
                 streamingMozartProposal = null,
-                streamingWebImages = emptyList()
+                streamingWebImages = emptyList(),
+                startedAtMs = null,
+                lastTerminalOutcome = if (markCancelledInDb && convId != null && targetUserId != null) {
+                    GenerationTerminalOutcome(
+                        conversationId = convId,
+                        userMessageId = targetUserId,
+                        status = GenerationOutcomeStatus.CANCELLED,
+                        reason = "Cancelled by user"
+                    )
+                } else {
+                    it.lastTerminalOutcome
+                }
             )
         }
     }

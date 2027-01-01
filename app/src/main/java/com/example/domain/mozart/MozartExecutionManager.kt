@@ -1,8 +1,11 @@
 package com.example.domain.mozart
 
+import android.content.Context
 import com.example.diagnostics.LogCategory
 import com.example.diagnostics.LogLevel
 import com.example.diagnostics.RonovaLogManager
+import com.example.domain.notifications.CompletionTaskKind
+import com.example.domain.notifications.GenerationCompletionNotifier
 import com.example.domain.ronova.RonovaServerStore
 import com.example.domain.safety.SAFETY_DEFAULT_SANITIZED_NOTICE
 import com.example.domain.safety.SafetyEvent
@@ -32,7 +35,8 @@ data class MozartLibraryState(
 
 class MozartExecutionManager(
     private val mozartClient: MozartClient = MozartClient(),
-    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val appContext: Context? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
@@ -92,6 +96,7 @@ class MozartExecutionManager(
         runningJobs.remove(anchorMessageId)?.cancel()
 
         val localJobId = UUID.randomUUID().toString()
+        val jobStartMs = System.currentTimeMillis()
         _activeJobsByMessageId.update { current ->
             current + (
                 anchorMessageId to MozartJobState(
@@ -101,6 +106,7 @@ class MozartExecutionManager(
                     anchorMessageId = anchorMessageId,
                     isRunning = true,
                     isCancelled = false,
+                    startedAtMs = jobStartMs,
                     errorMessage = null,
                     safetyEvent = null,
                     sanitizedNotice = null,
@@ -550,8 +556,10 @@ class MozartExecutionManager(
         _libraryState.update { current ->
             current.copy(tracks = mergeTracks(listOf(track), current.tracks, emptyList()))
         }
+        var startedAtMs: Long? = null
         _activeJobsByMessageId.update { current ->
             val prev = current[anchorMessageId]
+            startedAtMs = prev?.startedAtMs
             current + (
                 anchorMessageId to (prev ?: MozartJobState(UUID.randomUUID().toString(), anchorMessageId = anchorMessageId)).copy(
                     isRunning = false,
@@ -560,6 +568,13 @@ class MozartExecutionManager(
                     track = track,
                     progress = MozartProgress(stage = "Ready", percent = 100, jobId = track.jobId ?: prev?.serverJobId)
                 )
+            )
+        }
+        startedAtMs?.let { start ->
+            GenerationCompletionNotifier.notifyIfEligible(
+                context = appContext,
+                taskKind = CompletionTaskKind.MUSIC_GENERATION,
+                elapsedMs = System.currentTimeMillis() - start
             )
         }
     }

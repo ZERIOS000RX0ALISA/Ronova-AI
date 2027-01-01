@@ -612,6 +612,7 @@ class RonovaServerClient(
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
+            .addInterceptor(RonovaAuthInterceptor(alwaysTreatAsRonovaServer = true))
             .build()
 
         private val healthProbeClient: OkHttpClient = defaultClient.newBuilder()
@@ -688,6 +689,37 @@ class RonovaServerClient(
                 cleaned = cleaned.dropLast(3).trimEnd('/')
             }
             return cleaned
+        }
+
+        fun extractServerOrigin(rawUrl: String): String {
+            val normalized = normalizeServerBaseUrl(rawUrl)
+            if (normalized.isBlank()) return ""
+            val httpUrl = normalized.toHttpUrlOrNull() ?: return normalized
+            val scheme = httpUrl.scheme.lowercase()
+            val host = httpUrl.host.lowercase()
+            val isDefaultPort = (scheme == "http" && httpUrl.port == 80) ||
+                (scheme == "https" && httpUrl.port == 443)
+            val portSuffix = if (isDefaultPort) "" else ":${httpUrl.port}"
+            return "$scheme://$host$portSuffix"
+        }
+
+        fun classifyServerUrlSlot(rawUrl: String): ServerUrlSlot {
+            val normalized = normalizeServerBaseUrl(rawUrl)
+            if (normalized.isBlank()) return ServerUrlSlot.LOCAL
+            val httpUrl = normalized.toHttpUrlOrNull()
+            val host = httpUrl?.host?.lowercase().orEmpty()
+            val isPrivateOrTailscale = host == "localhost" ||
+                host == "127.0.0.1" ||
+                host == "10.0.2.2" ||
+                host.startsWith("192.168.") ||
+                host.startsWith("10.") ||
+                host.startsWith("100.") ||
+                host.endsWith(".local")
+            return if (normalized.startsWith("https://", ignoreCase = true) && !isPrivateOrTailscale) {
+                ServerUrlSlot.REMOTE
+            } else {
+                ServerUrlSlot.LOCAL
+            }
         }
 
         fun buildOpenAiBaseUrl(serverBaseUrl: String): String {

@@ -55,17 +55,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.mozart.MozartProposal
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.RonovaCrimsonMuted
 import com.example.ui.theme.RonovaMonospaceStyle
+import com.example.ui.theme.ronovaPalette
 import java.util.Locale
 
-private val MozartSurfaceTone = Color(0xFF151216)
 private val MozartHairline = Color.White.copy(alpha = 0.08f)
 private val MozartTonalFill = Color.White.copy(alpha = 0.05f)
 
@@ -81,11 +74,12 @@ fun MozartApprovalCard(
 ) {
     var isPromptExpanded by remember(proposal.proposalId) { mutableStateOf(false) }
     var inlineTweakText by remember(proposal.proposalId) { mutableStateOf("") }
+    val palette = ronovaPalette
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MozartSurfaceTone,
-        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+        color = palette.surfaceCard,
+        border = BorderStroke(1.dp, palette.borderSubtle),
         modifier = modifier
             .fillMaxWidth()
             .animateContentSize()
@@ -111,14 +105,14 @@ fun MozartApprovalCard(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(RonovaCrimson.copy(alpha = 0.18f))
+                            .background(palette.accent.copy(alpha = 0.18f))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                             .testTag("mozart_music_badge")
                     ) {
                         Text(
                             text = "MUSIC",
                             style = RonovaMonospaceStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                            color = HorizonFlare
+                            color = palette.accentFlare
                         )
                     }
 
@@ -135,14 +129,14 @@ fun MozartApprovalCard(
                         Icon(
                             imageVector = Icons.Default.MusicNote,
                             contentDescription = null,
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = proposal.displayModelName(),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -162,13 +156,13 @@ fun MozartApprovalCard(
                     Text(
                         text = if (isPromptExpanded) "Hide" else "Prompt",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         fontWeight = FontWeight.SemiBold
                     )
                     Icon(
                         imageVector = if (isPromptExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (isPromptExpanded) "Collapse music prompt" else "Expand music prompt",
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -191,13 +185,13 @@ fun MozartApprovalCard(
                     Icon(
                         imageVector = Icons.Default.GraphicEq,
                         contentDescription = null,
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
                         text = proposal.metadataSummaryChip(),
                         style = MaterialTheme.typography.labelSmall,
-                        color = PaleSilverIvory.copy(alpha = 0.88f),
+                        color = palette.textPrimary.copy(alpha = 0.88f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -218,7 +212,7 @@ fun MozartApprovalCard(
                 Text(
                     text = proposal.prompt.ifBlank { "(No music prompt specified)" },
                     style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                    color = PaleSilverIvory.copy(alpha = 0.92f),
+                    color = palette.textPrimary.copy(alpha = 0.92f),
                     maxLines = if (isPromptExpanded) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -230,13 +224,13 @@ fun MozartApprovalCard(
                             Text(
                                 text = "Style Tags",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MutedAsh,
+                                color = palette.textMuted,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = proposal.tags,
                                 style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                         if (proposal.lyrics.isNotBlank()) {
@@ -244,13 +238,13 @@ fun MozartApprovalCard(
                             Text(
                                 text = "Lyrics",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MutedAsh,
+                                color = palette.textMuted,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = proposal.lyrics,
                                 style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                         val techParts = buildList {
@@ -264,7 +258,7 @@ fun MozartApprovalCard(
                             Text(
                                 text = techParts.joinToString(" • "),
                                 style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                     }
@@ -276,10 +270,10 @@ fun MozartApprovalCard(
                 onClick = { onExecute(proposal) },
                 enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = RonovaCrimson,
+                    containerColor = palette.accent,
                     contentColor = Color.White,
-                    disabledContainerColor = RonovaCrimsonMuted.copy(alpha = 0.45f),
-                    disabledContentColor = MutedAsh
+                    disabledContainerColor = palette.accentMuted.copy(alpha = 0.45f),
+                    disabledContentColor = palette.textMuted
                 ),
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -351,7 +345,7 @@ fun MozartApprovalCard(
                         Text(
                             text = "Quick tweak to proposal...",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh,
+                            color = palette.textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -360,7 +354,7 @@ fun MozartApprovalCard(
                     enabled = !isChatGenerating,
                     shape = RoundedCornerShape(14.dp),
                     textStyle = MaterialTheme.typography.bodySmall.copy(
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         textDirection = TextDirection.Content
                     ),
                     colors = TextFieldDefaults.colors(
@@ -370,9 +364,9 @@ fun MozartApprovalCard(
                         focusedContainerColor = MozartTonalFill,
                         unfocusedContainerColor = MozartTonalFill,
                         disabledContainerColor = MozartTonalFill.copy(alpha = 0.5f),
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory,
-                        cursorColor = HorizonFlare
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        cursorColor = palette.accentFlare
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -390,10 +384,10 @@ fun MozartApprovalCard(
                     },
                     enabled = inlineTweakText.isNotBlank() && !isChatGenerating,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = RonovaCrimson,
-                        disabledContainerColor = ElevatedCrimsonSlate,
+                        containerColor = palette.accent,
+                        disabledContainerColor = palette.surfaceElevated,
                         contentColor = Color.White,
-                        disabledContentColor = MutedAsh
+                        disabledContentColor = palette.textMuted
                     ),
                     modifier = Modifier
                         .size(48.dp)
@@ -417,6 +411,7 @@ private fun MozartQuickChip(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val palette = ronovaPalette
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
@@ -431,7 +426,7 @@ private fun MozartQuickChip(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            color = if (!enabled) MutedAsh.copy(alpha = 0.45f) else PaleSilverIvory,
+            color = if (!enabled) palette.textMuted.copy(alpha = 0.45f) else palette.textPrimary,
             maxLines = 1
         )
     }

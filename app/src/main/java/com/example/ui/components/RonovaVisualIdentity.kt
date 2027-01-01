@@ -20,27 +20,22 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.RonovaCrimsonMuted
+import com.example.ui.theme.RonovaPalette
+import com.example.ui.theme.ronovaPalette
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Sharp geometric crimson-and-silver crest inspired by Ronova's winged crimson eye.
- * Pure Compose [Canvas] drawing with zero bitmap overhead.
- *
- * @param animated Enables a subtle, slow breathing pulse on the inner horizon-flare aura.
+ * Sharp geometric crest inspired by Ronova's winged eye, dynamically tinted by [ronovaPalette].
+ * Respects [RonovaPalette.glowAlpha] (zero glow in Pure Monochrome mode).
  */
 @Composable
 fun RonovaEmblem(
     modifier: Modifier = Modifier,
     animated: Boolean = false
 ) {
+    val palette = ronovaPalette
     val pulse = if (animated) {
         val infiniteTransition = rememberInfiniteTransition(label = "ronova_emblem_pulse")
         val value by infiniteTransition.animateFloat(
@@ -65,28 +60,30 @@ fun RonovaEmblem(
         val cx = size.width / 2f
         val cy = size.height / 2f
 
-        val flareAlpha = 0.22f + pulse * 0.20f
+        val flareAlpha = (0.22f + pulse * 0.20f) * palette.glowAlpha
         val auraRadius = r * (0.90f + pulse * 0.12f)
 
-        // 1. Subtle radial crimson aura behind the crest
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    HorizonFlare.copy(alpha = flareAlpha),
-                    RonovaCrimson.copy(alpha = flareAlpha * 0.55f),
-                    RonovaCrimsonMuted.copy(alpha = flareAlpha * 0.22f),
-                    Color.Transparent
+        // 1. Subtle radial aura behind the crest (omitted when glowAlpha == 0f)
+        if (flareAlpha > 0f) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.accentFlare.copy(alpha = flareAlpha),
+                        palette.accent.copy(alpha = flareAlpha * 0.55f),
+                        palette.accentMuted.copy(alpha = flareAlpha * 0.22f),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = auraRadius
                 ),
-                center = Offset(cx, cy),
-                radius = auraRadius
-            ),
-            radius = auraRadius,
-            center = Offset(cx, cy)
-        )
+                radius = auraRadius,
+                center = Offset(cx, cy)
+            )
+        }
 
-        // 2. Subtle silver crest halo ring behind wings
+        // 2. Subtle crest halo ring behind wings
         drawCircle(
-            color = CrimsonBorderSubtle.copy(alpha = 0.85f),
+            color = palette.borderSubtle.copy(alpha = 0.85f),
             radius = r * 0.56f,
             center = Offset(cx, cy),
             style = Stroke(width = (r * 0.025f).coerceAtLeast(1f))
@@ -103,7 +100,7 @@ fun RonovaEmblem(
         drawPath(
             path = topCrown,
             brush = Brush.verticalGradient(
-                colors = listOf(PaleSilverIvory, RonovaCrimson),
+                colors = listOf(palette.textPrimary, palette.accent),
                 startY = cy - r * 0.78f,
                 endY = cy - r * 0.36f
             )
@@ -119,16 +116,16 @@ fun RonovaEmblem(
         drawPath(
             path = lowerPendant,
             brush = Brush.verticalGradient(
-                colors = listOf(HorizonFlare, RonovaCrimsonMuted),
+                colors = listOf(palette.accentFlare, palette.accentMuted),
                 startY = cy + r * 0.32f,
                 endY = cy + r * 0.76f
             )
         )
 
-        // 4. Twin symmetrical sharp crimson & silver wings
-        drawWingPair(cx = cx, cy = cy, r = r, flareAlpha = flareAlpha)
+        // 4. Twin symmetrical sharp wings
+        drawWingPair(cx = cx, cy = cy, r = r, flareAlpha = flareAlpha, palette = palette)
 
-        // 5. Central crimson-and-silver eye crest
+        // 5. Central eye crest
         val eyeHalfW = r * 0.33f
         val eyeHalfH = r * 0.18f
         val eyePath = Path().apply {
@@ -137,24 +134,24 @@ fun RonovaEmblem(
             quadraticTo(cx, cy + eyeHalfH * 1.45f, cx - eyeHalfW, cy)
             close()
         }
-        drawPath(path = eyePath, color = AbyssObsidian)
+        drawPath(path = eyePath, color = palette.background)
         drawPath(
             path = eyePath,
-            color = PaleSilverIvory.copy(alpha = 0.88f),
+            color = palette.textPrimary.copy(alpha = 0.88f),
             style = Stroke(
                 width = (r * 0.036f).coerceAtLeast(1.2f),
                 join = StrokeJoin.Round
             )
         )
 
-        // Crimson iris glow
+        // Iris fill
         val irisRadius = r * 0.135f
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    HorizonFlare,
-                    RonovaCrimson,
-                    RonovaCrimsonMuted
+                    palette.accentFlare,
+                    palette.accent,
+                    palette.accentMuted
                 ),
                 center = Offset(cx, cy),
                 radius = irisRadius
@@ -171,11 +168,11 @@ fun RonovaEmblem(
             lineTo(cx - irisRadius * 0.24f, cy)
             close()
         }
-        drawPath(path = slitPath, color = AbyssObsidian)
+        drawPath(path = slitPath, color = palette.background)
 
-        // Specular highlight & inner flare core
+        // Specular highlight
         drawCircle(
-            color = PaleSilverIvory.copy(alpha = 0.90f),
+            color = palette.textPrimary.copy(alpha = 0.90f),
             radius = (irisRadius * 0.18f).coerceAtLeast(1.2f),
             center = Offset(cx - irisRadius * 0.22f, cy - irisRadius * 0.22f)
         )
@@ -186,7 +183,8 @@ private fun DrawScope.drawWingPair(
     cx: Float,
     cy: Float,
     r: Float,
-    flareAlpha: Float
+    flareAlpha: Float,
+    palette: RonovaPalette
 ) {
     val edgeStroke = Stroke(
         width = (r * 0.022f).coerceAtLeast(0.8f),
@@ -195,7 +193,6 @@ private fun DrawScope.drawWingPair(
     )
 
     for (side in listOf(-1f, 1f)) {
-        // Upper primary wing blade
         val upperWing = Path().apply {
             moveTo(cx + side * r * 0.22f, cy - r * 0.06f)
             lineTo(cx + side * r * 0.88f, cy - r * 0.44f)
@@ -206,18 +203,21 @@ private fun DrawScope.drawWingPair(
         drawPath(
             path = upperWing,
             brush = Brush.linearGradient(
-                colors = listOf(RonovaCrimsonMuted, RonovaCrimson, HorizonFlare.copy(alpha = 0.85f + flareAlpha * 0.3f)),
+                colors = listOf(
+                    palette.accentMuted,
+                    palette.accent,
+                    palette.accentFlare.copy(alpha = (0.85f + flareAlpha * 0.3f).coerceAtMost(1f))
+                ),
                 start = Offset(cx + side * r * 0.22f, cy),
                 end = Offset(cx + side * r * 0.88f, cy - r * 0.44f)
             )
         )
         drawPath(
             path = upperWing,
-            color = PaleSilverIvory.copy(alpha = 0.65f),
+            color = palette.textPrimary.copy(alpha = 0.65f),
             style = edgeStroke
         )
 
-        // Middle swept feather blade
         val midWing = Path().apply {
             moveTo(cx + side * r * 0.24f, cy + r * 0.02f)
             lineTo(cx + side * r * 0.82f, cy - r * 0.04f)
@@ -228,18 +228,17 @@ private fun DrawScope.drawWingPair(
         drawPath(
             path = midWing,
             brush = Brush.linearGradient(
-                colors = listOf(RonovaCrimson, RonovaCrimsonMuted),
+                colors = listOf(palette.accent, palette.accentMuted),
                 start = Offset(cx + side * r * 0.24f, cy),
                 end = Offset(cx + side * r * 0.82f, cy)
             )
         )
         drawPath(
             path = midWing,
-            color = PaleSilverIvory.copy(alpha = 0.48f),
+            color = palette.textPrimary.copy(alpha = 0.48f),
             style = edgeStroke
         )
 
-        // Lower silver-tipped secondary winglet
         val lowerWing = Path().apply {
             moveTo(cx + side * r * 0.18f, cy + r * 0.14f)
             lineTo(cx + side * r * 0.62f, cy + r * 0.28f)
@@ -249,43 +248,42 @@ private fun DrawScope.drawWingPair(
         }
         drawPath(
             path = lowerWing,
-            color = RonovaCrimsonMuted.copy(alpha = 0.92f)
+            color = palette.accentMuted.copy(alpha = 0.92f)
         )
         drawPath(
             path = lowerWing,
-            color = PaleSilverIvory.copy(alpha = 0.45f),
+            color = palette.textPrimary.copy(alpha = 0.45f),
             style = edgeStroke
         )
     }
 }
 
 /**
- * Atmospheric celestial crimson-eye backdrop rendered with pure Compose [Canvas].
- * Designed for empty chat / hero surfaces: keeps contrast restrained so foreground
- * typography, cards, and interactive controls remain completely legible.
+ * Atmospheric celestial backdrop rendered with pure Compose [Canvas].
  */
 @Composable
 fun RonovaCrimsonEyeBackdrop(
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
-        // Solid abyssal base
-        drawRect(color = AbyssObsidian)
+        drawRect(color = palette.background)
+
+        if (!palette.glowEnabled) return@Canvas
 
         val eyeCenter = Offset(w * 0.5f, h * 0.25f)
         val auraRadius = maxOf(w, h) * 0.62f
 
-        // 1. Wide atmospheric crimson mist fading cleanly into AbyssObsidian
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    HorizonFlare.copy(alpha = 0.14f),
-                    RonovaCrimson.copy(alpha = 0.08f),
-                    RonovaCrimsonMuted.copy(alpha = 0.04f),
+                    palette.accentFlare.copy(alpha = 0.14f * palette.glowAlpha),
+                    palette.accent.copy(alpha = 0.08f * palette.glowAlpha),
+                    palette.accentMuted.copy(alpha = 0.04f * palette.glowAlpha),
                     Color.Transparent
                 ),
                 center = eyeCenter,
@@ -295,19 +293,17 @@ fun RonovaCrimsonEyeBackdrop(
             center = eyeCenter
         )
 
-        // 2. Subtle celestial concentric orbital geometry around the upper sky eye
         val ringStroke = Stroke(width = 1.dp.toPx())
         val baseRingRadius = w * 0.26f
         for (multiplier in listOf(0.85f, 1.18f, 1.55f)) {
             drawCircle(
-                color = RonovaCrimson.copy(alpha = 0.08f),
+                color = palette.accent.copy(alpha = 0.08f),
                 radius = baseRingRadius * multiplier,
                 center = eyeCenter,
                 style = ringStroke
             )
         }
 
-        // Delicate radial celestial rays
         val rayCount = 12
         for (i in 0 until rayCount) {
             val angle = (i.toFloat() / rayCount) * (2f * PI.toFloat())
@@ -316,7 +312,7 @@ fun RonovaCrimsonEyeBackdrop(
             drawLine(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        HorizonFlare.copy(alpha = 0.09f),
+                        palette.accentFlare.copy(alpha = 0.09f),
                         Color.Transparent
                     ),
                     start = Offset(
@@ -340,7 +336,6 @@ fun RonovaCrimsonEyeBackdrop(
             )
         }
 
-        // 3. Central stylized celestial crimson eye silhouette (low-contrast atmospheric layer)
         val eyeWidth = w * 0.58f
         val eyeHeight = w * 0.14f
         drawCelestialEyeMotif(
@@ -348,10 +343,10 @@ fun RonovaCrimsonEyeBackdrop(
             halfWidth = eyeWidth * 0.5f,
             halfHeight = eyeHeight * 0.5f,
             contourAlpha = 0.22f,
-            irisAlpha = 0.26f
+            irisAlpha = 0.26f,
+            palette = palette
         )
 
-        // 4. Smaller flanking side-eye motifs along the upper brow arc
         val flankingOffsets = listOf(
             Offset(-w * 0.25f, -w * 0.025f) to 0.28f,
             Offset(w * 0.25f, -w * 0.025f) to 0.28f,
@@ -364,7 +359,8 @@ fun RonovaCrimsonEyeBackdrop(
                 halfWidth = (eyeWidth * 0.5f) * scale,
                 halfHeight = (eyeHeight * 0.5f) * scale * 1.15f,
                 contourAlpha = 0.15f,
-                irisAlpha = 0.18f
+                irisAlpha = 0.18f,
+                palette = palette
             )
         }
     }
@@ -375,7 +371,8 @@ private fun DrawScope.drawCelestialEyeMotif(
     halfWidth: Float,
     halfHeight: Float,
     contourAlpha: Float,
-    irisAlpha: Float
+    irisAlpha: Float,
+    palette: RonovaPalette
 ) {
     val outerContour = Path().apply {
         moveTo(center.x - halfWidth * 1.25f, center.y - halfHeight * 0.15f)
@@ -385,11 +382,11 @@ private fun DrawScope.drawCelestialEyeMotif(
     }
     drawPath(
         path = outerContour,
-        color = RonovaCrimsonMuted.copy(alpha = contourAlpha * 0.45f)
+        color = palette.accentMuted.copy(alpha = contourAlpha * 0.45f)
     )
     drawPath(
         path = outerContour,
-        color = RonovaCrimson.copy(alpha = contourAlpha),
+        color = palette.accent.copy(alpha = contourAlpha),
         style = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Round)
     )
 
@@ -397,8 +394,8 @@ private fun DrawScope.drawCelestialEyeMotif(
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                HorizonFlare.copy(alpha = irisAlpha),
-                RonovaCrimson.copy(alpha = irisAlpha * 0.65f),
+                palette.accentFlare.copy(alpha = irisAlpha),
+                palette.accent.copy(alpha = irisAlpha * 0.65f),
                 Color.Transparent
             ),
             center = center,
@@ -408,7 +405,6 @@ private fun DrawScope.drawCelestialEyeMotif(
         center = center
     )
 
-    // Subtle slit pupil core
     val pupilPath = Path().apply {
         moveTo(center.x, center.y - irisR * 0.7f)
         lineTo(center.x + irisR * 0.20f, center.y)
@@ -416,17 +412,18 @@ private fun DrawScope.drawCelestialEyeMotif(
         lineTo(center.x - irisR * 0.20f, center.y)
         close()
     }
-    drawPath(path = pupilPath, color = AbyssObsidian.copy(alpha = 0.75f))
+    drawPath(path = pupilPath, color = palette.background.copy(alpha = 0.75f))
 }
 
 /**
- * Razor-thin horizontal glowing crimson horizon slash with a centered 4-point diamond flare.
- * Pure Compose [Canvas] component ready for hero headers and section dividers.
+ * Razor-thin horizontal horizon slash with centered 4-point diamond flare.
+ * Respects [RonovaPalette.glowEnabled] so Pure Monochrome renders a clean silver hairline without glow.
  */
 @Composable
 fun RonovaHorizonDivider(
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     Canvas(
         modifier = modifier.defaultMinSize(minWidth = 80.dp, minHeight = 14.dp)
     ) {
@@ -438,24 +435,24 @@ fun RonovaHorizonDivider(
 
         val horizonBrush = Brush.horizontalGradient(
             0.0f to Color.Transparent,
-            0.22f to RonovaCrimsonMuted.copy(alpha = 0.45f),
-            0.42f to RonovaCrimson.copy(alpha = 0.85f),
-            0.50f to HorizonFlare,
-            0.58f to RonovaCrimson.copy(alpha = 0.85f),
-            0.78f to RonovaCrimsonMuted.copy(alpha = 0.45f),
+            0.22f to palette.accentMuted.copy(alpha = 0.45f),
+            0.42f to palette.accent.copy(alpha = 0.85f),
+            0.50f to palette.accentFlare,
+            0.58f to palette.accent.copy(alpha = 0.85f),
+            0.78f to palette.accentMuted.copy(alpha = 0.45f),
             1.0f to Color.Transparent
         )
 
-        // Soft bloom band around the horizon line
-        drawLine(
-            brush = horizonBrush,
-            start = Offset(0f, cy),
-            end = Offset(w, cy),
-            strokeWidth = 3.5.dp.toPx(),
-            alpha = 0.28f
-        )
+        if (palette.glowEnabled) {
+            drawLine(
+                brush = horizonBrush,
+                start = Offset(0f, cy),
+                end = Offset(w, cy),
+                strokeWidth = 3.5.dp.toPx(),
+                alpha = 0.28f * palette.glowAlpha
+            )
+        }
 
-        // Razor-thin 1.dp crimson horizon beam
         drawLine(
             brush = horizonBrush,
             start = Offset(0f, cy),
@@ -463,23 +460,23 @@ fun RonovaHorizonDivider(
             strokeWidth = 1.dp.toPx()
         )
 
-        // Centered flare halo
-        val flareHaloRadius = (h * 0.55f).coerceAtLeast(6.dp.toPx())
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    HorizonFlare.copy(alpha = 0.65f),
-                    RonovaCrimson.copy(alpha = 0.25f),
-                    Color.Transparent
+        if (palette.glowEnabled) {
+            val flareHaloRadius = (h * 0.55f).coerceAtLeast(6.dp.toPx())
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.accentFlare.copy(alpha = 0.65f * palette.glowAlpha),
+                        palette.accent.copy(alpha = 0.25f * palette.glowAlpha),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = flareHaloRadius
                 ),
-                center = Offset(cx, cy),
-                radius = flareHaloRadius
-            ),
-            radius = flareHaloRadius,
-            center = Offset(cx, cy)
-        )
+                radius = flareHaloRadius,
+                center = Offset(cx, cy)
+            )
+        }
 
-        // Crisp 4-point centered diamond star flare
         val starW = (h * 0.42f).coerceIn(5.dp.toPx(), 10.dp.toPx())
         val starH = (h * 0.42f).coerceIn(5.dp.toPx(), 10.dp.toPx())
         val starInner = starW * 0.22f
@@ -494,6 +491,6 @@ fun RonovaHorizonDivider(
             lineTo(cx - starInner, cy - starInner)
             close()
         }
-        drawPath(path = starPath, color = PaleSilverIvory)
+        drawPath(path = starPath, color = palette.textPrimary)
     }
 }

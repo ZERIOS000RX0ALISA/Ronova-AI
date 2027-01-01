@@ -75,12 +75,10 @@ import com.example.diagnostics.LogCategory
 import com.example.diagnostics.LogLevel
 import com.example.diagnostics.RonovaLogManager
 import com.example.ui.components.RonovaLoadingIndicator
+import androidx.compose.ui.graphics.Brush
 import com.example.ui.theme.CategoryAstra
 import com.example.ui.theme.CategoryFlash
-import com.example.ui.theme.CategorySystem
-import com.example.ui.theme.RonovaBrandGradient
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.RonovaPurple
+import com.example.ui.theme.ronovaPalette
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -95,6 +93,7 @@ fun HomeScreen(
     onOpenConversation: (String) -> Unit,
     onOpenSettings: () -> Unit = {}
 ) {
+    val palette = ronovaPalette
     val state by viewModel.uiState.collectAsState()
 
     Scaffold(
@@ -110,7 +109,11 @@ fun HomeScreen(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(RonovaBrandGradient),
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(palette.accentMuted, palette.accent, palette.accentFlare)
+                                    )
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -142,7 +145,7 @@ fun HomeScreen(
                             .padding(end = 4.dp)
                             .testTag("add_model_button"),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = RonovaPurple,
+                            containerColor = palette.accent,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(20.dp),
@@ -186,7 +189,7 @@ fun HomeScreen(
                             onOpenConversation(newConv.id)
                         }
                     },
-                    containerColor = RonovaCrimson,
+                    containerColor = palette.accent,
                     contentColor = Color.White,
                     modifier = Modifier.testTag("new_chat_fab")
                 ) {
@@ -213,11 +216,11 @@ fun HomeScreen(
             TabRow(
                 selectedTabIndex = state.selectedTab,
                 containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = RonovaPurple,
+                contentColor = palette.accent,
                 indicator = { tabPositions ->
                     TabRowDefaults.SecondaryIndicator(
                         Modifier.tabIndicatorOffset(tabPositions[state.selectedTab]),
-                        color = RonovaPurple
+                        color = palette.accent
                     )
                 }
             ) {
@@ -285,7 +288,7 @@ fun HomeScreen(
             confirmButton = {
                 Button(
                     onClick = { viewModel.createWorkspace() },
-                    colors = ButtonDefaults.buttonColors(containerColor = RonovaPurple)
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
                 ) {
                     Text("Create")
                 }
@@ -315,7 +318,7 @@ fun HomeScreen(
             confirmButton = {
                 Button(
                     onClick = { viewModel.saveRenamedConversation() },
-                    colors = ButtonDefaults.buttonColors(containerColor = RonovaPurple)
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
                 ) {
                     Text("Save")
                 }
@@ -336,6 +339,7 @@ private fun WorkspaceSelectorRow(
     onSelectWorkspace: (Workspace) -> Unit,
     onAddWorkspace: () -> Unit
 ) {
+    val palette = ronovaPalette
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -346,7 +350,7 @@ private fun WorkspaceSelectorRow(
         Icon(
             imageVector = Icons.Default.Folder,
             contentDescription = null,
-            tint = RonovaPurple,
+            tint = palette.accent,
             modifier = Modifier.size(20.dp)
         )
         Spacer(modifier = Modifier.width(8.dp))
@@ -369,15 +373,15 @@ private fun WorkspaceSelectorRow(
                     onClick = { onSelectWorkspace(ws) },
                     label = { Text(ws.name, style = MaterialTheme.typography.bodySmall) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = RonovaPurple.copy(alpha = 0.2f),
-                        selectedLabelColor = RonovaPurple,
+                        selectedContainerColor = palette.accent.copy(alpha = 0.2f),
+                        selectedLabelColor = palette.accent,
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                         labelColor = MaterialTheme.colorScheme.onSurface
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = isSelected,
-                        borderColor = if (isSelected) RonovaPurple else MaterialTheme.colorScheme.outlineVariant
+                        borderColor = if (isSelected) palette.accent else MaterialTheme.colorScheme.outlineVariant
                     )
                 )
             }
@@ -407,6 +411,7 @@ private fun ConversationsTabContent(
     onNewChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     if (conversations.isEmpty()) {
         Box(
             modifier = modifier.padding(32.dp),
@@ -435,7 +440,7 @@ private fun ConversationsTabContent(
                 )
                 Button(
                     onClick = onNewChat,
-                    colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text("Start New Chat")
@@ -480,6 +485,7 @@ private fun ConversationListItem(
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val palette = ronovaPalette
     var menuExpanded by remember { mutableStateOf(false) }
     val formattedDate = remember(conversation.updatedAt) {
         SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(conversation.updatedAt))
@@ -519,7 +525,7 @@ private fun ConversationListItem(
                             text = "$emoji ${profile.name}",
                             style = MaterialTheme.typography.bodySmall,
                             fontSize = 11.sp,
-                            color = RonovaPurple,
+                            color = palette.accent,
                             fontWeight = FontWeight.Medium
                         )
                         Text(
@@ -558,8 +564,8 @@ private fun ConversationListItem(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Delete", color = RonovaCrimson) },
-                        leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = RonovaCrimson) },
+                        text = { Text("Delete", color = palette.accent) },
+                        leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = palette.accent) },
                         onClick = {
                             menuExpanded = false
                             onDelete()
@@ -580,6 +586,7 @@ private fun ModelsTabContent(
     onNavigateToAddModel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     if (profiles.isEmpty()) {
         Box(
             modifier = modifier.padding(32.dp),
@@ -604,7 +611,7 @@ private fun ModelsTabContent(
                 )
                 Button(
                     onClick = onNavigateToAddModel,
-                    colors = ButtonDefaults.buttonColors(containerColor = RonovaPurple),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(imageVector = Icons.Default.Add, contentDescription = null)
@@ -624,7 +631,7 @@ private fun ModelsTabContent(
                 item(key = category) {
                     val color = when (category) {
                         ProfileCategory.FLASH -> CategoryFlash
-                        ProfileCategory.SYSTEM -> CategorySystem
+                        ProfileCategory.SYSTEM -> palette.accent
                         else -> CategoryAstra
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

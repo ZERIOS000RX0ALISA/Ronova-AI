@@ -46,12 +46,18 @@ import androidx.core.view.ViewCompat
 import com.example.data.local.AppDatabase
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
+import com.example.data.model.Conversation
+import com.example.data.model.EndpointProfile
+import com.example.data.model.ProfileCapabilities
 import com.example.data.model.ProfileCategory
+import com.example.data.model.ProviderType
+import com.example.data.model.Workspace
 import com.example.data.repository.AttachmentRepository
 import com.example.data.repository.ConversationRepository
 import com.example.data.repository.EndpointRepository
 import com.example.data.repository.SettingsRepository
 import com.example.data.repository.WorkspaceRepository
+import com.example.data.security.PrivateVaultManager
 import com.example.diagnostics.LogCategory
 import com.example.diagnostics.LogLevel
 import com.example.diagnostics.RonovaLogManager
@@ -62,9 +68,12 @@ import com.example.domain.mozart.AndroidMozartAudioController
 import com.example.domain.mozart.MozartAudioController
 import com.example.domain.mozart.MozartClient
 import com.example.domain.mozart.MozartExecutionManager
+import com.example.domain.notifications.GenerationCompletionNotifier
 import com.example.domain.ronova.RonovaServerClient
+import com.example.domain.ronova.RonovaServerState
 import com.example.domain.ronova.RonovaServerStore
 import com.example.domain.workspaces.WorkspaceApiClient
+import com.example.ui.components.ServerPasswordDialog
 import com.example.ui.dialog.LocalProfileDialog
 import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.screens.addmodel.AddModelScreen
@@ -77,15 +86,17 @@ import com.example.ui.screens.home.HomeViewModel
 import com.example.ui.screens.settings.SettingsScreen
 import com.example.ui.screens.settings.UsageAndContextScreen
 import com.example.ui.studio.StudioScreen
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
+import com.example.ui.theme.AppearancePreferencesStore
 import com.example.ui.theme.RonovaTheme
-import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.paletteForMode
+import com.example.ui.theme.ronovaPalette
+import com.example.ui.vault.MoveToWorkspaceDialog
+import com.example.ui.vault.PrivateVaultSecurityDialog
+import com.example.ui.vault.PrivateVaultSetupDialog
+import com.example.ui.vault.PrivateVaultUnlockDialog
 import android.app.Activity
 import android.widget.Toast
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import com.example.agent.RonovaAgentManager
 import com.example.domain.collam.StudioImageCategory
@@ -119,6 +130,7 @@ import com.example.rotevia.RoTeViaScheduler
 import com.example.ui.rotevia.RoTeViaAuditLogScreen
 import com.example.ui.rotevia.RoTeViaWriteApprovalCard
 import com.example.ui.rotevia.RonovaSettingsScreen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -165,6 +177,7 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {
             // Diagnostics must never prevent application startup
         }
+        GenerationCompletionNotifier.registerLifecycleObserver(applicationContext)
 
         val database = AppDatabase.getInstance(applicationContext)
         val endpointRepository = EndpointRepository(database.endpointProfileDao())
@@ -182,9 +195,12 @@ class MainActivity : ComponentActivity() {
             context = applicationContext,
             serverStore = ronovaServerStore
         )
+        val appearancePreferencesStore = AppearancePreferencesStore.getInstance(applicationContext)
+        val privateVaultManager = PrivateVaultManager.getInstance(applicationContext)
 
         setContent {
             val settings by settingsRepository.settings.collectAsState(initial = AppSettings())
+            val activeThemeMode by appearancePreferencesStore.themeMode.collectAsState()
             val configuration = LocalConfiguration.current
             val appLanguage = AppLanguage.fromCode(settings.language)
             val sysLocale = configuration.locales.get(0) ?: java.util.Locale.getDefault()
@@ -198,10 +214,10 @@ class MainActivity : ComponentActivity() {
                 LocalLayoutDirection provides layoutDirection,
                 LocalAppStrings provides appStrings
             ) {
-                RonovaTheme(darkTheme = true) {
+                RonovaTheme(themeMode = activeThemeMode, darkTheme = true) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
-                        color = AbyssObsidian
+                        color = paletteForMode(activeThemeMode).background
                     ) {
                         RonovaAppNavigation(
                             endpointRepository = endpointRepository,
@@ -213,7 +229,9 @@ class MainActivity : ComponentActivity() {
                             generationManager = generationManager,
                             collamExecutionManager = collamExecutionManager,
                             collamImageLoader = collamImageLoader,
-                            sessionModelState = RonovaSessionModelState.shared
+                            sessionModelState = RonovaSessionModelState.shared,
+                            appearancePreferencesStore = appearancePreferencesStore,
+                            privateVaultManager = privateVaultManager
                         )
                     }
                 }
@@ -235,7 +253,9 @@ fun RonovaAppNavigation(
     collamImageLoader: coil.ImageLoader? = null,
     mozartExecutionManager: MozartExecutionManager? = null,
     mozartAudioController: MozartAudioController? = null,
-    sessionModelState: RonovaSessionModelState = remember { RonovaSessionModelState() }
+    sessionModelState: RonovaSessionModelState = remember { RonovaSessionModelState() },
+    appearancePreferencesStore: AppearancePreferencesStore? = null,
+    privateVaultManager: PrivateVaultManager? = null
 ) {
     val context = LocalContext.current
     val hostActivity = context as? Activity
@@ -247,9 +267,15 @@ fun RonovaAppNavigation(
         collamImageLoader ?: CollamImageHelper.createAuthenticatedImageLoader(appContext, ronovaServerStore)
     }
     val mozartClient = remember { MozartClient() }
-    val resolvedMozartManager = remember(mozartExecutionManager, mozartClient) {
-        mozartExecutionManager ?: MozartExecutionManager(mozartClient = mozartClient)
+    val resolvedMozartManager = remember(mozartExecutionManager, mozartClient, appContext) {
+        mozartExecutionManager ?: MozartExecutionManager(
+            mozartClient = mozartClient,
+            appContext = appContext
+        )
     }
+    val completionAlertsEnabled by remember(appContext) {
+        GenerationCompletionNotifier.alertsEnabledFlow(appContext)
+    }.collectAsState()
     val ownedMozartAudioController = remember(mozartAudioController, appContext) {
         if (mozartAudioController == null) AndroidMozartAudioController(appContext) else null
     }
@@ -309,9 +335,123 @@ fun RonovaAppNavigation(
     val shizukuStatus by shizukuBridge.status.collectAsState()
     val floatingOverlaySettings by floatingOverlayStore.settings.collectAsState()
     val clientUiToolsConfig by clientUiToolsStore.config.collectAsState()
+    val resolvedAppearanceStore = remember(appearancePreferencesStore, appContext) {
+        appearancePreferencesStore ?: AppearancePreferencesStore.getInstance(appContext)
+    }
+    val resolvedVaultManager = remember(privateVaultManager, appContext) {
+        privateVaultManager ?: PrivateVaultManager.getInstance(appContext)
+    }
+    val activeThemeMode by resolvedAppearanceStore.themeMode.collectAsState()
+    val showWelcomeArtwork by resolvedAppearanceStore.showWelcomeArtwork.collectAsState()
+    val vaultState by resolvedVaultManager.state.collectAsState()
+    val palette = ronovaPalette
+    var isVaultSetupDialogOpen by remember { mutableStateOf(false) }
+    var isVaultUnlockDialogOpen by remember { mutableStateOf(false) }
+    var isVaultSecurityDialogOpen by remember { mutableStateOf(false) }
+    var moveConversationTarget by remember { mutableStateOf<Conversation?>(null) }
+    var moveTargetWorkspaces by remember { mutableStateOf<List<Workspace>>(emptyList()) }
+    var movingToPrivateVault by remember { mutableStateOf(true) }
+    var pendingMoveConversationAfterUnlock by remember { mutableStateOf<Conversation?>(null) }
     val pendingScheduleApproval by RoTeViaScheduler.pendingApprovalNote.collectAsState()
+    val pendingAuthChallenge by ronovaServerStore.authChallenge.collectAsState()
     val coroutineScope = rememberCoroutineScope()
     var navigationStartTime by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    suspend fun syncRonovaServerAndEndpoint(
+        targetUrl: String = ronovaServerStore.state.value.serverBaseUrl
+    ): Result<Unit> {
+        val normalized = RonovaServerClient.normalizeServerBaseUrl(targetUrl)
+        if (normalized.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter a valid Ronova Server URL first."))
+        }
+        ronovaServerStore.resetAuthChallengeSuppression(normalized)
+        ronovaServerStore.switchActiveServerUrl(normalized, markDisconnectedIfChanged = false)
+
+        val existingProfiles = endpointRepository.allProfiles.first()
+        val existingRonovaProfile = existingProfiles.firstOrNull {
+            it.id == RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID
+        }
+        val openAiBaseUrl = RonovaServerClient.buildOpenAiBaseUrl(normalized)
+        val preCatalogModel = existingRonovaProfile?.selectedModel?.takeIf { it.isNotBlank() }
+            ?: RonovaServerClient.resolveModelForCategory(
+                category = ProfileCategory.ASTRA,
+                selection = ronovaServerStore.state.value.selection,
+                catalog = ronovaServerStore.state.value.catalog
+            )
+        endpointRepository.saveProfile(
+            existingRonovaProfile?.copy(
+                baseUrl = openAiBaseUrl,
+                selectedModel = preCatalogModel
+            ) ?: EndpointProfile(
+                id = RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID,
+                name = "Ronova Server",
+                category = ProfileCategory.ASTRA,
+                providerType = ProviderType.OPENAI_COMPATIBLE,
+                baseUrl = openAiBaseUrl,
+                apiKey = null,
+                selectedModel = preCatalogModel,
+                capabilities = ProfileCapabilities(
+                    chat = true,
+                    vision = true,
+                    tools = true,
+                    streaming = true,
+                    thinking = true
+                )
+            )
+        )
+
+        val currentCreds = ronovaServerStore.state.value
+        val fetchResult = ronovaServerClient.fetchSettingTxt(
+            baseUrl = normalized,
+            username = currentCreds.username,
+            pin = currentCreds.pin
+        )
+        return fetchResult.fold(
+            onSuccess = { catalog ->
+                ronovaServerStore.saveConnection(
+                    serverBaseUrl = normalized,
+                    isConnected = true,
+                    catalog = catalog
+                )
+                ronovaServerClient.fetchSafetyStatus(
+                    baseUrl = normalized,
+                    username = currentCreds.username,
+                    pin = currentCreds.pin
+                ).onSuccess { safetyStatus ->
+                    ronovaServerStore.saveSafetyStatus(safetyStatus)
+                }
+                val latestSelection = ronovaServerStore.state.value.selection
+                val resolvedModel = RonovaServerClient.resolveModelForCategory(
+                    category = ProfileCategory.ASTRA,
+                    selection = latestSelection,
+                    catalog = catalog
+                )
+                endpointRepository.saveProfile(
+                    EndpointProfile(
+                        id = RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID,
+                        name = "Ronova Server",
+                        category = ProfileCategory.ASTRA,
+                        providerType = ProviderType.OPENAI_COMPATIBLE,
+                        baseUrl = openAiBaseUrl,
+                        apiKey = null,
+                        selectedModel = resolvedModel,
+                        capabilities = ProfileCapabilities(
+                            chat = true,
+                            vision = true,
+                            tools = true,
+                            streaming = true,
+                            thinking = true
+                        )
+                    )
+                )
+                Result.success(Unit)
+            },
+            onFailure = { err ->
+                ronovaServerStore.markDisconnected(normalized)
+                Result.failure(err)
+            }
+        )
+    }
 
     LaunchedEffect(appContext) {
         FloatingScheduledAlarmScheduler.rescheduleAllEnabled(appContext)
@@ -357,16 +497,35 @@ fun RonovaAppNavigation(
     }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, resolvedMozartManager, ownedMozartAudioController, ronovaServerStore) {
+    DisposableEffect(lifecycleOwner, resolvedMozartManager, ownedMozartAudioController, ronovaServerStore, resolvedVaultManager) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                resolvedMozartManager.reattachActiveJobsIfNeeded(ronovaServerStore)
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    resolvedMozartManager.reattachActiveJobsIfNeeded(ronovaServerStore)
+                    resolvedVaultManager.refreshAvailability()
+                    resolvedVaultManager.checkInactivityTimeout()
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    resolvedVaultManager.onAppBackgrounded()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             ownedMozartAudioController?.release()
+        }
+    }
+
+    LaunchedEffect(vaultState.isUnlocked) {
+        if (vaultState.isUnlocked) {
+            while (true) {
+                delay(15_000L)
+                if (resolvedVaultManager.checkInactivityTimeout()) {
+                    break
+                }
+            }
         }
     }
 
@@ -467,9 +626,17 @@ fun RonovaAppNavigation(
     LaunchedEffect(Unit) {
         val existingChatId = savedActiveChatId
         if (!existingChatId.isNullOrBlank()) {
-            preparedStarterConversationId = existingChatId
+            val conv = conversationRepository.getConversation(existingChatId)
+            val isPrivateSaved = conv?.workspaceId?.let { workspaceRepository.isWorkspacePrivate(it) } == true
+            val resolvedId = if (isPrivateSaved && !resolvedVaultManager.state.value.isUnlocked) {
+                conversationRepository.getLatestPublicConversation()?.id ?: resolveStarterConversationId()
+            } else {
+                existingChatId
+            }
+            preparedStarterConversationId = resolvedId
+            savedActiveChatId = resolvedId
             if (startDestination == ROUTE_CHAT && currentScreen == null) {
-                currentScreen = Screen.Chat(existingChatId)
+                currentScreen = Screen.Chat(resolvedId)
             }
             return@LaunchedEffect
         }
@@ -478,6 +645,59 @@ fun RonovaAppNavigation(
         if (startDestination == ROUTE_CHAT && currentScreen == null) {
             savedActiveChatId = starterId
             currentScreen = Screen.Chat(starterId)
+        }
+    }
+
+    var wasVaultUnlocked by remember { mutableStateOf(vaultState.isUnlocked) }
+    LaunchedEffect(vaultState.isUnlocked) {
+        val unlocked = vaultState.isUnlocked
+        homeViewModel.setVaultUnlocked(unlocked)
+        if (unlocked != wasVaultUnlocked) {
+            wasVaultUnlocked = unlocked
+            if (unlocked) {
+                val pendingMove = pendingMoveConversationAfterUnlock
+                if (pendingMove != null) {
+                    pendingMoveConversationAfterUnlock = null
+                    moveTargetWorkspaces = homeViewModel.getPrivateWorkspacesSnapshot()
+                    movingToPrivateVault = true
+                    moveConversationTarget = pendingMove
+                } else {
+                    val vaultWs = workspaceRepository.ensureDefaultVaultWorkspace()
+                    val existingPriv = workspaceRepository.privateWorkspaces.first()
+                        .flatMap { ws -> conversationRepository.getConversations(ws.id).first() }
+                        .maxByOrNull { it.updatedAt }
+                    val targetConvId = existingPriv?.id ?: run {
+                        val profiles = endpointRepository.allProfiles.first()
+                        val activeMap = endpointRepository.activeCategoryProfiles.first()
+                        val defaultProfile = profiles.firstOrNull { it.id == activeMap[ProfileCategory.FLASH] }
+                            ?: profiles.firstOrNull { it.id == activeMap[ProfileCategory.ASTRA] }
+                            ?: profiles.firstOrNull()
+                        conversationRepository.getOrCreateEmptyConversation(
+                            workspaceId = vaultWs.id,
+                            profileId = defaultProfile?.id ?: "",
+                            title = "Vault Chat"
+                        ).id
+                    }
+                    navigateTo(Screen.Chat(targetConvId))
+                }
+            } else {
+                pendingMoveConversationAfterUnlock = null
+                moveConversationTarget = null
+                val active = currentScreen
+                val viewingPrivateChat = if (active is Screen.Chat) {
+                    val conv = conversationRepository.getConversation(active.conversationId)
+                    conv?.workspaceId?.let { workspaceRepository.isWorkspacePrivate(it) } == true
+                } else {
+                    false
+                }
+                val viewingPrivateWorkspaces = active is Screen.Workspaces ||
+                    (active is Screen.WorkspaceDetail && workspaceRepository.isWorkspacePrivate(active.workspaceId))
+                if (viewingPrivateChat || viewingPrivateWorkspaces) {
+                    val safeId = conversationRepository.getLatestPublicConversation()?.id
+                        ?: resolveStarterConversationId()
+                    navigateTo(Screen.Chat(safeId))
+                }
+            }
         }
     }
 
@@ -547,9 +767,9 @@ fun RonovaAppNavigation(
     homeState.renameConversationDialogTarget?.let {
         AlertDialog(
             onDismissRequest = { homeViewModel.openRenameConversationDialog(null) },
-            containerColor = SmokedCrimsonSlate,
-            titleContentColor = PaleSilverIvory,
-            textContentColor = PaleSilverIvory,
+            containerColor = palette.surfaceCard,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textPrimary,
             title = { Text("Rename Conversation") },
             text = {
                 OutlinedTextField(
@@ -558,12 +778,12 @@ fun RonovaAppNavigation(
                     label = { Text("Title") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = RonovaCrimson,
-                        unfocusedBorderColor = CrimsonBorderSubtle,
-                        focusedLabelColor = RonovaCrimson,
-                        unfocusedLabelColor = MutedAsh,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedLabelColor = palette.accentFlare,
+                        unfocusedLabelColor = palette.textMuted,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -572,7 +792,7 @@ fun RonovaAppNavigation(
                 Button(
                     onClick = { homeViewModel.saveRenamedConversation() },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = RonovaCrimson,
+                        containerColor = palette.accent,
                         contentColor = Color.White
                     ),
                     shape = RoundedCornerShape(10.dp),
@@ -586,7 +806,7 @@ fun RonovaAppNavigation(
                     onClick = { homeViewModel.openRenameConversationDialog(null) },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Cancel", color = MutedAsh)
+                    Text("Cancel", color = palette.textMuted)
                 }
             }
         )
@@ -608,12 +828,25 @@ fun RonovaAppNavigation(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(AbyssObsidian)
+                .background(palette.background)
         )
         return
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(vaultState.isUnlocked) {
+                if (vaultState.isUnlocked) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent()
+                            resolvedVaultManager.recordUserActivity()
+                        }
+                    }
+                }
+            }
+    ) {
         AnimatedContent(
             targetState = activeScreen,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -871,6 +1104,36 @@ fun RonovaAppNavigation(
                     onToggleUiTool = { component, enabled ->
                         clientUiToolsStore.setComponentEnabled(component, enabled)
                     },
+                    onSwitchServerUrl = { url, slotHint ->
+                        ronovaServerStore.switchActiveServerUrl(url, slotHint)
+                        syncRonovaServerAndEndpoint(url)
+                    },
+                    onSaveServerPassword = { url, password ->
+                        ronovaServerStore.savePasswordForUrl(url, password)
+                        syncRonovaServerAndEndpoint(url)
+                    },
+                    onClearServerPassword = { url ->
+                        ronovaServerStore.clearPasswordForUrl(url)
+                    },
+                    onSyncRonovaServer = {
+                        syncRonovaServerAndEndpoint()
+                    },
+                    activeThemeMode = activeThemeMode,
+                    onSelectThemeMode = { mode ->
+                        resolvedAppearanceStore.setThemeMode(mode)
+                    },
+                    showWelcomeArtwork = showWelcomeArtwork,
+                    onToggleWelcomeArtwork = { show ->
+                        resolvedAppearanceStore.setShowWelcomeArtwork(show)
+                    },
+                    completionAlertsEnabled = completionAlertsEnabled,
+                    onToggleCompletionAlerts = { enabled ->
+                        GenerationCompletionNotifier.setCompletionAlertsEnabled(appContext, enabled)
+                    },
+                    hasPrivateVaultCredential = vaultState.isConfigured,
+                    onOpenPrivateVaultSecurity = {
+                        isVaultSecurityDialogOpen = true
+                    },
                     onBack = {
                         navigateTo(Screen.Chat(screen.returnToConversationId))
                     }
@@ -1068,13 +1331,16 @@ fun RonovaAppNavigation(
             }
 
             is Screen.Workspaces -> {
-                LaunchedEffect(Unit) {
-                    homeViewModel.syncWorkspacesFromServer()
+                LaunchedEffect(vaultState.isUnlocked) {
+                    if (!vaultState.isUnlocked) {
+                        homeViewModel.syncWorkspacesFromServer()
+                    }
                 }
                 WorkspacesScreen(
                     workspaces = homeState.workspaces,
                     currentWorkspaceId = homeState.currentWorkspace?.id,
                     workspaceMetadataById = homeState.workspaceMetadataById,
+                    isPrivateVaultMode = vaultState.isUnlocked,
                     onBack = {
                         navigateTo(Screen.Chat(screen.returnToConversationId))
                     },
@@ -1124,6 +1390,7 @@ fun RonovaAppNavigation(
                         isIndexingSources = targetWorkspace.id in homeState.indexingWorkspaceIds,
                         indexingStatusMessage = homeState.indexingStatusMessage,
                         errorMessage = homeState.workspaceErrorMessage,
+                        isPrivateVaultMode = vaultState.isUnlocked,
                         onBack = {
                             navigateTo(Screen.Workspaces(screen.returnToConversationId))
                         },
@@ -1287,6 +1554,50 @@ fun RonovaAppNavigation(
                             chatId = screen.conversationId,
                             workspaceId = homeState.currentWorkspace?.id
                         )
+                    },
+                    showWelcomeArtwork = showWelcomeArtwork,
+                    isPrivateVaultUnlocked = vaultState.isUnlocked,
+                    onClickPrivateVault = {
+                        when {
+                            !vaultState.isConfigured -> isVaultSetupDialogOpen = true
+                            !vaultState.isUnlocked -> {
+                                isVaultUnlockDialogOpen = true
+                                if (vaultState.biometricAvailable && vaultState.biometricEnabled && hostActivity != null) {
+                                    resolvedVaultManager.promptBiometricUnlock(
+                                        activityContext = hostActivity,
+                                        onSuccess = { isVaultUnlockDialogOpen = false },
+                                        onError = { /* user can enter PIN in dialog */ }
+                                    )
+                                }
+                            }
+                            else -> resolvedVaultManager.lockVault()
+                        }
+                    },
+                    onLockAndExitVault = {
+                        resolvedVaultManager.lockVault()
+                    },
+                    onMoveConversation = { conv ->
+                        val isCurrentlyPrivate = vaultState.isUnlocked ||
+                            homeState.workspaces.firstOrNull { it.id == conv.workspaceId }?.isPrivate == true
+                        if (isCurrentlyPrivate) {
+                            coroutineScope.launch {
+                                moveTargetWorkspaces = homeViewModel.getPublicWorkspacesSnapshot()
+                                movingToPrivateVault = false
+                                moveConversationTarget = conv
+                            }
+                        } else if (!vaultState.isConfigured) {
+                            pendingMoveConversationAfterUnlock = conv
+                            isVaultSetupDialogOpen = true
+                        } else if (!vaultState.isUnlocked) {
+                            pendingMoveConversationAfterUnlock = conv
+                            isVaultUnlockDialogOpen = true
+                        } else {
+                            coroutineScope.launch {
+                                moveTargetWorkspaces = homeViewModel.getPrivateWorkspacesSnapshot()
+                                movingToPrivateVault = true
+                                moveConversationTarget = conv
+                            }
+                        }
                     }
                 )
             }
@@ -1326,6 +1637,168 @@ fun RonovaAppNavigation(
                     )
                 },
                 confirmButton = {}
+            )
+        }
+
+        if (isVaultSetupDialogOpen) {
+            PrivateVaultSetupDialog(
+                biometricAvailable = vaultState.biometricAvailable,
+                onConfirmSetup = { passcode, enableBiometric ->
+                    val ok = resolvedVaultManager.setupPasscode(passcode, enableBiometric)
+                    if (ok) {
+                        isVaultSetupDialogOpen = false
+                    }
+                    ok
+                },
+                onDismiss = {
+                    isVaultSetupDialogOpen = false
+                    pendingMoveConversationAfterUnlock = null
+                }
+            )
+        }
+
+        if (isVaultUnlockDialogOpen) {
+            PrivateVaultUnlockDialog(
+                biometricAvailable = vaultState.biometricAvailable,
+                biometricEnabled = vaultState.biometricEnabled,
+                failedAttempts = vaultState.failedAttempts,
+                onVerifyPasscode = { passcode ->
+                    val ok = resolvedVaultManager.verifyPasscode(passcode)
+                    if (ok) {
+                        isVaultUnlockDialogOpen = false
+                    }
+                    ok
+                },
+                onRequestBiometric = {
+                    if (hostActivity != null) {
+                        resolvedVaultManager.promptBiometricUnlock(
+                            activityContext = hostActivity,
+                            onSuccess = { isVaultUnlockDialogOpen = false },
+                            onError = { msg ->
+                                Toast.makeText(appContext, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                },
+                onDismiss = {
+                    isVaultUnlockDialogOpen = false
+                    pendingMoveConversationAfterUnlock = null
+                }
+            )
+        }
+
+        if (isVaultSecurityDialogOpen) {
+            PrivateVaultSecurityDialog(
+                isConfigured = vaultState.isConfigured,
+                isUnlocked = vaultState.isUnlocked,
+                biometricAvailable = vaultState.biometricAvailable,
+                biometricEnabled = vaultState.biometricEnabled,
+                onSetupPasscode = { passcode, enableBio ->
+                    val ok = resolvedVaultManager.setupPasscode(passcode, enableBio)
+                    if (ok) isVaultSecurityDialogOpen = false
+                    ok
+                },
+                onChangePasscode = { cur, nxt ->
+                    resolvedVaultManager.changePasscode(cur, nxt)
+                },
+                onToggleBiometric = { enabled ->
+                    resolvedVaultManager.setBiometricEnabled(enabled)
+                },
+                onLockVaultNow = {
+                    resolvedVaultManager.lockVault()
+                },
+                onDismiss = {
+                    isVaultSecurityDialogOpen = false
+                }
+            )
+        }
+
+        moveConversationTarget?.let { convToMove ->
+            MoveToWorkspaceDialog(
+                conversationTitle = convToMove.title,
+                movingToPrivateVault = movingToPrivateVault,
+                targetWorkspaces = moveTargetWorkspaces,
+                currentWorkspaceId = convToMove.workspaceId,
+                onSelectWorkspace = { targetWs ->
+                    moveConversationTarget = null
+                    homeViewModel.moveConversationToWorkspace(
+                        conversationId = convToMove.id,
+                        targetWorkspaceId = targetWs.id
+                    ) {
+                        Toast.makeText(
+                            appContext,
+                            "Moved to ${targetWs.name}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        val currentChatId = (currentScreen as? Screen.Chat)?.conversationId
+                        if (currentChatId == convToMove.id) {
+                            coroutineScope.launch {
+                                val nextFallback = homeState.conversations.firstOrNull { it.id != convToMove.id }
+                                if (nextFallback != null) {
+                                    navigateTo(Screen.Chat(nextFallback.id))
+                                } else {
+                                    val fallbackWsId = homeState.currentWorkspace?.id
+                                        ?: if (vaultState.isUnlocked) AppDatabase.DEFAULT_VAULT_WORKSPACE_ID else AppDatabase.DEFAULT_WORKSPACE_ID
+                                    homeViewModel.createNewChatInWorkspace(fallbackWsId) { newConv ->
+                                        navigateTo(Screen.Chat(newConv.id))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                onCreatePrivateWorkspaceAndMove = if (movingToPrivateVault) {
+                    { newWsName ->
+                        moveConversationTarget = null
+                        homeViewModel.createPrivateWorkspaceAndMove(
+                            name = newWsName,
+                            conversationId = convToMove.id
+                        ) { createdWs ->
+                            Toast.makeText(
+                                appContext,
+                                "Moved to ${createdWs.name}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            navigateTo(Screen.Chat(convToMove.id))
+                        }
+                    }
+                } else {
+                    null
+                },
+                onDismiss = {
+                    moveConversationTarget = null
+                }
+            )
+        }
+
+        pendingAuthChallenge?.let { challenge ->
+            ServerPasswordDialog(
+                serverUrl = challenge.normalizedServerUrl,
+                title = "Server Password Required",
+                subtitle = challenge.reason,
+                hasExistingPassword = ronovaServerStore.hasPasswordForUrl(challenge.normalizedServerUrl),
+                confirmLabel = "Save & Connect",
+                onSave = { newPassword ->
+                    ronovaServerStore.savePasswordForUrl(challenge.normalizedServerUrl, newPassword)
+                    val activeOrigin = RonovaServerClient.extractServerOrigin(
+                        ronovaServerStore.state.value.serverBaseUrl
+                    )
+                    val challengeOrigin = RonovaServerClient.extractServerOrigin(
+                        challenge.normalizedServerUrl
+                    )
+                    if (activeOrigin.isBlank() || activeOrigin.equals(challengeOrigin, ignoreCase = true)) {
+                        coroutineScope.launch {
+                            syncRonovaServerAndEndpoint(challenge.normalizedServerUrl)
+                        }
+                    }
+                },
+                onClear = {
+                    ronovaServerStore.clearPasswordForUrl(challenge.normalizedServerUrl)
+                    ronovaServerStore.dismissAuthChallenge()
+                },
+                onDismiss = {
+                    ronovaServerStore.dismissAuthChallenge()
+                }
             )
         }
     }

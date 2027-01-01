@@ -334,7 +334,8 @@ data class Workspace(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val defaultEndpointProfileId: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val isPrivate: Boolean = false
 )
 
 /**
@@ -381,7 +382,8 @@ data class AnswerVersion(
     val reasoningContent: String? = null,
     val thoughtDurationSeconds: Int? = null,
     val modelName: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val segments: List<com.example.domain.ronova.AssistantMessageSegment> = emptyList()
 )
 
 /**
@@ -403,7 +405,8 @@ data class Message(
     val activeAnswerIndex: Int = 0,
     val parentUserMessageId: String? = null,
     val generationStatus: String = MessageGenerationStatus.COMPLETED,
-    val modelName: String? = null
+    val modelName: String? = null,
+    val segments: List<com.example.domain.ronova.AssistantMessageSegment> = emptyList()
 ) {
     /**
      * Returns non-empty question versions, synthesizing a default entry for legacy messages if needed.
@@ -430,7 +433,7 @@ data class Message(
     val effectiveAnswerHistory: List<AnswerVersion>
         get() = if (answerHistory.isNotEmpty()) {
             answerHistory
-        } else if (role == "assistant" && (content.isNotEmpty() || !reasoningContent.isNullOrEmpty())) {
+        } else if (role == "assistant" && (content.isNotEmpty() || !reasoningContent.isNullOrEmpty() || segments.isNotEmpty())) {
             listOf(
                 AnswerVersion(
                     answerId = "${id}_av_0",
@@ -439,7 +442,8 @@ data class Message(
                     content = content,
                     reasoningContent = reasoningContent,
                     thoughtDurationSeconds = thoughtDurationSeconds,
-                    createdAt = createdAt
+                    createdAt = createdAt,
+                    segments = segments
                 )
             )
         } else {

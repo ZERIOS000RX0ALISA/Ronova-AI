@@ -209,6 +209,7 @@ data class MozartJobState(
     val anchorMessageId: String? = null,
     val isRunning: Boolean = false,
     val isCancelled: Boolean = false,
+    val startedAtMs: Long? = null,
     val errorMessage: String? = null,
     val safetyEvent: SafetyEvent? = null,
     val sanitizedNotice: String? = null,

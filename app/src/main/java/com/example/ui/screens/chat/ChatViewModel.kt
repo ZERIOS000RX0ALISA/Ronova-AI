@@ -42,6 +42,7 @@ import com.example.domain.export.ConversationExporter
 import com.example.domain.export.ExportFormat
 import com.example.domain.export.ExportTraceData
 import com.example.domain.export.ExportedConversationFile
+import com.example.domain.generation.GenerationOutcomeStatus
 import com.example.domain.generation.RonovaGenerationManager
 import com.example.domain.mozart.MozartAudioController
 import com.example.domain.mozart.MozartClient
@@ -51,6 +52,9 @@ import com.example.domain.mozart.MozartPlaybackState
 import com.example.domain.mozart.MozartProposal
 import com.example.domain.mozart.MozartTrackItem
 import com.example.domain.mozart.MozartUrlHelper
+import com.example.domain.queue.PromptQueueStore
+import com.example.domain.queue.QueuedPromptItem
+import com.example.domain.ronova.AssistantMessageSegment
 import com.example.domain.ronova.CatalogToolItem
 import com.example.domain.ronova.MessagePerformanceMetrics
 import com.example.domain.ronova.RonovaContextWindowBuilder
@@ -173,6 +177,7 @@ data class ChatUiState(
     val streamingReasoningContent: String = "",
     val streamingAnswerContent: String = "",
     val streamingThoughtDurationSeconds: Int? = null,
+    val streamingStartedAtMs: Long? = null,
     val activeCategory: String = ProfileCategory.FLASH,
     val errorMessage: String? = null,
     val pasteNotice: String? = null,
@@ -186,8 +191,10 @@ data class ChatUiState(
     val activeToolEvent: RonovaToolEvent? = null,
     val streamingToolEventHistory: List<RonovaToolEvent> = emptyList(),
     val streamingTimelineEntries: List<RonovaTimelineEntry> = emptyList(),
+    val streamingSegments: List<AssistantMessageSegment> = emptyList(),
     val messageToolEvents: Map<String, List<RonovaToolEvent>> = emptyMap(),
     val messageTimelines: Map<String, List<RonovaTimelineEntry>> = emptyMap(),
+    val messageSegments: Map<String, List<AssistantMessageSegment>> = emptyMap(),
     val messagePerformanceMetrics: Map<String, MessagePerformanceMetrics> = emptyMap(),
     val workspaceName: String = "Default Workspace",
     val excludeFromMemory: Boolean = false,
@@ -219,7 +226,12 @@ data class ChatUiState(
     val enabledTools: Set<String> = emptySet(),
     val streamingWebImages: List<WebImageResult> = emptyList(),
     val messageWebImages: Map<String, List<WebImageResult>> = emptyMap(),
-    val isStudioScope: Boolean = false
+    val isStudioScope: Boolean = false,
+    val isCurrentWorkspacePrivate: Boolean = false,
+    val queuedPrompts: List<QueuedPromptItem> = emptyList(),
+    val isQueuePaused: Boolean = false,
+    val queuePauseReason: String? = null,
+    val isMediaGenerating: Boolean = false
 )
 
 class ChatViewModel(
@@ -244,7 +256,9 @@ class ChatViewModel(
     private val initialStudioScope: Boolean = false,
     private val reconnectBackoffDelaysMs: LongArray = DEFAULT_RECONNECT_BACKOFF_MS,
     private val clientUiToolsStore: ClientUiToolsPreferencesStore? = null,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val promptQueueStore: PromptQueueStore = PromptQueueStore.shared,
+    private val queueAutoDispatchDelayMs: Long = 300L
 ) : ViewModel() {
 
     private val initialSession = sessionModelState.current
@@ -274,6 +288,11 @@ class ChatViewModel(
     private var appliedCatalogDefaultTools: Boolean = false
     private var autoReconnectJob: Job? = null
     private var lastTriggeredTransientError: String? = null
+    private var isScreenActive: Boolean = true
+    private var autoDispatchJob: Job? = null
+    private var lastHandledOutcomeId: String? = generationManager.state.value.lastTerminalOutcome?.outcomeId
+    private val activeCollamRunningMsgIds = mutableSetOf<String>()
+    private val activeMozartRunningMsgIds = mutableSetOf<String>()
 
     companion object {
         private const val HIGH_LATENCY_THRESHOLD_MS = 4_000L
@@ -321,6 +340,7 @@ class ChatViewModel(
     private val uploadedRefIdsByAttachment = ConcurrentHashMap<String, String>()
 
     init {
+        observePromptQueueState()
         observeGenerationState()
         observePersistedToolEvents()
         observeCollamState()
@@ -329,6 +349,21 @@ class ChatViewModel(
         observeVoiceAudioState()
         loadConversationAndProfiles()
         observeMessages()
+    }
+
+    private fun observePromptQueueState() {
+        viewModelScope.launch {
+            promptQueueStore.queuesByConversation.collect { queuesMap ->
+                val queueState = queuesMap[conversationId]
+                _uiState.update { state ->
+                    state.copy(
+                        queuedPrompts = queueState?.items.orEmpty(),
+                        isQueuePaused = queueState?.isPaused ?: false,
+                        queuePauseReason = queueState?.pauseReason
+                    )
+                }
+            }
+        }
     }
 
     private fun observeVoiceAudioState() {
@@ -371,6 +406,15 @@ class ChatViewModel(
         if (storeTimelines.isEmpty()) return managerTimelines
         if (managerTimelines.isEmpty()) return storeTimelines
         return storeTimelines + managerTimelines
+    }
+
+    private fun mergeSegmentsMap(
+        storeSegments: Map<String, List<AssistantMessageSegment>>,
+        managerSegments: Map<String, List<AssistantMessageSegment>>
+    ): Map<String, List<AssistantMessageSegment>> {
+        if (storeSegments.isEmpty()) return managerSegments
+        if (managerSegments.isEmpty()) return storeSegments
+        return storeSegments + managerSegments
     }
 
     private fun mergeCollamProposalsMap(
@@ -484,6 +528,18 @@ class ChatViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            generationManager.persistedSegmentsByMessageId.collect { managerSegments ->
+                _uiState.update { state ->
+                    state.copy(
+                        messageSegments = mergeSegmentsMap(
+                            storeSegments = state.ronovaServerState.messageSegments,
+                            managerSegments = managerSegments
+                        )
+                    )
+                }
+            }
+        }
     }
 
     private fun observeCollamState() {
@@ -502,6 +558,26 @@ class ChatViewModel(
         val execManager = collamExecutionManager ?: return
         viewModelScope.launch {
             execManager.activeJobsByMessageId.collect { jobsMap ->
+                val knownMsgIds = _uiState.value.messages.map { it.id }.toSet()
+                val chatJobs = jobsMap.filter { (msgId, job) ->
+                    job.conversationId == conversationId || (job.conversationId == null && msgId in knownMsgIds)
+                }
+                var anyCollamCompleted = false
+                var collamFailureReason: String? = null
+                for ((msgId, job) in chatJobs) {
+                    if (job.isRunning) {
+                        activeCollamRunningMsgIds.add(msgId)
+                    } else if (activeCollamRunningMsgIds.remove(msgId)) {
+                        if (job.isCancelled || job.errorMessage != null || job.safetyEvent != null) {
+                            collamFailureReason = job.errorMessage
+                                ?: job.safetyEvent?.title?.takeIf { it.isNotBlank() }
+                                ?: "Cancelled"
+                        } else if (job.results.isNotEmpty()) {
+                            anyCollamCompleted = true
+                        }
+                    }
+                }
+                val mediaStillRunning = activeCollamRunningMsgIds.isNotEmpty() || activeMozartRunningMsgIds.isNotEmpty()
                 _uiState.update { state ->
                     state.copy(
                         collamJobsByMessageId = jobsMap,
@@ -512,8 +588,16 @@ class ChatViewModel(
                             } else {
                                 null
                             }
-                        }.toMap()
+                        }.toMap(),
+                        isMediaGenerating = mediaStillRunning
                     )
+                }
+                if (mediaStillRunning) {
+                    autoDispatchJob?.cancel()
+                } else if (collamFailureReason != null) {
+                    pauseQueueOnFailure(collamFailureReason)
+                } else if (anyCollamCompleted) {
+                    scheduleAutoDispatchIfEligible()
                 }
             }
         }
@@ -556,8 +640,38 @@ class ChatViewModel(
         val execManager = mozartExecutionManager ?: return
         viewModelScope.launch {
             execManager.activeJobsByMessageId.collect { jobsMap ->
+                val knownMsgIds = _uiState.value.messages.map { it.id }.toSet()
+                val chatJobs = jobsMap.filter { (msgId, job) ->
+                    job.conversationId == conversationId || (job.conversationId == null && msgId in knownMsgIds)
+                }
+                var anyMozartCompleted = false
+                var mozartFailureReason: String? = null
+                for ((msgId, job) in chatJobs) {
+                    if (job.isRunning) {
+                        activeMozartRunningMsgIds.add(msgId)
+                    } else if (activeMozartRunningMsgIds.remove(msgId)) {
+                        if (job.isCancelled || job.errorMessage != null || job.safetyEvent != null) {
+                            mozartFailureReason = job.errorMessage
+                                ?: job.safetyEvent?.title?.takeIf { it.isNotBlank() }
+                                ?: "Cancelled"
+                        } else if (job.track != null) {
+                            anyMozartCompleted = true
+                        }
+                    }
+                }
+                val mediaStillRunning = activeCollamRunningMsgIds.isNotEmpty() || activeMozartRunningMsgIds.isNotEmpty()
                 _uiState.update { state ->
-                    state.copy(mozartJobsByMessageId = jobsMap)
+                    state.copy(
+                        mozartJobsByMessageId = jobsMap,
+                        isMediaGenerating = mediaStillRunning
+                    )
+                }
+                if (mediaStillRunning) {
+                    autoDispatchJob?.cancel()
+                } else if (mozartFailureReason != null) {
+                    pauseQueueOnFailure(mozartFailureReason)
+                } else if (anyMozartCompleted) {
+                    scheduleAutoDispatchIfEligible()
                 }
             }
         }
@@ -579,6 +693,9 @@ class ChatViewModel(
         viewModelScope.launch {
             generationManager.state.collect { genState ->
                 val isForThisConv = genState.activeConversationId == conversationId && genState.isGenerating
+                if (isForThisConv) {
+                    autoDispatchJob?.cancel()
+                }
                 val convError = if (genState.errorConversationId == conversationId) {
                     genState.errorMessage
                 } else {
@@ -613,10 +730,12 @@ class ChatViewModel(
                         streamingReasoningContent = if (isForThisConv) genState.streamingReasoningContent else "",
                         streamingAnswerContent = if (isForThisConv) genState.streamingAnswerContent else "",
                         streamingThoughtDurationSeconds = if (isForThisConv) genState.streamingThoughtDurationSeconds else null,
+                        streamingStartedAtMs = if (isForThisConv) genState.startedAtMs else null,
                         liveStatusMessage = if (isForThisConv) genState.liveStatusMessage else null,
                         activeToolEvent = if (isForThisConv) genState.activeToolEvent else null,
                         streamingToolEventHistory = if (isForThisConv) genState.toolEventHistory else emptyList(),
                         streamingTimelineEntries = if (isForThisConv) genState.timelineEntries else emptyList(),
+                        streamingSegments = if (isForThisConv) genState.streamingSegments else emptyList(),
                         streamingCollamProposal = if (isForThisConv) genState.streamingCollamProposal else null,
                         streamingMozartProposal = if (isForThisConv) genState.streamingMozartProposal else null,
                         streamingWebImages = if (isForThisConv) genState.streamingWebImages else emptyList(),
@@ -641,6 +760,19 @@ class ChatViewModel(
                     scheduleSilentAutoReconnect("stream_transient_error")
                 } else if (convError == null) {
                     lastTriggeredTransientError = null
+                }
+
+                val outcome = genState.lastTerminalOutcome
+                if (outcome != null &&
+                    outcome.conversationId == conversationId &&
+                    outcome.outcomeId != lastHandledOutcomeId
+                ) {
+                    lastHandledOutcomeId = outcome.outcomeId
+                    when (outcome.status) {
+                        GenerationOutcomeStatus.SUCCESS -> scheduleAutoDispatchIfEligible()
+                        GenerationOutcomeStatus.ERROR,
+                        GenerationOutcomeStatus.CANCELLED -> pauseQueueOnFailure(outcome.reason)
+                    }
                 }
             }
         }
@@ -691,6 +823,10 @@ class ChatViewModel(
                         messageTimelines = mergeTimelinesMap(
                             storeTimelines = serverState.messageTimelines,
                             managerTimelines = generationManager.persistedTimelineByMessageId.value
+                        ),
+                        messageSegments = mergeSegmentsMap(
+                            storeSegments = serverState.messageSegments,
+                            managerSegments = generationManager.persistedSegmentsByMessageId.value
                         ),
                         messagePerformanceMetrics = mergePerformanceMetricsMap(
                             storeMetrics = serverState.messagePerformanceMetrics,
@@ -811,9 +947,12 @@ class ChatViewModel(
                 correlationId = conversationId,
                 component = "ChatViewModel"
             )
-            val wsName = conv?.workspaceId?.let { wsId ->
-                workspaceRepository?.getWorkspace(wsId)?.name
-            } ?: _uiState.value.workspaceName
+            val ws = conv?.workspaceId?.let { wsId ->
+                workspaceRepository?.getWorkspace(wsId)
+            }
+            val wsName = ws?.name ?: _uiState.value.workspaceName
+            val isPrivateWs = ws?.isPrivate == true ||
+                conv?.workspaceId == com.example.data.local.AppDatabase.DEFAULT_VAULT_WORKSPACE_ID
             val resolvedStudioScope = initialStudioScope ||
                 conv?.workspaceId.equals("studio", ignoreCase = true) ||
                 wsName.equals("Studio", ignoreCase = true)
@@ -823,7 +962,8 @@ class ChatViewModel(
                     conversation = conv,
                     workspaceName = wsName,
                     isStudioScope = resolvedStudioScope,
-                    excludeFromMemory = initialMem?.excludeFromMemory ?: it.excludeFromMemory,
+                    isCurrentWorkspacePrivate = isPrivateWs,
+                    excludeFromMemory = if (isPrivateWs) true else (initialMem?.excludeFromMemory ?: it.excludeFromMemory),
                     pinnedChatNote = initialMem?.pinnedNote ?: it.pinnedChatNote
                 )
             }
@@ -1728,6 +1868,16 @@ class ChatViewModel(
         )
     }
 
+    private suspend fun resolveIsPrivateWorkspace(conversationOverride: Conversation? = null): Boolean {
+        if (_uiState.value.isCurrentWorkspacePrivate) return true
+        val wsId = conversationOverride?.workspaceId
+            ?: _uiState.value.conversation?.workspaceId
+            ?: conversationRepository.getConversation(conversationId)?.workspaceId
+            ?: return false
+        if (wsId == com.example.data.local.AppDatabase.DEFAULT_VAULT_WORKSPACE_ID) return true
+        return workspaceRepository?.isWorkspacePrivate(wsId) == true
+    }
+
     private fun syncChatMetaNonBlocking(
         titleOverride: String? = null,
         excludeOverride: Boolean? = null,
@@ -1742,6 +1892,7 @@ class ChatViewModel(
         val exclude = excludeOverride ?: memSettings.excludeFromMemory
         val pinned = pinnedNoteOverride ?: memSettings.pinnedNote
         viewModelScope.launch {
+            if (resolveIsPrivateWorkspace()) return@launch
             runCatching {
                 ronovaServerClient.postChatMeta(
                     baseUrl = serverState.serverBaseUrl,
@@ -1988,25 +2139,47 @@ class ChatViewModel(
         val state = _uiState.value
         val prompt = state.inputText.trim()
         val currentAttachments = state.attachments
-        if ((prompt.isEmpty() && currentAttachments.isEmpty()) || state.isGenerating) return
+        if (prompt.isEmpty() && currentAttachments.isEmpty()) return
 
         val profile = state.currentProfile
         if (profile == null) {
             _uiState.update { it.copy(errorMessage = "No model endpoint configured. Please add or select a model first.") }
             return
         }
-        generationManager.clearSafetyEvent(conversationId)
-
-        val finalPrompt = if (prompt.isEmpty() && currentAttachments.isNotEmpty()) {
-            "Please analyze the attached ${if (currentAttachments.size == 1) "file" else "files"}."
-        } else {
-            prompt
-        }
 
         val editingId = state.editingMessageId
+        val isBusy = state.isGenerating || state.isMediaGenerating
+        if (isBusy && editingId == null) {
+            currentAttachments.forEach { att ->
+                persistedDraftImageIds.remove(att.id)
+                if (!transientSessionAttachments.containsKey(att.id)) {
+                    transientSessionAttachments[att.id] = att
+                }
+            }
+            promptQueueStore.enqueue(
+                conversationId = conversationId,
+                text = prompt,
+                attachments = currentAttachments
+            )
+            _uiState.update {
+                it.copy(
+                    inputText = "",
+                    attachments = emptyList(),
+                    pasteNotice = null,
+                    errorMessage = null
+                )
+            }
+            return
+        }
 
-        viewModelScope.launch {
-            if (editingId != null) {
+        if (editingId != null) {
+            generationManager.clearSafetyEvent(conversationId)
+            val finalPrompt = if (prompt.isEmpty() && currentAttachments.isNotEmpty()) {
+                "Please analyze the attached ${if (currentAttachments.size == 1) "file" else "files"}."
+            } else {
+                prompt
+            }
+            viewModelScope.launch {
                 // Editing the latest user message in-place via atomic QuestionVersion creation
                 val currentMessages = conversationRepository.getMessagesList(conversationId)
                 val latestUser = currentMessages.lastOrNull { it.role == "user" }
@@ -2049,35 +2222,154 @@ class ChatViewModel(
                     questionVersion = createdQv,
                     profile = profile
                 )
-            } else {
-                // Submitting a brand-new user message via atomic ConversationRepository API
-                _uiState.update {
-                    it.copy(
-                        inputText = "",
-                        attachments = emptyList(),
-                        pasteNotice = null,
-                        errorMessage = null
-                    )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    inputText = "",
+                    attachments = emptyList(),
+                    pasteNotice = null,
+                    errorMessage = null
+                )
+            }
+            dispatchPromptInternal(
+                rawPrompt = prompt,
+                attachmentsToSend = currentAttachments,
+                profile = profile
+            )
+        }
+    }
+
+    private fun dispatchPromptInternal(
+        rawPrompt: String,
+        attachmentsToSend: List<Attachment>,
+        profile: EndpointProfile
+    ) {
+        generationManager.clearSafetyEvent(conversationId)
+        val trimmed = rawPrompt.trim()
+        val finalPrompt = if (trimmed.isEmpty() && attachmentsToSend.isNotEmpty()) {
+            "Please analyze the attached ${if (attachmentsToSend.size == 1) "file" else "files"}."
+        } else {
+            trimmed
+        }
+        viewModelScope.launch {
+            attachmentsToSend.forEach { att ->
+                if (!transientSessionAttachments.containsKey(att.id)) {
+                    transientSessionAttachments[att.id] = att
                 }
+            }
+            val (explicitIds, promoteDrafts, metadataOnlyDocs) = prepareComposerAttachmentsForCommit(attachmentsToSend)
+            val userMsg = conversationRepository.createUserMessageWithAttachments(
+                conversationId = conversationId,
+                content = finalPrompt,
+                explicitAttachmentIds = explicitIds,
+                promoteDraftAttachments = promoteDrafts,
+                generationStatus = MessageGenerationStatus.GENERATING,
+                metadataOnlyAttachments = metadataOnlyDocs
+            )
+            persistedDraftImageIds.clear()
+            val initialQv = userMsg.effectiveQuestionVersions.last()
 
-                val (explicitIds, promoteDrafts, metadataOnlyDocs) = prepareComposerAttachmentsForCommit(currentAttachments)
+            executeStreamForUserMessage(
+                userMessage = userMsg,
+                questionVersion = initialQv,
+                profile = profile
+            )
+        }
+    }
 
-                val userMsg = conversationRepository.createUserMessageWithAttachments(
-                    conversationId = conversationId,
-                    content = finalPrompt,
-                    explicitAttachmentIds = explicitIds,
-                    promoteDraftAttachments = promoteDrafts,
-                    generationStatus = MessageGenerationStatus.GENERATING,
-                    metadataOnlyAttachments = metadataOnlyDocs
-                )
-                persistedDraftImageIds.clear()
-                val initialQv = userMsg.effectiveQuestionVersions.last()
+    private fun pauseQueueOnFailure(reason: String?) {
+        autoDispatchJob?.cancel()
+        autoDispatchJob = null
+        if (promptQueueStore.queueFor(conversationId).items.isNotEmpty()) {
+            promptQueueStore.pause(conversationId, reason)
+        }
+    }
 
-                executeStreamForUserMessage(
-                    userMessage = userMsg,
-                    questionVersion = initialQv,
-                    profile = profile
-                )
+    private fun scheduleAutoDispatchIfEligible() {
+        val queue = promptQueueStore.queueFor(conversationId)
+        if (!isScreenActive || queue.items.isEmpty() || queue.isPaused) return
+        val genState = generationManager.state.value
+        if (genState.isGenerating || _uiState.value.isMediaGenerating) return
+        if (autoDispatchJob?.isActive == true) return
+
+        autoDispatchJob = viewModelScope.launch {
+            if (queueAutoDispatchDelayMs > 0L) {
+                delay(queueAutoDispatchDelayMs)
+            }
+            if (!isActive) return@launch
+            dispatchNextQueuedItemIfEligible()
+        }
+    }
+
+    private fun dispatchNextQueuedItemIfEligible() {
+        if (!isScreenActive) return
+        val genState = generationManager.state.value
+        if (genState.isGenerating || _uiState.value.isMediaGenerating) return
+        val queue = promptQueueStore.queueFor(conversationId)
+        if (queue.items.isEmpty() || queue.isPaused) return
+        val profile = _uiState.value.currentProfile
+        if (profile == null) {
+            promptQueueStore.pause(conversationId, "No model endpoint configured.")
+            return
+        }
+        val nextItem = promptQueueStore.dequeueNextIfReady(conversationId) ?: return
+        dispatchPromptInternal(
+            rawPrompt = nextItem.text,
+            attachmentsToSend = nextItem.attachments,
+            profile = profile
+        )
+    }
+
+    fun setScreenActive(active: Boolean) {
+        isScreenActive = active
+        if (!active) {
+            autoDispatchJob?.cancel()
+            autoDispatchJob = null
+        }
+    }
+
+    fun removeQueuedPrompt(itemId: String) {
+        promptQueueStore.remove(conversationId, itemId)
+    }
+
+    fun editQueuedPrompt(itemId: String) {
+        val item = promptQueueStore.popForEdit(conversationId, itemId) ?: return
+        item.attachments.forEach { att ->
+            if (!transientSessionAttachments.containsKey(att.id)) {
+                transientSessionAttachments[att.id] = att
+            }
+        }
+        _uiState.update {
+            it.copy(
+                editingMessageId = null,
+                inputText = item.text,
+                attachments = item.attachments,
+                pasteNotice = null
+            )
+        }
+    }
+
+    fun moveQueuedPromptUp(itemId: String) {
+        promptQueueStore.moveUp(conversationId, itemId)
+    }
+
+    fun clearPromptQueue() {
+        autoDispatchJob?.cancel()
+        autoDispatchJob = null
+        promptQueueStore.clear(conversationId)
+    }
+
+    fun resumePromptQueue() {
+        clearError()
+        generationManager.clearSafetyEvent(conversationId)
+        promptQueueStore.resume(conversationId)
+        val genState = generationManager.state.value
+        val isBusy = genState.isGenerating || _uiState.value.isMediaGenerating
+        if (!isBusy && isScreenActive) {
+            autoDispatchJob?.cancel()
+            autoDispatchJob = viewModelScope.launch {
+                dispatchNextQueuedItemIfEligible()
             }
         }
     }
@@ -2190,19 +2482,24 @@ class ChatViewModel(
             val effectiveProfile = resolveEffectiveProfile(profile)
             val isRonovaTarget = ronovaServerStore?.isRonovaServerProfile(effectiveProfile) == true ||
                 uiSnapshot.isRonovaServerActive
+            val activeConversation = uiSnapshot.conversation ?: conversationRepository.getConversation(conversationId)
+            val isPrivateWs = resolveIsPrivateWorkspace(activeConversation)
 
             val hydratedActiveAttachments = hydrateAttachmentsForSend(
                 attachments = questionVersion.attachments,
-                shouldUploadToRonova = isRonovaTarget && ronovaState.isConnected
+                shouldUploadToRonova = isRonovaTarget && ronovaState.isConnected && !isPrivateWs
             )
 
-            val activeConversation = uiSnapshot.conversation ?: conversationRepository.getConversation(conversationId)
             val convWorkspaceId = activeConversation?.workspaceId
             val wsMetadata = convWorkspaceId?.let { ronovaState.metadataForWorkspace(it) }
-            val resolvedWorkspaceIdForServer = wsMetadata?.serverWorkspaceId?.takeIf { it.isNotBlank() }
-                ?: convWorkspaceId?.takeIf { it.isNotBlank() && it != com.example.data.local.AppDatabase.DEFAULT_WORKSPACE_ID }
+            val resolvedWorkspaceIdForServer = if (isPrivateWs) {
+                null
+            } else {
+                wsMetadata?.serverWorkspaceId?.takeIf { it.isNotBlank() }
+                    ?: convWorkspaceId?.takeIf { it.isNotBlank() && it != com.example.data.local.AppDatabase.DEFAULT_WORKSPACE_ID }
+            }
             val workspaceSystemPrompt = wsMetadata?.systemPrompt?.takeIf { it.isNotBlank() }
-            val strictIsolation = wsMetadata?.strictMemoryIsolation ?: true
+            val strictIsolation = if (isPrivateWs) true else (wsMetadata?.strictMemoryIsolation ?: true)
 
             val unifiedMsgs = RonovaContextWindowBuilder.buildOutgoingMessages(
                 historyBeforeCurrent = priorHistory,
@@ -2210,7 +2507,7 @@ class ChatViewModel(
                 currentTurnAttachments = hydratedActiveAttachments,
                 contextWindowTurns = ronovaState.contextWindowTurns,
                 personaTraits = ronovaState.personaTraits,
-                pinnedNote = memSettings.pinnedNote,
+                pinnedNote = if (isPrivateWs) "" else memSettings.pinnedNote,
                 workspaceSystemPrompt = workspaceSystemPrompt
             )
 
@@ -2218,8 +2515,12 @@ class ChatViewModel(
                 uiSnapshot.selectedReasoningMode,
                 uiSnapshot.activeCategory
             )
-            val refIds = (hydratedActiveAttachments.mapNotNull { it.serverRefId?.takeIf { ref -> ref.isNotBlank() } } + extraRefIds)
-                .distinct()
+            val refIds = if (isPrivateWs) {
+                emptyList()
+            } else {
+                (hydratedActiveAttachments.mapNotNull { it.serverRefId?.takeIf { ref -> ref.isNotBlank() } } + extraRefIds)
+                    .distinct()
+            }
 
             val resolvedScope = if (
                 uiSnapshot.isStudioScope ||
@@ -2241,17 +2542,17 @@ class ChatViewModel(
                 attachments = hydratedActiveAttachments,
                 isRonovaServer = isRonovaTarget,
                 reasoningMode = resolvedReasoning,
-                ronovaChatId = if (isRonovaTarget) conversationId else null,
-                ronovaChatTitle = if (isRonovaTarget) (activeConversation?.title ?: "Chat") else null,
-                ronovaWorkspace = if (isRonovaTarget) uiSnapshot.workspaceName.ifBlank { "Default Workspace" } else null,
-                ronovaWorkspaceId = if (isRonovaTarget) resolvedWorkspaceIdForServer else null,
-                ronovaWorkspaceSystemPrompt = if (isRonovaTarget) workspaceSystemPrompt else null,
+                ronovaChatId = if (isRonovaTarget && !isPrivateWs) conversationId else null,
+                ronovaChatTitle = if (isRonovaTarget && !isPrivateWs) (activeConversation?.title ?: "Chat") else null,
+                ronovaWorkspace = if (isRonovaTarget && !isPrivateWs) uiSnapshot.workspaceName.ifBlank { "Default Workspace" } else null,
+                ronovaWorkspaceId = if (isRonovaTarget && !isPrivateWs) resolvedWorkspaceIdForServer else null,
+                ronovaWorkspaceSystemPrompt = if (isRonovaTarget && !isPrivateWs) workspaceSystemPrompt else null,
                 ronovaStrictMemoryIsolation = if (isRonovaTarget) strictIsolation else null,
                 ronovaMaxTurns = if (isRonovaTarget) ronovaState.contextWindowTurns else null,
-                ronovaMiyoEnabled = if (isRonovaTarget) ronovaState.miyoEnabled else null,
-                ronovaExcludeMemory = if (isRonovaTarget) memSettings.excludeFromMemory else null,
-                ronovaPinnedNote = if (isRonovaTarget) memSettings.pinnedNote.takeIf { it.isNotBlank() } else null,
-                ronovaCollamRefIds = if (isRonovaTarget) refIds else emptyList(),
+                ronovaMiyoEnabled = if (isRonovaTarget) (if (isPrivateWs) false else ronovaState.miyoEnabled) else null,
+                ronovaExcludeMemory = if (isRonovaTarget) (if (isPrivateWs) true else memSettings.excludeFromMemory) else null,
+                ronovaPinnedNote = if (isRonovaTarget && !isPrivateWs) memSettings.pinnedNote.takeIf { it.isNotBlank() } else null,
+                ronovaCollamRefIds = if (isRonovaTarget && !isPrivateWs) refIds else emptyList(),
                 ronovaEnabledTools = if (isRonovaTarget) uiSnapshot.enabledTools.toList() else null,
                 ronovaScope = resolvedScope,
                 clientUiToolsConfig = clientUiToolsStore?.config?.value ?: ClientUiToolsConfig()
@@ -2275,10 +2576,13 @@ class ChatViewModel(
     }
 
     fun cancelGeneration() {
+        autoDispatchJob?.cancel()
+        autoDispatchJob = null
         val genState = generationManager.state.value
         if (genState.activeConversationId == conversationId || genState.activeConversationId == null) {
             generationManager.cancelGeneration()
         }
+        pauseQueueOnFailure("Cancelled")
     }
 
     fun clearError() {
@@ -2469,6 +2773,10 @@ class ChatViewModel(
             storeTimelines = ronovaServerStore?.state?.value?.messageTimelines ?: state.ronovaServerState.messageTimelines,
             managerTimelines = generationManager.persistedTimelineByMessageId.value
         )
+        val combinedSegments = mergeSegmentsMap(
+            storeSegments = ronovaServerStore?.state?.value?.messageSegments ?: state.ronovaServerState.messageSegments,
+            managerSegments = generationManager.persistedSegmentsByMessageId.value
+        )
 
         return ConversationExporter.export(
             data = ExportTraceData(
@@ -2477,7 +2785,8 @@ class ChatViewModel(
                 modelName = modelLabel,
                 workspaceName = wsName,
                 toolEventsByMessageId = combinedToolEvents,
-                timelinesByMessageId = combinedTimelines
+                timelinesByMessageId = combinedTimelines,
+                segmentsByMessageId = combinedSegments
             ),
             format = format
         )
@@ -2485,6 +2794,7 @@ class ChatViewModel(
 
     private suspend fun uploadAttachmentIfConnected(attachment: Attachment): String? {
         if (!attachment.isImage) return null
+        if (resolveIsPrivateWorkspace()) return null
         val serverState = ronovaServerStore?.state?.value ?: return null
         if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return null
 
@@ -2821,8 +3131,9 @@ class ChatViewModel(
                 ).getOrNull()
             }
 
+            val isPrivateWs = resolveIsPrivateWorkspace()
             val resolvedRefId = explicitRefId?.takeIf { it.isNotBlank() } ?: run {
-                if (imageBytes != null && serverState.isConnected && baseUrl.isNotBlank()) {
+                if (!isPrivateWs && imageBytes != null && serverState.isConnected && baseUrl.isNotBlank()) {
                     collamClient.uploadImage(
                         baseUrl = baseUrl,
                         bytes = imageBytes,
@@ -2831,6 +3142,8 @@ class ChatViewModel(
                         username = serverState.username,
                         pin = serverState.pin
                     ).getOrNull()?.refId
+                } else if (isPrivateWs) {
+                    null
                 } else {
                     sourceImage.refImageId
                 }
@@ -2965,6 +3278,9 @@ class ChatViewModel(
         bytes: ByteArray,
         fileName: String = "markup_${System.currentTimeMillis()}.png"
     ): Result<CollamUploadResult> {
+        if (resolveIsPrivateWorkspace()) {
+            return Result.failure(IllegalStateException("Cloud uploads are disabled in Private Vault."))
+        }
         val serverState = ronovaServerStore?.state?.value ?: _uiState.value.ronovaServerState
         if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
             return Result.failure(IllegalStateException("Ronova Server is not connected."))
@@ -3131,6 +3447,9 @@ class ChatViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        isScreenActive = false
+        autoDispatchJob?.cancel()
+        autoDispatchJob = null
         autoReconnectJob?.cancel()
         ttsFetchJob?.cancel()
         sttTranscribeJob?.cancel()

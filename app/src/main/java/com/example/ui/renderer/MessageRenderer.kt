@@ -80,17 +80,12 @@ import com.example.domain.ronova.WebImageResult
 import com.example.domain.uitools.ChecklistStateStore
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.WebImageViewerDialog
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaCrimsonMuted
-import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.RonovaPalette
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.delay
 
 /**
@@ -182,6 +177,7 @@ fun MessageRenderer(
  */
 @Composable
 fun CodeBlockView(block: MessageBlock.Code) {
+    val palette = ronovaPalette
     val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     var isCopied by remember { mutableStateOf(false) }
@@ -200,10 +196,10 @@ fun CodeBlockView(block: MessageBlock.Code) {
                 .padding(vertical = 4.dp),
             shape = RoundedCornerShape(8.dp),
             colors = CardDefaults.cardColors(
-                containerColor = SmokedCrimsonSlate
+                containerColor = palette.surfaceCard
             ),
             border = CardDefaults.outlinedCardBorder().copy(
-                brush = SolidColor(CrimsonBorderSubtle),
+                brush = SolidColor(palette.borderSubtle),
                 width = 1.dp
             )
         ) {
@@ -212,7 +208,7 @@ fun CodeBlockView(block: MessageBlock.Code) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ElevatedCrimsonSlate)
+                        .background(palette.surfaceElevated)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -220,7 +216,7 @@ fun CodeBlockView(block: MessageBlock.Code) {
                     Text(
                         text = (block.language ?: "code").uppercase(),
                         style = MaterialTheme.typography.labelSmall,
-                        color = RonovaCrimson,
+                        color = palette.accent,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp
                     )
@@ -251,7 +247,7 @@ fun CodeBlockView(block: MessageBlock.Code) {
                     }
                 }
 
-                HorizontalDivider(color = CrimsonBorderSubtle, thickness = 0.5.dp)
+                HorizontalDivider(color = palette.borderSubtle, thickness = 0.5.dp)
 
                 // Scrollable Code Content
                 Box(
@@ -266,7 +262,7 @@ fun CodeBlockView(block: MessageBlock.Code) {
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp,
                             lineHeight = 19.sp,
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr)
                         )
                     }
@@ -285,6 +281,7 @@ fun CodeBlockView(block: MessageBlock.Code) {
  */
 @Composable
 fun LatexBlockView(block: MessageBlock.LatexBlock) {
+    val palette = ronovaPalette
     val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     var isCopied by remember { mutableStateOf(false) }
@@ -304,10 +301,10 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
                 .testTag("latex_block_card"),
             shape = RoundedCornerShape(10.dp),
             colors = CardDefaults.cardColors(
-                containerColor = SmokedCrimsonSlate.copy(alpha = 0.92f)
+                containerColor = palette.surfaceCard.copy(alpha = 0.92f)
             ),
             border = CardDefaults.outlinedCardBorder().copy(
-                brush = SolidColor(RonovaCrimson.copy(alpha = 0.55f)),
+                brush = SolidColor(palette.accent.copy(alpha = 0.55f)),
                 width = 1.dp
             )
         ) {
@@ -329,13 +326,13 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
                         Icon(
                             imageVector = Icons.Default.Functions,
                             contentDescription = strings.equationBadge,
-                            tint = RonovaCrimson,
+                            tint = palette.accent,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = strings.equationBadge,
                             style = MaterialTheme.typography.labelSmall,
-                            color = RonovaCrimson,
+                            color = palette.accent,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
@@ -388,7 +385,7 @@ fun LatexBlockView(block: MessageBlock.LatexBlock) {
                                 fontSize = 17.sp,
                                 lineHeight = 26.sp
                             ),
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             modifier = Modifier.padding(vertical = 4.dp)
                         )
                     }
@@ -410,6 +407,7 @@ fun ImageBlockView(
     imageLoader: ImageLoader? = null,
     onImageClick: ((MessageBlock.ImageBlock) -> Unit)? = null
 ) {
+    val palette = ronovaPalette
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val resolvedLoader = imageLoader ?: remember(context) { ImageLoader(context) }
@@ -430,8 +428,8 @@ fun ImageBlockView(
             }
             .testTag("inline_markdown_image"),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-        border = BorderStroke(0.75.dp, CrimsonBorderSubtle)
+        colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+        border = BorderStroke(0.75.dp, palette.borderSubtle)
     ) {
         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(
@@ -439,7 +437,7 @@ fun ImageBlockView(
                     .fillMaxWidth()
                     .heightIn(min = 96.dp, max = 320.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(ElevatedCrimsonSlate),
+                    .background(palette.surfaceElevated),
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
@@ -457,8 +455,8 @@ fun ImageBlockView(
 
                 if (loadState == InlineImageLoadState.LOADING) {
                     LinearProgressIndicator(
-                        color = RonovaCrimson,
-                        trackColor = ElevatedCrimsonSlate,
+                        color = palette.accent,
+                        trackColor = palette.surfaceElevated,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
@@ -479,7 +477,7 @@ fun ImageBlockView(
                         Text(
                             text = block.caption ?: "Unable to load image",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MutedAsh,
+                            color = palette.textSecondary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -491,14 +489,14 @@ fun ImageBlockView(
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
                         .clip(CircleShape)
-                        .background(AbyssObsidian.copy(alpha = 0.72f))
-                        .border(0.5.dp, CrimsonBorderSubtle, CircleShape)
+                        .background(palette.background.copy(alpha = 0.72f))
+                        .border(0.5.dp, palette.borderSubtle, CircleShape)
                         .padding(5.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ZoomIn,
                         contentDescription = strings.tapToZoom,
-                        tint = PaleSilverIvory,
+                        tint = palette.textPrimary,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -519,7 +517,7 @@ fun ImageBlockView(
                             textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
                             textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
                         ),
-                        color = PaleSilverIvory.copy(alpha = 0.88f),
+                        color = palette.textPrimary.copy(alpha = 0.88f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -528,7 +526,7 @@ fun ImageBlockView(
                     Text(
                         text = strings.tapToZoom,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedAsh,
+                        color = palette.textSecondary,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -557,6 +555,7 @@ fun ChecklistBlockView(
     blockIndex: Int = 0,
     stateStore: ChecklistStateStore? = null
 ) {
+    val palette = ronovaPalette
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val resolvedStore = stateStore ?: remember(context) { ChecklistStateStore.getInstance(context) }
@@ -594,6 +593,7 @@ fun ChecklistBlockView(
     val doneCount = block.items.indices.count { idx -> checkedStates[idx] ?: block.items[idx].checked }
     val totalCount = block.items.size
     val headerTitle = block.title?.takeIf { it.isNotBlank() } ?: strings.uiToolChecklist
+    val inlineCodeBg = palette.accentMuted.copy(alpha = 0.35f)
 
     Card(
         modifier = Modifier
@@ -601,14 +601,14 @@ fun ChecklistBlockView(
             .padding(vertical = 4.dp)
             .testTag("ui_checklist_card"),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-        border = BorderStroke(0.85.dp, CrimsonBorderSubtle)
+        colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+        border = BorderStroke(0.85.dp, palette.borderSubtle)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ElevatedCrimsonSlate)
+                    .background(palette.surfaceElevated)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -617,7 +617,7 @@ fun ChecklistBlockView(
                     text = headerTitle,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -627,16 +627,16 @@ fun ChecklistBlockView(
                     text = "$doneCount/$totalCount ${strings.checklistCompletedLabel}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (doneCount == totalCount && totalCount > 0) StatusSuccessEmerald else HorizonFlare,
+                    color = if (doneCount == totalCount && totalCount > 0) StatusSuccessEmerald else palette.accentFlare,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(RonovaCrimson.copy(alpha = 0.16f))
+                        .background(palette.accent.copy(alpha = 0.16f))
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                         .testTag("checklist_progress_badge")
                 )
             }
 
-            HorizontalDivider(color = CrimsonBorderSubtle, thickness = 0.5.dp)
+            HorizontalDivider(color = palette.borderSubtle, thickness = 0.5.dp)
 
             Column(
                 modifier = Modifier
@@ -663,19 +663,23 @@ fun ChecklistBlockView(
                             onCheckedChange = { next -> toggleItem(idx, next) },
                             modifier = Modifier.testTag("checklist_checkbox_$idx"),
                             colors = CheckboxDefaults.colors(
-                                checkedColor = RonovaCrimson,
-                                uncheckedColor = HorizonFlare.copy(alpha = 0.8f),
-                                checkmarkColor = Color.White
+                                checkedColor = palette.accent,
+                                uncheckedColor = palette.accentFlare.copy(alpha = 0.8f),
+                                checkmarkColor = palette.onAccent
                             )
                         )
                         Text(
-                            text = parseInlineMarkdown(item.text),
+                            text = parseInlineMarkdown(
+                                text = item.text,
+                                mathColor = palette.accentFlare,
+                                codeBgColor = inlineCodeBg
+                            ),
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
                                 textAlign = if (isRtl) TextAlign.Right else TextAlign.Left,
                                 textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None
                             ),
-                            color = if (isChecked) MutedAsh else PaleSilverIvory,
+                            color = if (isChecked) palette.textSecondary else palette.textPrimary,
                             lineHeight = 20.sp,
                             modifier = Modifier.weight(1f)
                         )
@@ -718,6 +722,8 @@ fun MarkdownBlockView(
     content: String,
     textColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
+    val palette = ronovaPalette
+    val inlineCodeBg = palette.accentMuted.copy(alpha = 0.35f)
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -749,7 +755,11 @@ fun MarkdownBlockView(
                         }
                         val bottomPad = if (level == 1) 4.dp else 2.dp
                         Text(
-                            text = parseInlineMarkdown(headingText),
+                            text = parseInlineMarkdown(
+                                text = headingText,
+                                mathColor = palette.accentFlare,
+                                codeBgColor = inlineCodeBg
+                            ),
                             style = baseStyle.copy(
                                 fontWeight = FontWeight.Bold,
                                 textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
@@ -778,12 +788,16 @@ fun MarkdownBlockView(
                                 modifier = Modifier
                                     .width(4.dp)
                                     .height(22.dp)
-                                    .background(RonovaCrimson, RoundedCornerShape(2.dp))
+                                    .background(palette.accent, RoundedCornerShape(2.dp))
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
                         Text(
-                            text = parseInlineMarkdown(quoteText),
+                            text = parseInlineMarkdown(
+                                text = quoteText,
+                                mathColor = palette.accentFlare,
+                                codeBgColor = inlineCodeBg
+                            ),
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontStyle = FontStyle.Italic,
                                 textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
@@ -799,7 +813,7 @@ fun MarkdownBlockView(
                                 modifier = Modifier
                                     .width(4.dp)
                                     .height(22.dp)
-                                    .background(RonovaCrimson, RoundedCornerShape(2.dp))
+                                    .background(palette.accent, RoundedCornerShape(2.dp))
                             )
                         }
                     }
@@ -817,12 +831,16 @@ fun MarkdownBlockView(
                             Text(
                                 text = "•",
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = RonovaCrimson,
+                                color = palette.accent,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Text(
-                            text = parseInlineMarkdown(itemText),
+                            text = parseInlineMarkdown(
+                                text = itemText,
+                                mathColor = palette.accentFlare,
+                                codeBgColor = inlineCodeBg
+                            ),
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
                                 textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
@@ -836,7 +854,7 @@ fun MarkdownBlockView(
                             Text(
                                 text = "•",
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = RonovaCrimson,
+                                color = palette.accent,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -858,11 +876,15 @@ fun MarkdownBlockView(
                                 text = num,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
-                                color = RonovaCrimson
+                                color = palette.accent
                             )
                         }
                         Text(
-                            text = parseInlineMarkdown(rest),
+                            text = parseInlineMarkdown(
+                                text = rest,
+                                mathColor = palette.accentFlare,
+                                codeBgColor = inlineCodeBg
+                            ),
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
                                 textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
@@ -877,7 +899,7 @@ fun MarkdownBlockView(
                                 text = num,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
-                                color = RonovaCrimson
+                                color = palette.accent
                             )
                         }
                     }
@@ -921,7 +943,11 @@ fun MarkdownBlockView(
                         val fullParagraph = paragraphLines.joinToString("\n")
                         val isRtl = isRtlText(fullParagraph)
                         Text(
-                            text = parseInlineMarkdown(fullParagraph),
+                            text = parseInlineMarkdown(
+                                text = fullParagraph,
+                                mathColor = palette.accentFlare,
+                                codeBgColor = inlineCodeBg
+                            ),
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
                                 textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
@@ -1062,36 +1088,38 @@ fun renderMathSymbols(latex: String): String {
         .replace("\\{", "{")
         .replace("\\}", "}")
 
-    // 10. Sets and logic
+    // 10. Sets and logic (longest-match first so \subseteq isn't clobbered by \subset)
     result = result
-        .replace("\\in", "∈")
         .replace("\\notin", "∉")
-        .replace("\\subset", "⊂")
+        .replace("\\in", "∈")
         .replace("\\subseteq", "⊆")
-        .replace("\\supset", "⊃")
+        .replace("\\subset", "⊂")
         .replace("\\supseteq", "⊇")
+        .replace("\\supset", "⊃")
         .replace("\\cup", "∪")
         .replace("\\cap", "∩")
         .replace("\\setminus", "\\")
         .replace("\\emptyset", "∅")
         .replace("\\forall", "∀")
-        .replace("\\exists", "∃")
         .replace("\\nexists", "∄")
+        .replace("\\exists", "∃")
         .replace("\\neg", "¬")
         .replace("\\land", "∧")
         .replace("\\lor", "∨")
 
     // 11. Arrows
     result = result
-        .replace("\\leftrightarrow", "↔")
+        .replace("\\Longleftrightarrow", "⇔")
         .replace("\\Leftrightarrow", "⇔")
+        .replace("\\leftrightarrow", "↔")
+        .replace("\\longrightarrow", "→")
         .replace("\\rightarrow", "→")
         .replace("\\leftarrow", "←")
         .replace("\\Rightarrow", "⇒")
         .replace("\\Leftarrow", "⇐")
         .replace("\\iff", "⇔")
-        .replace("\\to", "→")
         .replace("\\mapsto", "↦")
+        .replace("\\to", "→")
 
     // 12. Spacing macros
     result = result
@@ -1247,7 +1275,11 @@ private fun toSuperscript(str: String): String {
         '0' to '⁰', '1' to '¹', '2' to '²', '3' to '³', '4' to '⁴',
         '5' to '⁵', '6' to '⁶', '7' to '⁷', '8' to '⁸', '9' to '⁹',
         '+' to '⁺', '-' to '⁻', '=' to '⁼', '(' to '⁽', ')' to '⁾',
-        'n' to 'ⁿ', 'i' to 'ⁱ', 'x' to 'ˣ', 'y' to 'ʸ', 't' to 'ᵗ'
+        'a' to 'ᵃ', 'b' to 'ᵇ', 'c' to 'ᶜ', 'd' to 'ᵈ', 'e' to 'ᵉ',
+        'f' to 'ᶠ', 'g' to 'ᵍ', 'h' to 'ʰ', 'i' to 'ⁱ', 'j' to 'ʲ',
+        'k' to 'ᵏ', 'l' to 'ˡ', 'm' to 'ᵐ', 'n' to 'ⁿ', 'o' to 'ᵒ',
+        'p' to 'ᵖ', 'r' to 'ʳ', 's' to 'ˢ', 't' to 'ᵗ', 'u' to 'ᵘ',
+        'v' to 'ᵛ', 'w' to 'ʷ', 'x' to 'ˣ', 'y' to 'ʸ', 'z' to 'ᶻ'
     )
     if (str.all { map.containsKey(it) }) {
         return str.map { map[it] ?: it }.joinToString("")
@@ -1260,9 +1292,10 @@ private fun toSubscript(str: String): String {
         '0' to '₀', '1' to '₁', '2' to '₂', '3' to '₃', '4' to '₄',
         '5' to '₅', '6' to '₆', '7' to '₇', '8' to '₈', '9' to '₉',
         '+' to '₊', '-' to '₋', '=' to '₌', '(' to '₍', ')' to '₎',
-        'a' to 'ₐ', 'e' to 'ₑ', 'i' to 'ᵢ', 'j' to 'ⱼ', 'k' to 'ₖ',
-        'm' to 'ₘ', 'n' to 'ₙ', 'p' to 'ₚ', 's' to 'ₛ', 't' to 'ₜ',
-        'x' to 'ₓ'
+        'a' to 'ₐ', 'e' to 'ₑ', 'h' to 'ₕ', 'i' to 'ᵢ', 'j' to 'ⱼ',
+        'k' to 'ₖ', 'l' to 'ₗ', 'm' to 'ₘ', 'n' to 'ₙ', 'o' to 'ₒ',
+        'p' to 'ₚ', 'r' to 'ᵣ', 's' to 'ₛ', 't' to 'ₜ', 'u' to 'ᵤ',
+        'v' to 'ᵥ', 'x' to 'ₓ'
     )
     if (str.all { map.containsKey(it) }) {
         return str.map { map[it] ?: it }.joinToString("")
@@ -1270,15 +1303,52 @@ private fun toSubscript(str: String): String {
     return str
 }
 
+private const val BIDI_LRI = "\u2066"
+private const val BIDI_PDI = "\u2069"
+
+private fun hasInlineMathSignals(trimmedInner: String): Boolean {
+    if (trimmedInner.isEmpty()) return false
+    if (trimmedInner.length == 1 && trimmedInner[0].isLetter()) return true
+    return trimmedInner.any { ch ->
+        ch == '\\' ||
+            ch == '_' ||
+            ch == '^' ||
+            ch == '{' ||
+            ch == '}' ||
+            ch == '=' ||
+            ch == '+' ||
+            ch == '-' ||
+            ch == '*' ||
+            ch == '/' ||
+            ch == '<' ||
+            ch == '>' ||
+            ch == '|' ||
+            ch == '(' ||
+            ch == ')' ||
+            ch in 'α'..'ω' ||
+            ch in 'Α'..'Ω'
+    }
+}
+
 /**
  * Parses inline formatting: **bold**, *italic*, `code`, \(inline math\), and $inline math$
- * Carefully guards against plain currency (e.g. $50, $100 and $200).
+ * Carefully guards against plain currency (e.g. $50, $100 and $200) and isolates math LTR inside RTL prose.
  */
-fun parseInlineMarkdown(text: String): AnnotatedString {
+fun parseInlineMarkdown(
+    text: String,
+    mathColor: Color = HorizonFlare,
+    codeBgColor: Color = RonovaCrimsonMuted.copy(alpha = 0.35f)
+): AnnotatedString {
+    val isRtlContext = isRtlText(text)
     return buildAnnotatedString {
         var cursor = 0
         while (cursor < text.length) {
             when {
+                // Escaped dollar sign: \$ -> literal $
+                text.startsWith("\\$", cursor) -> {
+                    append('$')
+                    cursor += 2
+                }
                 // Bold: **text**
                 text.startsWith("**", cursor) -> {
                     val end = text.indexOf("**", cursor + 2)
@@ -1299,7 +1369,7 @@ fun parseInlineMarkdown(text: String): AnnotatedString {
                         withStyle(
                             SpanStyle(
                                 fontFamily = FontFamily.Monospace,
-                                background = RonovaCrimsonMuted.copy(alpha = 0.35f),
+                                background = codeBgColor,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -1335,10 +1405,10 @@ fun parseInlineMarkdown(text: String): AnnotatedString {
                             SpanStyle(
                                 fontFamily = FontFamily.Serif,
                                 fontStyle = FontStyle.Italic,
-                                color = HorizonFlare
+                                color = mathColor
                             )
                         ) {
-                            append(rendered)
+                            append(if (isRtlContext) "$BIDI_LRI$rendered$BIDI_PDI" else rendered)
                         }
                         cursor = end + 2
                     } else {
@@ -1346,7 +1416,7 @@ fun parseInlineMarkdown(text: String): AnnotatedString {
                         cursor++
                     }
                 }
-                // Inline Math: $math$ (guarded against currency $50 and escaped \$)
+                // Inline Math: $math$ (supports spaced $ \rho_{air} $ while guarding currency $50 / $100 and $200)
                 text.startsWith("$", cursor) &&
                     !text.startsWith("$$", cursor) &&
                     (cursor == 0 || text[cursor - 1] != '\\') -> {
@@ -1354,21 +1424,25 @@ fun parseInlineMarkdown(text: String): AnnotatedString {
                     val end = text.indexOf('$', cursor + 1)
                     if (end != -1 && end < nextNewline && end > cursor + 1) {
                         val inner = text.substring(cursor + 1, end)
-                        // Verify this is not currency like $50 or $10.50
-                        val isCurrency = CURRENCY_AMOUNT_REGEX.matches(inner) ||
-                            (inner.startsWith(" ") || inner.endsWith(" ")) ||
-                            CURRENCY_PROSE_REGEX.matches(inner)
+                        val trimmedInner = inner.trim()
+                        val hasMathSignals = hasInlineMathSignals(trimmedInner)
+                        val leadingNum = trimmedInner.substringBefore(' ')
+                        val isCurrency = trimmedInner.isEmpty() ||
+                            CURRENCY_AMOUNT_REGEX.matches(trimmedInner) ||
+                            ((inner.startsWith(" ") || inner.endsWith(" ")) && !hasMathSignals) ||
+                            (CURRENCY_PROSE_REGEX.matches(inner.lowercase()) && !hasMathSignals) ||
+                            (CURRENCY_AMOUNT_REGEX.matches(leadingNum) && !hasMathSignals)
 
                         if (!isCurrency) {
-                            val rendered = renderMathSymbols(inner.trim())
+                            val rendered = renderMathSymbols(trimmedInner)
                             withStyle(
                                 SpanStyle(
                                     fontFamily = FontFamily.Serif,
                                     fontStyle = FontStyle.Italic,
-                                    color = HorizonFlare
+                                    color = mathColor
                                 )
                             ) {
-                                append(rendered)
+                                append(if (isRtlContext) "$BIDI_LRI$rendered$BIDI_PDI" else rendered)
                             }
                             cursor = end + 1
                         } else {
@@ -1465,7 +1539,11 @@ fun isUserMessageCollapsible(
  * for collapsed user messages so mathematical symbols and inline expressions
  * render cleanly within the 4-line collapsed preview.
  */
-fun buildCollapsedUserMessagePreview(blocks: List<MessageBlock>): AnnotatedString {
+fun buildCollapsedUserMessagePreview(
+    blocks: List<MessageBlock>,
+    mathColor: Color = HorizonFlare,
+    codeBgColor: Color = RonovaCrimsonMuted.copy(alpha = 0.35f)
+): AnnotatedString {
     return buildAnnotatedString {
         var isFirstLine = true
         fun appendLineBreakIfNeeded() {
@@ -1485,10 +1563,10 @@ fun buildCollapsedUserMessagePreview(blocks: List<MessageBlock>): AnnotatedStrin
                         if (headingMatch != null) {
                             val headingText = headingMatch.groupValues[2].trim()
                             withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                                append(parseInlineMarkdown(headingText))
+                                append(parseInlineMarkdown(headingText, mathColor = mathColor, codeBgColor = codeBgColor))
                             }
                         } else {
-                            append(parseInlineMarkdown(rawLine))
+                            append(parseInlineMarkdown(rawLine, mathColor = mathColor, codeBgColor = codeBgColor))
                         }
                     }
                 }
@@ -1501,7 +1579,7 @@ fun buildCollapsedUserMessagePreview(blocks: List<MessageBlock>): AnnotatedStrin
                             SpanStyle(
                                 fontFamily = FontFamily.Serif,
                                 fontStyle = FontStyle.Italic,
-                                color = HorizonFlare
+                                color = mathColor
                             )
                         ) {
                             append(mLine)
@@ -1514,7 +1592,7 @@ fun buildCollapsedUserMessagePreview(blocks: List<MessageBlock>): AnnotatedStrin
                         withStyle(
                             SpanStyle(
                                 fontFamily = FontFamily.Monospace,
-                                background = RonovaCrimsonMuted.copy(alpha = 0.35f),
+                                background = codeBgColor,
                                 fontSize = 13.sp
                             )
                         ) {
@@ -1565,6 +1643,7 @@ fun buildCollapsedUserMessagePreview(blocks: List<MessageBlock>): AnnotatedStrin
  */
 @Composable
 fun TableBlockView(block: MessageBlock.Table) {
+    val palette = ronovaPalette
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -1582,7 +1661,7 @@ fun TableBlockView(block: MessageBlock.Table) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // Header Row
                 Row(
-                    modifier = Modifier.background(RonovaCrimson.copy(alpha = 0.15f), RoundedCornerShape(4.dp)),
+                    modifier = Modifier.background(palette.accent.copy(alpha = 0.15f), RoundedCornerShape(4.dp)),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     block.columns.forEach { col ->
@@ -1594,7 +1673,7 @@ fun TableBlockView(block: MessageBlock.Table) {
                                 textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
                                 textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
                             ),
-                            color = RonovaCrimson,
+                            color = palette.accent,
                             modifier = Modifier
                                 .widthIn(min = 90.dp)
                                 .padding(horizontal = 8.dp, vertical = 6.dp)

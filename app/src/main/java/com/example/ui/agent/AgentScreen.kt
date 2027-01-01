@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
@@ -68,11 +69,13 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,19 +100,12 @@ import com.example.domain.agent.AgentStepLogEntry
 import com.example.domain.agent.AgentStepStatus
 import com.example.domain.ronova.RonovaServerState
 import com.example.localization.LocalAppStrings
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
 import com.example.ui.theme.StatusWarningOrange
+import com.example.ui.theme.ronovaPalette
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -133,6 +129,7 @@ fun AgentScreen(
 
     val context = LocalContext.current
     val strings = LocalAppStrings.current
+    val palette = ronovaPalette
     val lifecycleOwner = LocalLifecycleOwner.current
     var refreshTick by remember { mutableIntStateOf(0) }
 
@@ -184,12 +181,12 @@ fun AgentScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = AbyssObsidian,
+        containerColor = palette.background,
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AbyssObsidian)
+                    .background(palette.background)
                     .statusBarsPadding()
             ) {
                 Row(
@@ -206,7 +203,7 @@ fun AgentScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = strings.back,
-                            tint = PaleSilverIvory
+                            tint = palette.textPrimary
                         )
                     }
 
@@ -224,7 +221,7 @@ fun AgentScreen(
                                     .clip(CircleShape)
                                     .background(
                                         when {
-                                            uiState.isRunning -> RonovaCrimson
+                                            uiState.isRunning -> palette.accent
                                             serverState.isConnected -> StatusSuccessEmerald
                                             else -> StatusErrorCrimson
                                         }
@@ -237,7 +234,7 @@ fun AgentScreen(
                                 text = strings.ronovaAgentTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                         }
                         Text(
@@ -248,7 +245,7 @@ fun AgentScreen(
                             },
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 11.sp,
-                            color = MutedAsh,
+                            color = palette.textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -261,7 +258,7 @@ fun AgentScreen(
                         Icon(
                             imageVector = Icons.Default.Security,
                             contentDescription = "Agent Permissions",
-                            tint = if (hasCriticalPermissionGap) GazeGold else PaleSilverIvory
+                            tint = if (hasCriticalPermissionGap) GazeGold else palette.textPrimary
                         )
                     }
                 }
@@ -296,10 +293,10 @@ fun AgentScreen(
                     item(key = "preflight_banner") {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = SmokedCrimsonSlate,
+                            color = palette.surfaceCard,
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (hasCriticalPermissionGap) GazeGold.copy(alpha = 0.65f) else CrimsonBorderSubtle
+                                color = if (hasCriticalPermissionGap) GazeGold.copy(alpha = 0.65f) else palette.borderSubtle
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -315,7 +312,7 @@ fun AgentScreen(
                                 Icon(
                                     imageVector = Icons.Default.WarningAmber,
                                     contentDescription = null,
-                                    tint = if (hasCriticalPermissionGap) GazeGold else HorizonFlare,
+                                    tint = if (hasCriticalPermissionGap) GazeGold else palette.accentFlare,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -332,19 +329,19 @@ fun AgentScreen(
                                         },
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = PaleSilverIvory
+                                        color = palette.textPrimary
                                     )
                                     Text(
                                         text = "Missing: ${missingParts.joinToString(" • ")}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MutedAsh
+                                        color = palette.textMuted
                                     )
                                 }
                                 OutlinedButton(
                                     onClick = onOpenPermissions,
-                                    border = BorderStroke(1.dp, if (hasCriticalPermissionGap) GazeGold else RonovaCrimson),
+                                    border = BorderStroke(1.dp, if (hasCriticalPermissionGap) GazeGold else palette.accent),
                                     colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = if (hasCriticalPermissionGap) GazeGold else HorizonFlare
+                                        contentColor = if (hasCriticalPermissionGap) GazeGold else palette.accentFlare
                                     ),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -385,7 +382,7 @@ fun AgentScreen(
                                 Text(
                                     text = uiState.errorMessage,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = PaleSilverIvory,
+                                    color = palette.textPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
@@ -395,7 +392,7 @@ fun AgentScreen(
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "Dismiss error",
-                                        tint = MutedAsh,
+                                        tint = palette.textMuted,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -408,8 +405,8 @@ fun AgentScreen(
                 item(key = "goal_card") {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = SmokedCrimsonSlate,
-                        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                        color = palette.surfaceCard,
+                        border = BorderStroke(1.dp, palette.borderSubtle),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("agent_goal_card")
@@ -423,7 +420,7 @@ fun AgentScreen(
                                     text = uiState.goal,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = PaleSilverIvory,
+                                    color = palette.textPrimary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -435,7 +432,7 @@ fun AgentScreen(
                                         Text(
                                             text = "What should Ronova do on your phone?",
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = MutedAsh
+                                            color = palette.textMuted
                                         )
                                     },
                                     maxLines = 3,
@@ -448,13 +445,13 @@ fun AgentScreen(
                                         }
                                     ),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = RonovaCrimson,
-                                        unfocusedBorderColor = CrimsonBorderSubtle,
-                                        focusedTextColor = PaleSilverIvory,
-                                        unfocusedTextColor = PaleSilverIvory,
-                                        cursorColor = HorizonFlare,
-                                        focusedContainerColor = AbyssObsidian.copy(alpha = 0.65f),
-                                        unfocusedContainerColor = AbyssObsidian.copy(alpha = 0.65f)
+                                        focusedBorderColor = palette.accent,
+                                        unfocusedBorderColor = palette.borderSubtle,
+                                        focusedTextColor = palette.textPrimary,
+                                        unfocusedTextColor = palette.textPrimary,
+                                        cursorColor = palette.accentFlare,
+                                        focusedContainerColor = palette.background.copy(alpha = 0.65f),
+                                        unfocusedContainerColor = palette.background.copy(alpha = 0.65f)
                                     ),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
@@ -474,19 +471,19 @@ fun AgentScreen(
                                         Icon(
                                             imageVector = Icons.Default.Shield,
                                             contentDescription = null,
-                                            tint = if (uiState.safetyMode == AgentSafetyMode.ASK) HorizonFlare else MutedAsh,
+                                            tint = if (uiState.safetyMode == AgentSafetyMode.ASK) palette.accentFlare else palette.textMuted,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
                                             text = "Safety",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MutedAsh
+                                            color = palette.textMuted
                                         )
                                         Row(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .background(AbyssObsidian)
-                                                .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(10.dp))
+                                                .background(palette.background)
+                                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(10.dp))
                                                 .padding(2.dp),
                                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
@@ -497,10 +494,10 @@ fun AgentScreen(
                                                         .heightIn(min = 48.dp)
                                                         .clip(RoundedCornerShape(8.dp))
                                                         .background(
-                                                            if (selected) ElevatedCrimsonSlate else Color.Transparent
+                                                            if (selected) palette.surfaceElevated else Color.Transparent
                                                         )
                                                         .then(
-                                                            if (selected) Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(8.dp))
+                                                            if (selected) Modifier.border(1.dp, palette.accent, RoundedCornerShape(8.dp))
                                                             else Modifier
                                                         )
                                                         .clickable { onSafetyModeChange(mode) }
@@ -514,7 +511,7 @@ fun AgentScreen(
                                                         text = mode.label,
                                                         style = MaterialTheme.typography.labelMedium,
                                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (selected) PaleSilverIvory else MutedAsh,
+                                                        color = if (selected) palette.textPrimary else palette.textMuted,
                                                         maxLines = 1
                                                     )
                                                 }
@@ -526,10 +523,10 @@ fun AgentScreen(
                                         onClick = onStartTask,
                                         enabled = uiState.goal.isNotBlank(),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = RonovaCrimson,
+                                            containerColor = palette.accent,
                                             contentColor = Color.White,
-                                            disabledContainerColor = ElevatedCrimsonSlate,
-                                            disabledContentColor = MutedAsh
+                                            disabledContainerColor = palette.surfaceElevated,
+                                            disabledContentColor = palette.textMuted
                                         ),
                                         shape = RoundedCornerShape(12.dp),
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -562,8 +559,8 @@ fun AgentScreen(
                                         quickPrompts.forEachIndexed { idx, sample ->
                                             Surface(
                                                 shape = RoundedCornerShape(999.dp),
-                                                color = AbyssObsidian,
-                                                border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                                                color = palette.background,
+                                                border = BorderStroke(1.dp, palette.borderSubtle),
                                                 modifier = Modifier
                                                     .heightIn(min = 48.dp)
                                                     .clip(RoundedCornerShape(999.dp))
@@ -577,7 +574,7 @@ fun AgentScreen(
                                                     Text(
                                                         text = sample,
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = PaleSilverIvory.copy(alpha = 0.88f),
+                                                        color = palette.textPrimary.copy(alpha = 0.88f),
                                                         maxLines = 1
                                                     )
                                                 }
@@ -594,10 +591,10 @@ fun AgentScreen(
                     item(key = "live_task_card_header") {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = SmokedCrimsonSlate,
+                            color = palette.surfaceCard,
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (uiState.isRunning) RonovaCrimson else CrimsonBorderSubtle
+                                color = if (uiState.isRunning) palette.accent else palette.borderSubtle
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -621,13 +618,13 @@ fun AgentScreen(
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Bold
                                             ),
-                                            color = if (uiState.isRunning) HorizonFlare else PaleSilverIvory,
+                                            color = if (uiState.isRunning) palette.accentFlare else palette.textPrimary,
                                             modifier = Modifier.testTag("agent_step_counter")
                                         )
                                         Text(
                                             text = uiState.statusMessage ?: uiState.currentThought.ifBlank { "Ready" },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MutedAsh,
+                                            color = palette.textMuted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -661,8 +658,8 @@ fun AgentScreen(
                                     .coerceIn(0f, 1f)
                                 LinearProgressIndicator(
                                     progress = { progressFraction },
-                                    color = if (uiState.isRunning) RonovaCrimson else StatusSuccessEmerald,
-                                    trackColor = AbyssObsidian,
+                                    color = if (uiState.isRunning) palette.accent else StatusSuccessEmerald,
+                                    trackColor = palette.background,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(5.dp)
@@ -672,8 +669,8 @@ fun AgentScreen(
                                 AnimatedVisibility(visible = uiState.isWaitingApproval) {
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = ElevatedCrimsonSlate,
-                                        border = BorderStroke(1.dp, RonovaCrimson),
+                                        color = palette.surfaceElevated,
+                                        border = BorderStroke(1.dp, palette.accent),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("agent_in_app_approval_card")
@@ -686,12 +683,12 @@ fun AgentScreen(
                                                 text = "APPROVAL REQUIRED • ${uiState.pendingApprovalActionLabel.orEmpty()}",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
-                                                color = HorizonFlare
+                                                color = palette.accentFlare
                                             )
                                             Text(
                                                 text = uiState.pendingApprovalReason ?: "Confirm before proceeding.",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = PaleSilverIvory
+                                                color = palette.textPrimary
                                             )
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
@@ -699,8 +696,8 @@ fun AgentScreen(
                                             ) {
                                                 OutlinedButton(
                                                     onClick = onDenyPending,
-                                                    border = BorderStroke(1.dp, CrimsonBorderSubtle),
-                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PaleSilverIvory),
+                                                    border = BorderStroke(1.dp, palette.borderSubtle),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                                                     shape = RoundedCornerShape(10.dp),
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -712,7 +709,7 @@ fun AgentScreen(
                                                 Button(
                                                     onClick = onApprovePending,
                                                     colors = ButtonDefaults.buttonColors(
-                                                        containerColor = RonovaCrimson,
+                                                        containerColor = palette.accent,
                                                         contentColor = Color.White
                                                     ),
                                                     shape = RoundedCornerShape(10.dp),
@@ -751,7 +748,7 @@ fun AgentScreen(
                                             Text(
                                                 text = uiState.finalResult,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = PaleSilverIvory
+                                                color = palette.textPrimary
                                             )
                                         }
                                     }
@@ -767,8 +764,8 @@ fun AgentScreen(
                     item(key = "idle_overview") {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = SmokedCrimsonSlate.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                            color = palette.surfaceCard.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, palette.borderSubtle),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("agent_idle_overview_card")
@@ -784,14 +781,14 @@ fun AgentScreen(
                                     modifier = Modifier
                                         .size(56.dp)
                                         .clip(CircleShape)
-                                        .background(ElevatedCrimsonSlate)
-                                        .border(1.dp, CrimsonBorderSubtle, CircleShape),
+                                        .background(palette.surfaceElevated)
+                                        .border(1.dp, palette.borderSubtle, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.PhoneAndroid,
                                         contentDescription = null,
-                                        tint = HorizonFlare,
+                                        tint = palette.accentFlare,
                                         modifier = Modifier.size(28.dp)
                                     )
                                 }
@@ -800,13 +797,13 @@ fun AgentScreen(
                                     text = "On-Device Phone Automation",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = "Ronova inspects screen elements via Accessibility, switches smoothly to a floating Kill Switch pill, and pauses for approval before risky actions.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             }
                         }
@@ -817,19 +814,31 @@ fun AgentScreen(
     }
 }
 
+internal fun isRawJsonPayload(detail: String?): Boolean {
+    val trimmed = detail?.trim().orEmpty()
+    if (trimmed.isEmpty()) return false
+    return (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]"))
+}
+
 @Composable
 private fun AgentStepLogRow(entry: AgentStepLogEntry) {
+    val palette = ronovaPalette
     val badgeColor = when (entry.status) {
-        AgentStepStatus.RUNNING -> HorizonFlare
+        AgentStepStatus.RUNNING -> palette.accentFlare
         AgentStepStatus.SUCCEEDED, AgentStepStatus.COMPLETED -> StatusSuccessEmerald
         AgentStepStatus.WAITING_APPROVAL -> GazeGold
         AgentStepStatus.DENIED -> StatusWarningOrange
         AgentStepStatus.FAILED -> StatusErrorCrimson
     }
+    val rawDetail = entry.detail?.trim().orEmpty()
+    val hasRawJson = remember(rawDetail) { isRawJsonPayload(rawDetail) }
+    var isJsonExpanded by remember(entry.stepId) { mutableStateOf(false) }
+
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = SmokedCrimsonSlate,
-        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+        color = palette.surfaceCard,
+        border = BorderStroke(1.dp, palette.borderSubtle),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("agent_step_log_${entry.stepId}")
@@ -851,13 +860,13 @@ private fun AgentStepLogRow(entry: AgentStepLogEntry) {
                     Text(
                         text = "#${entry.stepId}",
                         style = RonovaMonospaceStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                        color = HorizonFlare
+                        color = palette.accentFlare
                     )
                     Text(
                         text = entry.actionLabel,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -870,35 +879,86 @@ private fun AgentStepLogRow(entry: AgentStepLogEntry) {
                         )
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = badgeColor.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.65f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = entry.status.badgeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = badgeColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
+                    if (hasRawJson) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (isJsonExpanded) palette.accent.copy(alpha = 0.22f)
+                                    else palette.surfaceElevated
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isJsonExpanded) palette.accent else palette.borderSubtle,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .clickable { isJsonExpanded = !isJsonExpanded }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("agent_step_json_toggle_${entry.stepId}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "</>",
+                                style = RonovaMonospaceStyle.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = if (isJsonExpanded) palette.accentFlare else palette.textMuted
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = badgeColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.65f))
+                    ) {
+                        Text(
+                            text = entry.status.badgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
             if (entry.thought.isNotBlank()) {
                 Text(
                     text = entry.thought,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
             }
-            if (!entry.detail.isNullOrBlank()) {
+            if (rawDetail.isNotEmpty() && !hasRawJson) {
                 Text(
-                    text = entry.detail,
-                    style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                    color = PaleSilverIvory.copy(alpha = 0.72f),
+                    text = rawDetail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textPrimary.copy(alpha = 0.78f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            AnimatedVisibility(visible = hasRawJson && isJsonExpanded) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = palette.surfaceElevated,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("agent_step_json_payload_${entry.stepId}")
+                ) {
+                    Text(
+                        text = rawDetail,
+                        style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
+                        color = palette.textPrimary.copy(alpha = 0.84f),
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
             }
         }
     }

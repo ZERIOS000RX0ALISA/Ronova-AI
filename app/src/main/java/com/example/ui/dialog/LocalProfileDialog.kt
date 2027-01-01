@@ -78,13 +78,9 @@ import com.example.domain.ronova.RonovaServerState
 import com.example.ui.components.RONOVA_PRESET_AVATARS
 import com.example.ui.components.RonovaPresetAvatar
 import com.example.ui.onboarding.DEFAULT_ONBOARDING_TRAITS
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
+import com.example.ui.theme.ronovaPalette
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -116,6 +112,7 @@ fun LocalProfileDialog(
     var isAddTraitOpen by remember { mutableStateOf(false) }
     var customTraitText by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
+    val palette = ronovaPalette
 
     if (isAddTraitOpen) {
         AlertDialog(
@@ -123,9 +120,9 @@ fun LocalProfileDialog(
                 customTraitText = ""
                 isAddTraitOpen = false
             },
-            containerColor = SmokedCrimsonSlate,
-            titleContentColor = PaleSilverIvory,
-            textContentColor = PaleSilverIvory,
+            containerColor = palette.surfaceCard,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textPrimary,
             title = { Text("Add Persona Trait") },
             text = {
                 TextField(
@@ -156,7 +153,7 @@ fun LocalProfileDialog(
                         isAddTraitOpen = false
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = RonovaCrimson,
+                        containerColor = palette.accent,
                         contentColor = Color.White
                     ),
                     shape = RoundedCornerShape(10.dp),
@@ -175,7 +172,7 @@ fun LocalProfileDialog(
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Cancel", color = MutedAsh)
+                    Text("Cancel", color = palette.textMuted)
                 }
             }
         )
@@ -202,7 +199,7 @@ fun LocalProfileDialog(
                     .fillMaxWidth()
                     .widthIn(max = 540.dp),
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+                colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
                 Column(
@@ -225,12 +222,12 @@ fun LocalProfileDialog(
                                 text = "Local Profile",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                             Text(
                                 text = "Sovereign user identity & persona preferences",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                     }
@@ -250,14 +247,14 @@ fun LocalProfileDialog(
                         Icon(
                             imageVector = Icons.Default.FolderShared,
                             contentDescription = null,
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(16.dp)
                         )
                         val folderPreview = username.ifBlank { "<Username>" }
                         Text(
                             text = "Used for local memory partitioning under memory/$folderPreview/ on Ronova Server",
                             style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                            color = PaleSilverIvory.copy(alpha = 0.88f)
+                            color = palette.textPrimary.copy(alpha = 0.88f)
                         )
                     }
 
@@ -279,7 +276,7 @@ fun LocalProfileDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 letterSpacing = 1.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                             Row(
                                 modifier = Modifier
@@ -328,14 +325,14 @@ fun LocalProfileDialog(
                                 Icon(
                                     imageVector = Icons.Default.Person,
                                     contentDescription = null,
-                                    tint = MutedAsh
+                                    tint = palette.textMuted
                                 )
                             },
                             supportingText = {
                                 Text(
                                     text = "Alphanumeric, _ and - only (max 32 chars)",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -375,7 +372,7 @@ fun LocalProfileDialog(
                                     Icon(
                                         imageVector = Icons.Default.Email,
                                         contentDescription = null,
-                                        tint = MutedAsh
+                                        tint = palette.textMuted
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -397,7 +394,7 @@ fun LocalProfileDialog(
                                 Icon(
                                     imageVector = Icons.Default.Psychology,
                                     contentDescription = null,
-                                    tint = HorizonFlare,
+                                    tint = palette.accentFlare,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -405,7 +402,7 @@ fun LocalProfileDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     letterSpacing = 1.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             }
                             FlowRow(
@@ -444,11 +441,11 @@ fun LocalProfileDialog(
                                             .heightIn(min = 48.dp)
                                             .testTag("local_profile_trait_$trait"),
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = RonovaCrimson.copy(alpha = 0.22f),
-                                            selectedLabelColor = PaleSilverIvory,
-                                            selectedLeadingIconColor = HorizonFlare,
+                                            selectedContainerColor = palette.accent.copy(alpha = 0.22f),
+                                            selectedLabelColor = palette.textPrimary,
+                                            selectedLeadingIconColor = palette.accentFlare,
                                             containerColor = Color.White.copy(alpha = 0.05f),
-                                            labelColor = MutedAsh
+                                            labelColor = palette.textMuted
                                         ),
                                         border = FilterChipDefaults.filterChipBorder(
                                             enabled = true,
@@ -466,7 +463,7 @@ fun LocalProfileDialog(
                                         Icon(
                                             imageVector = Icons.Default.Add,
                                             contentDescription = null,
-                                            tint = HorizonFlare,
+                                            tint = palette.accentFlare,
                                             modifier = Modifier.size(15.dp)
                                         )
                                     },
@@ -474,15 +471,15 @@ fun LocalProfileDialog(
                                         Text(
                                             text = "+ Add Trait",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = PaleSilverIvory
+                                            color = palette.textPrimary
                                         )
                                     },
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("local_profile_add_trait_button"),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = RonovaCrimson.copy(alpha = 0.14f),
-                                        labelColor = PaleSilverIvory
+                                        containerColor = palette.accent.copy(alpha = 0.14f),
+                                        labelColor = palette.textPrimary
                                     ),
                                     border = FilterChipDefaults.filterChipBorder(
                                         enabled = true,
@@ -503,7 +500,7 @@ fun LocalProfileDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 letterSpacing = 1.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                             TextField(
                                 value = pin,
@@ -520,7 +517,7 @@ fun LocalProfileDialog(
                                     Icon(
                                         imageVector = Icons.Default.Lock,
                                         contentDescription = null,
-                                        tint = MutedAsh
+                                        tint = palette.textMuted
                                     )
                                 },
                                 trailingIcon = {
@@ -531,7 +528,7 @@ fun LocalProfileDialog(
                                         Icon(
                                             imageVector = if (isPinVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                             contentDescription = if (isPinVisible) "Hide PIN" else "Show PIN",
-                                            tint = MutedAsh
+                                            tint = palette.textMuted
                                         )
                                     }
                                 },
@@ -559,7 +556,7 @@ fun LocalProfileDialog(
                                     Icon(
                                         imageVector = Icons.Default.Lock,
                                         contentDescription = null,
-                                        tint = if (hasConfirmMismatch) StatusErrorCrimson else MutedAsh
+                                        tint = if (hasConfirmMismatch) StatusErrorCrimson else palette.textMuted
                                     )
                                 },
                                 trailingIcon = {
@@ -569,7 +566,7 @@ fun LocalProfileDialog(
                                         Icon(
                                             imageVector = if (isConfirmPinVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                             contentDescription = if (isConfirmPinVisible) "Hide Confirm PIN" else "Show Confirm PIN",
-                                            tint = MutedAsh
+                                            tint = palette.textMuted
                                         )
                                     }
                                 },
@@ -614,7 +611,7 @@ fun LocalProfileDialog(
                                 Text(
                                     text = err,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                             }
                         }
@@ -637,7 +634,7 @@ fun LocalProfileDialog(
                         ) {
                             Text(
                                 text = "Cancel",
-                                color = MutedAsh,
+                                color = palette.textMuted,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -672,7 +669,7 @@ fun LocalProfileDialog(
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = RonovaCrimson,
+                                containerColor = palette.accent,
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(12.dp),
@@ -701,10 +698,10 @@ private fun profileTextFieldColors() = TextFieldDefaults.colors(
     unfocusedIndicatorColor = Color.Transparent,
     disabledIndicatorColor = Color.Transparent,
     errorIndicatorColor = Color.Transparent,
-    focusedLabelColor = HorizonFlare,
-    unfocusedLabelColor = MutedAsh,
-    focusedTextColor = PaleSilverIvory,
-    unfocusedTextColor = PaleSilverIvory,
-    focusedPlaceholderColor = MutedAsh,
-    unfocusedPlaceholderColor = MutedAsh
+    focusedLabelColor = ronovaPalette.accentFlare,
+    unfocusedLabelColor = ronovaPalette.textMuted,
+    focusedTextColor = ronovaPalette.textPrimary,
+    unfocusedTextColor = ronovaPalette.textPrimary,
+    focusedPlaceholderColor = ronovaPalette.textMuted,
+    unfocusedPlaceholderColor = ronovaPalette.textMuted
 )

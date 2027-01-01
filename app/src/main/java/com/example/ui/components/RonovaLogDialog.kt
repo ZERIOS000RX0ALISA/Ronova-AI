@@ -68,8 +68,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.diagnostics.LogLevel
 import com.example.diagnostics.RonovaLogManager
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.RonovaPurple
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -85,6 +84,7 @@ import java.util.Locale
 fun RonovaLogDialog(
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     val logManager = remember { RonovaLogManager.getInstance() }
     val status by logManager.status.collectAsState()
     val clipboardManager = LocalClipboardManager.current
@@ -135,7 +135,7 @@ fun RonovaLogDialog(
                             showClearConfirmation = false
                         }
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = RonovaCrimson)
+                    colors = ButtonDefaults.textButtonColors(contentColor = palette.accent)
                 ) {
                     Text("Clear Local Logs", fontWeight = FontWeight.Bold)
                 }
@@ -180,13 +180,13 @@ fun RonovaLogDialog(
                             modifier = Modifier
                                 .size(32.dp)
                                 .clip(CircleShape)
-                                .background(RonovaPurple.copy(alpha = 0.2f)),
+                                .background(palette.accent.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.BugReport,
                                 contentDescription = null,
-                                tint = RonovaPurple,
+                                tint = palette.accent,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -239,7 +239,7 @@ fun RonovaLogDialog(
                         Icon(
                             imageVector = Icons.Default.Info,
                             contentDescription = null,
-                            tint = RonovaPurple,
+                            tint = palette.accent,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
@@ -255,7 +255,7 @@ fun RonovaLogDialog(
                 TabRow(
                     selectedTabIndex = selectedTab,
                     containerColor = Color.Transparent,
-                    contentColor = RonovaPurple
+                    contentColor = palette.accent
                 ) {
                     Tab(
                         selected = selectedTab == 0,
@@ -293,7 +293,7 @@ fun RonovaLogDialog(
                     Text(
                         text = msg,
                         style = MaterialTheme.typography.bodySmall,
-                        color = RonovaPurple,
+                        color = palette.accent,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(vertical = 4.dp)
                     )
@@ -309,7 +309,7 @@ fun RonovaLogDialog(
                 ) {
                     OutlinedButton(
                         onClick = { showClearConfirmation = true },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RonovaCrimson),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.accent),
                         modifier = Modifier.testTag("clear_logs_button")
                     ) {
                         Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -373,6 +373,7 @@ fun RonovaLogDialog(
 
 @Composable
 private fun DiagnosticOverviewTab(status: com.example.diagnostics.LogSystemStatus) {
+    val palette = ronovaPalette
     val scrollState = rememberScrollState()
     Column(
         modifier = Modifier
@@ -411,7 +412,7 @@ private fun DiagnosticOverviewTab(status: com.example.diagnostics.LogSystemStatu
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Default.Info, contentDescription = null, tint = RonovaPurple, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Info, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
                     Text("Local Diagnostic Summary", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
 
@@ -457,10 +458,10 @@ private fun DiagnosticOverviewTab(status: com.example.diagnostics.LogSystemStatu
                 }
                 Text("Last rotation: $lastExportStr", style = MaterialTheme.typography.bodySmall, fontSize = 11.sp)
                 status.lastExportPath?.let {
-                    Text("Saved to: $it", style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, color = RonovaPurple)
+                    Text("Saved to: $it", style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, color = palette.accent)
                 }
                 status.lastExportError?.let {
-                    Text("Last export warning: $it", style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, color = RonovaCrimson)
+                    Text("Last export warning: $it", style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, color = palette.accent)
                 }
             }
         }
@@ -474,6 +475,7 @@ private fun MetricCard(
     subtitle: String,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(10.dp),
@@ -481,7 +483,7 @@ private fun MetricCard(
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = RonovaPurple)
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.accent)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -520,6 +522,7 @@ private fun DiagnosticLogViewerTab(logText: String) {
 
 @Composable
 private fun DiagnosticIssuesTab(issues: List<com.example.diagnostics.LogEvent>) {
+    val palette = ronovaPalette
     if (issues.isEmpty()) {
         Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
             Text("No recent WARN or ERROR events recorded.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -531,11 +534,11 @@ private fun DiagnosticIssuesTab(issues: List<com.example.diagnostics.LogEvent>) 
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (issue.level == LogLevel.ERROR) RonovaCrimson.copy(alpha = 0.15f) else Color(0xFFFBBF24).copy(alpha = 0.15f)
+                        containerColor = if (issue.level == LogLevel.ERROR) palette.accent.copy(alpha = 0.15f) else Color(0xFFFBBF24).copy(alpha = 0.15f)
                     ),
                     border = CardDefaults.outlinedCardBorder().copy(
                         brush = androidx.compose.ui.graphics.SolidColor(
-                            if (issue.level == LogLevel.ERROR) RonovaCrimson.copy(alpha = 0.5f) else Color(0xFFFBBF24).copy(alpha = 0.5f)
+                            if (issue.level == LogLevel.ERROR) palette.accent.copy(alpha = 0.5f) else Color(0xFFFBBF24).copy(alpha = 0.5f)
                         )
                     )
                 ) {
@@ -549,7 +552,7 @@ private fun DiagnosticIssuesTab(issues: List<com.example.diagnostics.LogEvent>) 
                                 text = "[${issue.level}] ${issue.eventName}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (issue.level == LogLevel.ERROR) RonovaCrimson else Color(0xFFFBBF24)
+                                color = if (issue.level == LogLevel.ERROR) palette.accent else Color(0xFFFBBF24)
                             )
                             val timeStr = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(issue.timestamp))
                             Text(timeStr, style = MaterialTheme.typography.bodySmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

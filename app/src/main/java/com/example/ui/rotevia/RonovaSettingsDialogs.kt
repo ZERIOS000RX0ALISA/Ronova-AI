@@ -38,13 +38,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.agent.InstalledAppInfo
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusWarningOrange
+import com.example.ui.theme.ronovaPalette
 
 @Composable
 fun AppBlacklistPickerDialog(
@@ -56,6 +51,7 @@ fun AppBlacklistPickerDialog(
     var selected by remember(initialSelected) { mutableStateOf(initialSelected) }
     var search by remember { mutableStateOf("") }
     var manualPkg by remember { mutableStateOf("") }
+    val palette = ronovaPalette
 
     val filteredApps = remember(installedApps, search, selected) {
         val q = search.trim().lowercase()
@@ -72,9 +68,9 @@ fun AppBlacklistPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = {
             Text(
                 text = "App Blacklist (${selected.size})",
@@ -87,18 +83,18 @@ fun AppBlacklistPickerDialog(
                 Text(
                     text = "Blocked strictly on-device before any screen text, OCR, notification, or Shizuku command leaves your phone.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    placeholder = { Text("Search apps or package name", color = MutedAsh) },
+                    placeholder = { Text("Search apps or package name", color = palette.textMuted) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = RonovaCrimson,
-                        unfocusedBorderColor = CrimsonBorderSubtle,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -112,13 +108,13 @@ fun AppBlacklistPickerDialog(
                     OutlinedTextField(
                         value = manualPkg,
                         onValueChange = { manualPkg = it.trim() },
-                        placeholder = { Text("Add pkg (e.g. com.bank)", color = MutedAsh) },
+                        placeholder = { Text("Add pkg (e.g. com.bank)", color = palette.textMuted) },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = RonovaCrimson,
-                            unfocusedBorderColor = CrimsonBorderSubtle,
-                            focusedTextColor = PaleSilverIvory,
-                            unfocusedTextColor = PaleSilverIvory
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.borderSubtle,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -135,7 +131,7 @@ fun AppBlacklistPickerDialog(
                             .heightIn(min = 48.dp)
                             .testTag("blacklist_add_manual_button")
                     ) {
-                        Text("Add", color = RonovaCrimson, fontWeight = FontWeight.SemiBold)
+                        Text("Add", color = palette.accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 LazyColumn(
@@ -159,8 +155,8 @@ fun AppBlacklistPickerDialog(
                                 }
                                 .testTag("blacklist_app_${app.packageName}"),
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isChecked) RonovaCrimson.copy(alpha = 0.16f) else ElevatedCrimsonSlate,
-                            border = BorderStroke(0.5.dp, if (isChecked) RonovaCrimson else CrimsonBorderSubtle)
+                            color = if (isChecked) palette.accent.copy(alpha = 0.16f) else palette.surfaceElevated,
+                            border = BorderStroke(0.5.dp, if (isChecked) palette.accent else palette.borderSubtle)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -173,8 +169,8 @@ fun AppBlacklistPickerDialog(
                                     checked = isChecked,
                                     onCheckedChange = null,
                                     colors = CheckboxDefaults.colors(
-                                        checkedColor = RonovaCrimson,
-                                        uncheckedColor = MutedAsh
+                                        checkedColor = palette.accent,
+                                        uncheckedColor = palette.textMuted
                                     )
                                 )
                                 Column(
@@ -185,14 +181,14 @@ fun AppBlacklistPickerDialog(
                                     Text(
                                         text = app.name,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = PaleSilverIvory,
+                                        color = palette.textPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = app.packageName,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MutedAsh,
+                                        color = palette.textMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -206,7 +202,7 @@ fun AppBlacklistPickerDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(selected) },
-                colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -220,7 +216,7 @@ fun AppBlacklistPickerDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel", color = MutedAsh)
+                Text("Cancel", color = palette.textMuted)
             }
         }
     )
@@ -235,18 +231,19 @@ fun AutoUnlockPinDialog(
     onDismiss: () -> Unit
 ) {
     var pin by remember { mutableStateOf("") }
+    val palette = ronovaPalette
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = { Text("Auto Screen Unlock PIN", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Stored strictly encrypted inside Android Keystore (AES-256-GCM). Used only on active local home-network sessions. After a reboot, Shizuku must be restarted before auto-unlock works.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
                 if (!isLocalNetwork) {
                     Text(
@@ -263,10 +260,10 @@ fun AutoUnlockPinDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = RonovaCrimson,
-                        unfocusedBorderColor = CrimsonBorderSubtle,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -278,7 +275,7 @@ fun AutoUnlockPinDialog(
             Button(
                 onClick = { onSavePin(pin) },
                 enabled = pin.length >= 4,
-                colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color.White),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -301,7 +298,7 @@ fun AutoUnlockPinDialog(
                     onClick = onDismiss,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Cancel", color = MutedAsh)
+                    Text("Cancel", color = palette.textMuted)
                 }
             }
         }

@@ -91,18 +91,12 @@ import com.example.domain.safety.SafetyMode
 import com.example.localization.LocalAppStrings
 import com.example.ui.collam.CollamImageViewerDialog
 import com.example.ui.collam.CollamNetworkImage
+import com.example.ui.components.CollapsibleErrorCard
 import com.example.ui.mozart.MozartInlineAudioPlayerCard
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -124,6 +118,7 @@ fun StudioScreen(
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
+    val palette = ronovaPalette
     val resolvedTitle = titleOverride ?: strings.studioTitle
     val coroutineScope = rememberCoroutineScope()
     val serverState by ronovaServerStore.state.collectAsState()
@@ -223,12 +218,12 @@ fun StudioScreen(
     }
 
     Scaffold(
-        containerColor = AbyssObsidian,
+        containerColor = palette.background,
         topBar = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AbyssObsidian.copy(alpha = 0.96f))
+                    .background(palette.background.copy(alpha = 0.96f))
                     .statusBarsPadding()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -245,7 +240,7 @@ fun StudioScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = strings.back,
-                            tint = PaleSilverIvory
+                            tint = palette.textPrimary
                         )
                     }
                     Column {
@@ -253,7 +248,7 @@ fun StudioScreen(
                             text = resolvedTitle,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         val countSubtitle = when {
                             !serverState.isConnected && studioState.images.isEmpty() && audioTracks.isEmpty() ->
@@ -265,7 +260,7 @@ fun StudioScreen(
                         Text(
                             text = countSubtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                 }
@@ -279,8 +274,8 @@ fun StudioScreen(
                         Surface(
                             onClick = onOpenStudioCreate,
                             shape = RoundedCornerShape(12.dp),
-                            color = ElevatedCrimsonSlate,
-                            border = BorderStroke(0.75.dp, RonovaCrimson.copy(alpha = 0.75f)),
+                            color = palette.surfaceElevated,
+                            border = BorderStroke(0.75.dp, palette.accent.copy(alpha = 0.75f)),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("studio_create_chat_button")
@@ -293,14 +288,14 @@ fun StudioScreen(
                                 Icon(
                                     imageVector = Icons.Default.AutoAwesome,
                                     contentDescription = "Create in Studio",
-                                    tint = HorizonFlare,
+                                    tint = palette.accentFlare,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "Create",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                             }
                         }
@@ -322,7 +317,7 @@ fun StudioScreen(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Refresh Studio Gallery",
-                            tint = HorizonFlare
+                            tint = palette.accentFlare
                         )
                     }
                 }
@@ -364,16 +359,16 @@ fun StudioScreen(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElevatedCrimsonSlate,
-                            selectedLabelColor = PaleSilverIvory,
-                            containerColor = SmokedCrimsonSlate,
-                            labelColor = MutedAsh
+                            selectedContainerColor = palette.surfaceElevated,
+                            selectedLabelColor = palette.textPrimary,
+                            containerColor = palette.surfaceCard,
+                            labelColor = palette.textMuted
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = isSelected,
-                            borderColor = CrimsonBorderSubtle,
-                            selectedBorderColor = RonovaCrimson
+                            borderColor = palette.borderSubtle,
+                            selectedBorderColor = palette.accent
                         ),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -389,29 +384,13 @@ fun StudioScreen(
                 studioState.errorMessage
             }
             displayError?.let { err ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(StatusErrorCrimson.copy(alpha = 0.12f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ErrorOutline,
-                        contentDescription = null,
-                        tint = StatusErrorCrimson,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PaleSilverIvory,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                CollapsibleErrorCard(
+                    rawError = err,
+                    containerColor = StatusErrorCrimson.copy(alpha = 0.12f),
+                    cornerRadiusDp = 12,
+                    cardTestTag = "studio_error_card",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
             }
 
             PullToRefreshBox(
@@ -438,7 +417,7 @@ fun StudioScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    CircularProgressIndicator(color = HorizonFlare)
+                                    CircularProgressIndicator(color = palette.accentFlare)
                                 }
                             }
 
@@ -496,7 +475,7 @@ fun StudioScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(color = HorizonFlare)
+                            CircularProgressIndicator(color = palette.accentFlare)
                         }
                     }
 
@@ -539,7 +518,7 @@ fun StudioScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         letterSpacing = 0.8.sp,
-                                        color = MutedAsh,
+                                        color = palette.textMuted,
                                         modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
                                     )
                                 }
@@ -576,7 +555,7 @@ fun StudioScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             letterSpacing = 0.8.sp,
-                                            color = MutedAsh,
+                                            color = palette.textMuted,
                                             modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
                                         )
                                     }
@@ -682,6 +661,7 @@ private fun StudioEmptyPlaceholder(
     subtitle: String,
     testTag: String
 ) {
+    val palette = ronovaPalette
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -703,7 +683,7 @@ private fun StudioEmptyPlaceholder(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = HorizonFlare,
+                    tint = palette.accentFlare,
                     modifier = Modifier.size(30.dp)
                 )
             }
@@ -711,13 +691,13 @@ private fun StudioEmptyPlaceholder(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = PaleSilverIvory,
+                color = palette.textPrimary,
                 textAlign = TextAlign.Center
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MutedAsh,
+                color = palette.textMuted,
                 textAlign = TextAlign.Center
             )
         }
@@ -733,10 +713,11 @@ private fun StudioAudioTrackRow(
     onDownload: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val palette = ronovaPalette
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = SmokedCrimsonSlate,
-        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+        color = palette.surfaceCard,
+        border = BorderStroke(1.dp, palette.borderSubtle),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("studio_audio_tile_${track.id}")
@@ -770,7 +751,7 @@ private fun StudioAudioTrackRow(
                     Text(
                         text = track.metadataSummary(),
                         style = RonovaMonospaceStyle.copy(fontSize = 10.sp),
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -778,7 +759,7 @@ private fun StudioAudioTrackRow(
                         Text(
                             text = track.model,
                             style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
-                            color = HorizonFlare,
+                            color = palette.accentFlare,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -791,7 +772,7 @@ private fun StudioAudioTrackRow(
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
                         contentDescription = "Delete audio track",
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -807,11 +788,12 @@ private fun StudioGridImageTile(
     imageLoader: ImageLoader,
     onClick: () -> Unit
 ) {
+    val palette = ronovaPalette
     val thumbUrl = CollamUrlHelper.resolveStudioThumbnailUrl(serverBaseUrl, item)
 
     Card(
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+        colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
         border = null,
         modifier = Modifier
             .fillMaxWidth()
@@ -836,13 +818,13 @@ private fun StudioGridImageTile(
                     .align(Alignment.TopStart)
                     .padding(8.dp)
                     .clip(RoundedCornerShape(7.dp))
-                    .background(AbyssObsidian.copy(alpha = 0.72f))
+                    .background(palette.background.copy(alpha = 0.72f))
                     .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = if (item.isUpscaled) "4x" else item.mode.ifBlank { "T2I" },
                     style = RonovaMonospaceStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                    color = if (item.isUpscaled) GazeGold else HorizonFlare
+                    color = if (item.isUpscaled) GazeGold else palette.accentFlare
                 )
             }
 
@@ -852,13 +834,13 @@ private fun StudioGridImageTile(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(AbyssObsidian.copy(alpha = 0.76f))
+                        .background(palette.background.copy(alpha = 0.76f))
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = item.prompt.ifBlank { item.model },
                         style = MaterialTheme.typography.labelSmall,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -870,14 +852,14 @@ private fun StudioGridImageTile(
                             Icon(
                                 imageVector = Icons.Default.AutoAwesome,
                                 contentDescription = null,
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(10.dp)
                             )
                             Text(
                                 text = item.model,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 10.sp,
-                                color = MutedAsh,
+                                color = palette.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

@@ -163,7 +163,12 @@ class OkHttpRoLiVaSocketTransport(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    onFailure(t.localizedMessage ?: "Live voice connection failed.")
+                    val msg = if (response?.code == 401) {
+                        RonovaServerClient.INVALID_CREDENTIALS_MESSAGE
+                    } else {
+                        t.localizedMessage ?: "Live voice connection failed."
+                    }
+                    onFailure(msg)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -588,7 +593,12 @@ class RoLiVaSessionManager(
                         errorMessage = err
                     )
                 }
-                scheduleSilentWsReconnect()
+                if (!err.contains("401", ignoreCase = true) &&
+                    !err.contains("Unauthorized", ignoreCase = true) &&
+                    err != RonovaServerClient.INVALID_CREDENTIALS_MESSAGE
+                ) {
+                    scheduleSilentWsReconnect()
+                }
             },
             onClosed = {
                 val current = _uiState.value

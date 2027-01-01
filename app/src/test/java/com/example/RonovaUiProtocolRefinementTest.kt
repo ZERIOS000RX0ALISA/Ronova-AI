@@ -261,8 +261,8 @@ class RonovaUiProtocolRefinementTest {
             }
         }
 
-        // Default tier pill is Flash • Low and active dot is absent when 0 tools ON
-        composeTestRule.onNodeWithText("Flash • Low").assertIsDisplayed()
+        // Default tier pill has "Flash • Low" semantics and active dot is absent when 0 tools ON
+        composeTestRule.onNodeWithContentDescription("Flash • Low").assertIsDisplayed()
         composeTestRule.onAllNodesWithTag("plus_tools_active_dot").assertCountEquals(0)
 
         // Unavailable Eye: clickable, triggers Toast on tap

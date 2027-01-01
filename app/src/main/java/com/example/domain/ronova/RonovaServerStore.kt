@@ -75,6 +75,7 @@ data class RonovaServerState(
     val lastActiveModelName: String = "",
     val messageToolEvents: Map<String, List<RonovaToolEvent>> = emptyMap(),
     val messageTimelines: Map<String, List<RonovaTimelineEntry>> = emptyMap(),
+    val messageSegments: Map<String, List<AssistantMessageSegment>> = emptyMap(),
     val messageCollamProposals: Map<String, CollamProposal> = emptyMap(),
     val messageCollamResults: Map<String, List<StudioImageItem>> = emptyMap(),
     val messageWebImages: Map<String, List<WebImageResult>> = emptyMap(),
@@ -98,8 +99,33 @@ data class RonovaServerState(
     val audioCatalog: AudioCatalogResponse? = null,
     val activeVoiceId: String = "",
     val activeSttModel: String = "",
-    val ttsSpeed: Float = AudioCatalogResponse.DEFAULT_TTS_SPEED
+    val ttsSpeed: Float = AudioCatalogResponse.DEFAULT_TTS_SPEED,
+    val localServerUrl: String = "",
+    val remoteServerUrl: String = "",
+    val savedServerPresets: List<ServerEndpointPreset> = emptyList(),
+    val hasSavedPasswordForActiveUrl: Boolean = false,
+    val savedPasswordUrls: Set<String> = emptySet()
 ) {
+    val activeServerSlot: ServerUrlSlot?
+        get() {
+            val activeNorm = RonovaServerClient.normalizeServerBaseUrl(serverBaseUrl)
+            if (activeNorm.isBlank()) return null
+            val localNorm = RonovaServerClient.normalizeServerBaseUrl(localServerUrl)
+            val remoteNorm = RonovaServerClient.normalizeServerBaseUrl(remoteServerUrl)
+            return when {
+                localNorm.isNotBlank() && activeNorm.equals(localNorm, ignoreCase = true) -> ServerUrlSlot.LOCAL
+                remoteNorm.isNotBlank() && activeNorm.equals(remoteNorm, ignoreCase = true) -> ServerUrlSlot.REMOTE
+                else -> RonovaServerClient.classifyServerUrlSlot(activeNorm)
+            }
+        }
+
+    fun hasPasswordFor(url: String): Boolean {
+        val norm = RonovaServerClient.normalizeServerBaseUrl(url)
+        val origin = RonovaServerClient.extractServerOrigin(url)
+        return (norm.isNotBlank() && savedPasswordUrls.any { it.equals(norm, ignoreCase = true) }) ||
+            (origin.isNotBlank() && savedPasswordUrls.any { it.equals(origin, ignoreCase = true) })
+    }
+
     fun resolveActiveVoiceItem(): TtsVoiceItem? {
         return audioCatalog?.resolveActiveVoice(activeVoiceId.ifBlank { selection.tts })
     }
@@ -125,6 +151,14 @@ data class RonovaServerState(
     fun timelineForMessage(messageId: String): List<RonovaTimelineEntry> {
         if (messageId.isBlank()) return emptyList()
         return messageTimelines[messageId].orEmpty()
+    }
+
+    fun segmentsForMessage(messageId: String, answerId: String? = null): List<AssistantMessageSegment> {
+        answerId?.trim()?.takeIf { it.isNotEmpty() }?.let { ansId ->
+            messageSegments[SegmentStorageKey.answerKey(ansId)]?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        if (messageId.isBlank()) return emptyList()
+        return messageSegments[messageId].orEmpty()
     }
 
     fun collamProposalForMessage(messageId: String): CollamProposal? {
@@ -168,14 +202,44 @@ data class RonovaServerState(
 class RonovaServerStore(
     private val prefs: SharedPreferences
 ) {
+    private val encryptedPasswordsByUrl = LinkedHashMap<String, String>()
+    private val dismissedChallengeAtByOrigin = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     private val _state = MutableStateFlow(loadFromPrefs())
     val state: StateFlow<RonovaServerState> = _state.asStateFlow()
+
+    private val _authChallenge = MutableStateFlow<RonovaAuthChallenge?>(null)
+    val authChallenge: StateFlow<RonovaAuthChallenge?> = _authChallenge.asStateFlow()
+
+    init {
+        RonovaServerAuthCoordinator.attachStore(this)
+    }
 
     val isOnboarded: Boolean
         get() = _state.value.isOnboarded
 
     private fun loadFromPrefs(): RonovaServerState {
-        val baseUrl = prefs.getString(KEY_SERVER_BASE_URL, "") ?: ""
+        val rawBaseUrl = prefs.getString(KEY_SERVER_BASE_URL, "") ?: ""
+        val baseUrl = RonovaServerClient.normalizeServerBaseUrl(rawBaseUrl)
+        val rawLocalUrl = prefs.getString(KEY_LOCAL_SERVER_URL, null)?.let {
+            RonovaServerClient.normalizeServerBaseUrl(it)
+        }
+        val rawRemoteUrl = prefs.getString(KEY_REMOTE_SERVER_URL, null)?.let {
+            RonovaServerClient.normalizeServerBaseUrl(it)
+        }
+        val initialSlot = if (baseUrl.isNotBlank()) RonovaServerClient.classifyServerUrlSlot(baseUrl) else null
+        val localServerUrl = rawLocalUrl ?: if (initialSlot == ServerUrlSlot.LOCAL) baseUrl else ""
+        val remoteServerUrl = rawRemoteUrl ?: if (initialSlot == ServerUrlSlot.REMOTE) baseUrl else ""
+        val savedServerPresets = decodeServerPresets(prefs.getString(KEY_SAVED_SERVER_PRESETS_JSON, null))
+        synchronized(encryptedPasswordsByUrl) {
+            encryptedPasswordsByUrl.clear()
+            encryptedPasswordsByUrl.putAll(
+                decodeEncryptedPasswordsMap(prefs.getString(KEY_SERVER_PASSWORDS_JSON, null))
+            )
+        }
+        val savedPwdKeys = synchronized(encryptedPasswordsByUrl) {
+            encryptedPasswordsByUrl.keys.toSet()
+        }
         val isConnected = prefs.getBoolean(KEY_IS_CONNECTED, false)
         val lastSyncedAtMs = prefs.getLong(KEY_LAST_SYNCED_AT, 0L)
         val catalogJson = prefs.getString(KEY_CATALOG_JSON, null)
@@ -222,6 +286,7 @@ class RonovaServerStore(
         val lastActiveModelName = prefs.getString(KEY_LAST_ACTIVE_MODEL, "") ?: ""
         val messageToolEvents = decodeMessageToolEvents(prefs.getString(KEY_MESSAGE_TOOL_EVENTS_JSON, null))
         val messageTimelines = decodeMessageTimelines(prefs.getString(KEY_MESSAGE_TIMELINES_JSON, null))
+        val messageSegments = decodeMessageSegments(prefs.getString(KEY_MESSAGE_SEGMENTS_JSON, null))
         val messageCollamProposals = decodeMessageCollamProposals(prefs.getString(KEY_MESSAGE_COLLAM_PROPOSALS_JSON, null))
         val messageCollamResults = decodeMessageCollamResults(prefs.getString(KEY_MESSAGE_COLLAM_RESULTS_JSON, null))
         val messageWebImages = decodeMessageWebImages(prefs.getString(KEY_MESSAGE_WEB_IMAGES_JSON, null))
@@ -286,6 +351,7 @@ class RonovaServerStore(
             lastActiveModelName = lastActiveModelName,
             messageToolEvents = messageToolEvents,
             messageTimelines = messageTimelines,
+            messageSegments = messageSegments,
             messageCollamProposals = messageCollamProposals,
             messageCollamResults = messageCollamResults,
             messageWebImages = messageWebImages,
@@ -307,14 +373,310 @@ class RonovaServerStore(
             audioCatalog = audioCatalog,
             activeVoiceId = activeVoiceId,
             activeSttModel = activeSttModel,
-            ttsSpeed = ttsSpeed
+            ttsSpeed = ttsSpeed,
+            localServerUrl = localServerUrl,
+            remoteServerUrl = remoteServerUrl,
+            savedServerPresets = savedServerPresets,
+            hasSavedPasswordForActiveUrl = baseUrl.isNotBlank() && matchesStoredPasswordKey(baseUrl, savedPwdKeys),
+            savedPasswordUrls = savedPwdKeys
         )
     }
 
     fun saveServerBaseUrl(baseUrl: String) {
         val normalized = RonovaServerClient.normalizeServerBaseUrl(baseUrl)
+        val pwdKeys = synchronized(encryptedPasswordsByUrl) { encryptedPasswordsByUrl.keys.toSet() }
         prefs.edit().putString(KEY_SERVER_BASE_URL, normalized).apply()
-        _state.value = _state.value.copy(serverBaseUrl = normalized)
+        _state.value = _state.value.copy(
+            serverBaseUrl = normalized,
+            hasSavedPasswordForActiveUrl = normalized.isNotBlank() && matchesStoredPasswordKey(normalized, pwdKeys),
+            savedPasswordUrls = pwdKeys
+        )
+    }
+
+    fun saveServerSlotUrl(slot: ServerUrlSlot, url: String): String {
+        val normalized = RonovaServerClient.normalizeServerBaseUrl(url)
+        val editor = prefs.edit()
+        val updatedState = when (slot) {
+            ServerUrlSlot.LOCAL -> {
+                editor.putString(KEY_LOCAL_SERVER_URL, normalized)
+                _state.value.copy(localServerUrl = normalized)
+            }
+            ServerUrlSlot.REMOTE -> {
+                editor.putString(KEY_REMOTE_SERVER_URL, normalized)
+                _state.value.copy(remoteServerUrl = normalized)
+            }
+        }
+        editor.apply()
+        _state.value = updatedState
+        return normalized
+    }
+
+    fun switchActiveServerUrl(
+        url: String,
+        slotHint: ServerUrlSlot? = null,
+        markDisconnectedIfChanged: Boolean = true
+    ): String {
+        val normalized = RonovaServerClient.normalizeServerBaseUrl(url)
+        if (normalized.isBlank()) return ""
+        val current = _state.value
+        val previousNormalized = RonovaServerClient.normalizeServerBaseUrl(current.serverBaseUrl)
+        val targetSlot = slotHint ?: when {
+            normalized.equals(RonovaServerClient.normalizeServerBaseUrl(current.localServerUrl), ignoreCase = true) ->
+                ServerUrlSlot.LOCAL
+            normalized.equals(RonovaServerClient.normalizeServerBaseUrl(current.remoteServerUrl), ignoreCase = true) ->
+                ServerUrlSlot.REMOTE
+            else -> RonovaServerClient.classifyServerUrlSlot(normalized)
+        }
+        val nextLocal = if (targetSlot == ServerUrlSlot.LOCAL) normalized else current.localServerUrl
+        val nextRemote = if (targetSlot == ServerUrlSlot.REMOTE) normalized else current.remoteServerUrl
+        val changed = !normalized.equals(previousNormalized, ignoreCase = true)
+        val nextConnected = if (markDisconnectedIfChanged && changed) false else current.isConnected
+        val pwdKeys = synchronized(encryptedPasswordsByUrl) { encryptedPasswordsByUrl.keys.toSet() }
+
+        prefs.edit()
+            .putString(KEY_SERVER_BASE_URL, normalized)
+            .putString(KEY_LOCAL_SERVER_URL, nextLocal)
+            .putString(KEY_REMOTE_SERVER_URL, nextRemote)
+            .putBoolean(KEY_IS_CONNECTED, nextConnected)
+            .apply()
+
+        resetAuthChallengeSuppression(normalized)
+        _state.value = current.copy(
+            serverBaseUrl = normalized,
+            localServerUrl = nextLocal,
+            remoteServerUrl = nextRemote,
+            isConnected = nextConnected,
+            isSafetySynced = if (changed) false else current.isSafetySynced,
+            hasSavedPasswordForActiveUrl = matchesStoredPasswordKey(normalized, pwdKeys),
+            savedPasswordUrls = pwdKeys
+        )
+        return normalized
+    }
+
+    fun saveServerPreset(
+        label: String,
+        url: String,
+        slot: ServerUrlSlot? = null
+    ): ServerEndpointPreset? {
+        val normalizedUrl = RonovaServerClient.normalizeServerBaseUrl(url)
+        if (normalizedUrl.isBlank()) return null
+        val targetSlot = slot ?: RonovaServerClient.classifyServerUrlSlot(normalizedUrl)
+        val cleanLabel = label.trim().ifBlank {
+            "${targetSlot.label} Server"
+        }.take(48)
+        val existing = _state.value.savedServerPresets
+        val existingMatch = existing.firstOrNull {
+            it.url.equals(normalizedUrl, ignoreCase = true)
+        }
+        val entry = ServerEndpointPreset(
+            id = existingMatch?.id ?: "preset_${System.currentTimeMillis()}_${existing.size}",
+            label = cleanLabel,
+            url = normalizedUrl,
+            slot = targetSlot
+        )
+        val updated = (existing.filterNot {
+            it.id == entry.id || it.url.equals(normalizedUrl, ignoreCase = true)
+        } + entry)
+        prefs.edit()
+            .putString(KEY_SAVED_SERVER_PRESETS_JSON, encodeServerPresets(updated))
+            .apply()
+        _state.value = _state.value.copy(savedServerPresets = updated)
+        return entry
+    }
+
+    fun deleteServerPreset(presetId: String) {
+        if (presetId.isBlank()) return
+        val updated = _state.value.savedServerPresets.filterNot { it.id == presetId }
+        if (updated.size == _state.value.savedServerPresets.size) return
+        prefs.edit()
+            .putString(KEY_SAVED_SERVER_PRESETS_JSON, encodeServerPresets(updated))
+            .apply()
+        _state.value = _state.value.copy(savedServerPresets = updated)
+    }
+
+    fun savePasswordForUrl(url: String, password: String) {
+        val normalized = RonovaServerClient.normalizeServerBaseUrl(url)
+        if (normalized.isBlank()) return
+        val cleanPassword = password.trim()
+        if (cleanPassword.isEmpty()) {
+            clearPasswordForUrl(normalized)
+            return
+        }
+        val origin = RonovaServerClient.extractServerOrigin(normalized)
+        val encrypted = KeystoreSecurityHelper.encrypt(cleanPassword)?.takeIf { it.isNotBlank() }
+            ?: return
+        val pwdKeys = synchronized(encryptedPasswordsByUrl) {
+            encryptedPasswordsByUrl[normalized] = encrypted
+            if (origin.isNotBlank() && !origin.equals(normalized, ignoreCase = true)) {
+                encryptedPasswordsByUrl[origin] = encrypted
+            }
+            prefs.edit()
+                .putString(KEY_SERVER_PASSWORDS_JSON, encodeEncryptedPasswordsMap(encryptedPasswordsByUrl))
+                .apply()
+            encryptedPasswordsByUrl.keys.toSet()
+        }
+        resetAuthChallengeSuppression(normalized)
+        val activeChallenge = _authChallenge.value
+        if (activeChallenge != null && urlsShareOrigin(activeChallenge.normalizedServerUrl, normalized)) {
+            _authChallenge.value = null
+        }
+        val activeUrl = RonovaServerClient.normalizeServerBaseUrl(_state.value.serverBaseUrl)
+        _state.value = _state.value.copy(
+            hasSavedPasswordForActiveUrl = activeUrl.isNotBlank() && matchesStoredPasswordKey(activeUrl, pwdKeys),
+            savedPasswordUrls = pwdKeys
+        )
+    }
+
+    fun getPasswordForUrl(url: String): String? {
+        return getPasswordForRequestUrl(url)
+    }
+
+    fun getPasswordForRequestUrl(requestUrl: String): String? {
+        if (requestUrl.isBlank()) return null
+        val normalized = RonovaServerClient.normalizeServerBaseUrl(requestUrl)
+        val origin = RonovaServerClient.extractServerOrigin(requestUrl)
+        val encrypted = synchronized(encryptedPasswordsByUrl) {
+            encryptedPasswordsByUrl.entries.firstOrNull {
+                normalized.isNotBlank() && it.key.equals(normalized, ignoreCase = true)
+            }?.value
+                ?: encryptedPasswordsByUrl.entries.firstOrNull {
+                    origin.isNotBlank() && it.key.equals(origin, ignoreCase = true)
+                }?.value
+                ?: encryptedPasswordsByUrl.entries.firstOrNull {
+                    origin.isNotBlank() && RonovaServerClient.extractServerOrigin(it.key).equals(origin, ignoreCase = true)
+                }?.value
+        } ?: return null
+        return KeystoreSecurityHelper.decrypt(encrypted)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun clearPasswordForUrl(url: String) {
+        val normalized = RonovaServerClient.normalizeServerBaseUrl(url)
+        val origin = RonovaServerClient.extractServerOrigin(url)
+        if (normalized.isBlank() && origin.isBlank()) return
+        val pwdKeys = synchronized(encryptedPasswordsByUrl) {
+            val iterator = encryptedPasswordsByUrl.entries.iterator()
+            var removed = false
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                val entryOrigin = RonovaServerClient.extractServerOrigin(entry.key)
+                if ((normalized.isNotBlank() && entry.key.equals(normalized, ignoreCase = true)) ||
+                    (origin.isNotBlank() && (entry.key.equals(origin, ignoreCase = true) || entryOrigin.equals(origin, ignoreCase = true)))
+                ) {
+                    iterator.remove()
+                    removed = true
+                }
+            }
+            if (removed) {
+                prefs.edit()
+                    .putString(KEY_SERVER_PASSWORDS_JSON, encodeEncryptedPasswordsMap(encryptedPasswordsByUrl))
+                    .apply()
+            }
+            encryptedPasswordsByUrl.keys.toSet()
+        }
+        val activeUrl = RonovaServerClient.normalizeServerBaseUrl(_state.value.serverBaseUrl)
+        _state.value = _state.value.copy(
+            hasSavedPasswordForActiveUrl = activeUrl.isNotBlank() && matchesStoredPasswordKey(activeUrl, pwdKeys),
+            savedPasswordUrls = pwdKeys
+        )
+    }
+
+    fun hasPasswordForUrl(url: String): Boolean {
+        return getPasswordForRequestUrl(url) != null
+    }
+
+    fun isRonovaRequestUrl(requestUrl: String): Boolean {
+        val origin = RonovaServerClient.extractServerOrigin(requestUrl)
+        if (origin.isBlank()) return false
+        val current = _state.value
+        val candidates = buildList {
+            if (current.serverBaseUrl.isNotBlank()) add(current.serverBaseUrl)
+            if (current.localServerUrl.isNotBlank()) add(current.localServerUrl)
+            if (current.remoteServerUrl.isNotBlank()) add(current.remoteServerUrl)
+            current.savedServerPresets.forEach { add(it.url) }
+            addAll(current.savedPasswordUrls)
+        }
+        return candidates.any { candidate ->
+            val candidateOrigin = RonovaServerClient.extractServerOrigin(candidate)
+            candidateOrigin.isNotBlank() && candidateOrigin.equals(origin, ignoreCase = true)
+        }
+    }
+
+    fun reportUnauthorized(
+        requestUrl: String,
+        requestPath: String = "",
+        isStalePassword: Boolean = false
+    ) {
+        val origin = RonovaServerClient.extractServerOrigin(requestUrl)
+            .ifBlank { RonovaServerClient.normalizeServerBaseUrl(_state.value.serverBaseUrl) }
+        if (origin.isBlank()) return
+
+        val existing = _authChallenge.value
+        if (existing != null && urlsShareOrigin(existing.normalizedServerUrl, origin)) {
+            return
+        }
+
+        val dismissedAt = dismissedChallengeAtByOrigin[origin.lowercase()] ?: 0L
+        if (dismissedAt > 0L && (System.currentTimeMillis() - dismissedAt) < AUTH_CHALLENGE_DISMISS_COOLDOWN_MS) {
+            return
+        }
+
+        val resolvedServerUrl = resolvePreferredServerUrlForOrigin(origin)
+        val reason = if (isStalePassword) {
+            "The saved password for this server was rejected (401 Unauthorized). Please enter the updated password."
+        } else {
+            "This Ronova Server requires a password to connect (401 Unauthorized)."
+        }
+
+        _authChallenge.value = RonovaAuthChallenge(
+            normalizedServerUrl = resolvedServerUrl,
+            requestPath = requestPath,
+            reason = reason,
+            isStalePassword = isStalePassword
+        )
+    }
+
+    fun dismissAuthChallenge() {
+        val current = _authChallenge.value
+        if (current != null) {
+            val origin = RonovaServerClient.extractServerOrigin(current.normalizedServerUrl)
+                .ifBlank { current.normalizedServerUrl }
+            dismissedChallengeAtByOrigin[origin.lowercase()] = System.currentTimeMillis()
+        }
+        _authChallenge.value = null
+    }
+
+    fun resetAuthChallengeSuppression(url: String? = null) {
+        if (url.isNullOrBlank()) {
+            dismissedChallengeAtByOrigin.clear()
+            return
+        }
+        val origin = RonovaServerClient.extractServerOrigin(url).ifBlank { url }
+        dismissedChallengeAtByOrigin.remove(origin.lowercase())
+    }
+
+    private fun resolvePreferredServerUrlForOrigin(origin: String): String {
+        val current = _state.value
+        val candidates = listOf(current.serverBaseUrl, current.localServerUrl, current.remoteServerUrl) +
+            current.savedServerPresets.map { it.url }
+        return candidates
+            .map { RonovaServerClient.normalizeServerBaseUrl(it) }
+            .firstOrNull { it.isNotBlank() && urlsShareOrigin(it, origin) }
+            ?: origin
+    }
+
+    private fun urlsShareOrigin(a: String, b: String): Boolean {
+        val originA = RonovaServerClient.extractServerOrigin(a)
+        val originB = RonovaServerClient.extractServerOrigin(b)
+        return originA.isNotBlank() && originA.equals(originB, ignoreCase = true)
+    }
+
+    private fun matchesStoredPasswordKey(url: String, keys: Set<String>): Boolean {
+        val norm = RonovaServerClient.normalizeServerBaseUrl(url)
+        val origin = RonovaServerClient.extractServerOrigin(url)
+        return keys.any { k ->
+            (norm.isNotBlank() && k.equals(norm, ignoreCase = true)) ||
+                (origin.isNotBlank() && RonovaServerClient.extractServerOrigin(k).equals(origin, ignoreCase = true))
+        }
     }
 
     fun saveUserCredentials(username: String, pin: String) {
@@ -524,6 +886,41 @@ class RonovaServerStore(
 
     fun timelineForMessage(messageId: String): List<RonovaTimelineEntry> {
         return _state.value.timelineForMessage(messageId)
+    }
+
+    fun saveMessageSegments(
+        messageId: String?,
+        answerId: String?,
+        segments: List<AssistantMessageSegment>
+    ) {
+        if (segments.isEmpty()) return
+        val cleanAnswerId = answerId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanMessageId = messageId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanAnswerId == null && cleanMessageId == null) return
+
+        val updated = LinkedHashMap<String, List<AssistantMessageSegment>>(_state.value.messageSegments)
+        cleanAnswerId?.let { ansId ->
+            val key = SegmentStorageKey.answerKey(ansId)
+            updated.remove(key)
+            updated[key] = segments
+        }
+        cleanMessageId?.let { msgId ->
+            updated.remove(msgId)
+            updated[msgId] = segments
+        }
+        while (updated.size > MAX_PERSISTED_SEGMENTS) {
+            val oldestKey = updated.keys.firstOrNull() ?: break
+            updated.remove(oldestKey)
+        }
+        val snapshot = updated.toMap()
+        prefs.edit()
+            .putString(KEY_MESSAGE_SEGMENTS_JSON, encodeMessageSegments(snapshot))
+            .apply()
+        _state.value = _state.value.copy(messageSegments = snapshot)
+    }
+
+    fun segmentsForMessage(messageId: String, answerId: String? = null): List<AssistantMessageSegment> {
+        return _state.value.segmentsForMessage(messageId = messageId, answerId = answerId)
     }
 
     fun saveMessageCollamProposal(messageId: String, proposal: CollamProposal) {
@@ -953,50 +1350,75 @@ class RonovaServerStore(
     ) {
         val normalized = RonovaServerClient.normalizeServerBaseUrl(serverBaseUrl)
         val now = if (isConnected) System.currentTimeMillis() else _state.value.lastSyncedAtMs
+        val current = _state.value
+        val slot = if (normalized.isNotBlank()) RonovaServerClient.classifyServerUrlSlot(normalized) else null
+        val nextLocal = when {
+            normalized.isBlank() -> current.localServerUrl
+            normalized.equals(RonovaServerClient.normalizeServerBaseUrl(current.remoteServerUrl), ignoreCase = true) ->
+                current.localServerUrl
+            slot == ServerUrlSlot.LOCAL -> normalized
+            else -> current.localServerUrl
+        }
+        val nextRemote = when {
+            normalized.isBlank() -> current.remoteServerUrl
+            normalized.equals(RonovaServerClient.normalizeServerBaseUrl(current.localServerUrl), ignoreCase = true) ->
+                current.remoteServerUrl
+            slot == ServerUrlSlot.REMOTE -> normalized
+            else -> current.remoteServerUrl
+        }
+        val pwdKeys = synchronized(encryptedPasswordsByUrl) { encryptedPasswordsByUrl.keys.toSet() }
+
         val editor = prefs.edit()
             .putString(KEY_SERVER_BASE_URL, normalized)
+            .putString(KEY_LOCAL_SERVER_URL, nextLocal)
+            .putString(KEY_REMOTE_SERVER_URL, nextRemote)
             .putBoolean(KEY_IS_CONNECTED, isConnected)
             .putLong(KEY_LAST_SYNCED_AT, now)
         if (catalog != null) {
             editor.putString(KEY_CATALOG_JSON, encodeCatalog(catalog))
         }
-        val updatedCatalog = catalog ?: _state.value.catalog
-        val updatedPerModel = if (catalog != null && _state.value.perModelTelemetry.isNotEmpty()) {
-            val mapped = _state.value.perModelTelemetry.mapValues { (modelKey, value) ->
+        val updatedCatalog = catalog ?: current.catalog
+        val updatedPerModel = if (catalog != null && current.perModelTelemetry.isNotEmpty()) {
+            val mapped = current.perModelTelemetry.mapValues { (modelKey, value) ->
                 value.copy(contextSizeLimit = catalog.contextSizeForModel(modelKey))
             }
             editor.putString(KEY_PER_MODEL_TELEMETRY_JSON, encodePerModelTelemetry(mapped))
             mapped
         } else {
-            _state.value.perModelTelemetry
+            current.perModelTelemetry
         }
         val updatedTelemetry = if (catalog != null && catalog.contextSize > 0) {
-            val activeModel = _state.value.lastActiveModelName
+            val activeModel = current.lastActiveModelName
             val syncedLimit = if (activeModel.isNotBlank()) {
                 catalog.contextSizeForModel(activeModel)
             } else {
                 catalog.contextSize
             }
-            val synced = _state.value.usageTelemetry.copy(contextSizeLimit = syncedLimit)
+            val synced = current.usageTelemetry.copy(contextSizeLimit = syncedLimit)
             editor.putString(KEY_USAGE_TELEMETRY_JSON, encodeUsageTelemetry(synced))
             synced
         } else {
-            _state.value.usageTelemetry
+            current.usageTelemetry
         }
         editor.apply()
-        _state.value = _state.value.copy(
+        _state.value = current.copy(
             serverBaseUrl = normalized,
+            localServerUrl = nextLocal,
+            remoteServerUrl = nextRemote,
             isConnected = isConnected,
             catalog = updatedCatalog,
             usageTelemetry = updatedTelemetry,
             perModelTelemetry = updatedPerModel,
-            lastSyncedAtMs = now
+            lastSyncedAtMs = now,
+            hasSavedPasswordForActiveUrl = normalized.isNotBlank() && matchesStoredPasswordKey(normalized, pwdKeys),
+            savedPasswordUrls = pwdKeys
         )
     }
 
     fun markDisconnected(serverBaseUrl: String? = null) {
         val normalized = serverBaseUrl?.let { RonovaServerClient.normalizeServerBaseUrl(it) }
             ?: _state.value.serverBaseUrl
+        val pwdKeys = synchronized(encryptedPasswordsByUrl) { encryptedPasswordsByUrl.keys.toSet() }
         prefs.edit()
             .putString(KEY_SERVER_BASE_URL, normalized)
             .putBoolean(KEY_IS_CONNECTED, false)
@@ -1004,7 +1426,9 @@ class RonovaServerStore(
         _state.value = _state.value.copy(
             serverBaseUrl = normalized,
             isConnected = false,
-            isSafetySynced = false
+            isSafetySynced = false,
+            hasSavedPasswordForActiveUrl = normalized.isNotBlank() && matchesStoredPasswordKey(normalized, pwdKeys),
+            savedPasswordUrls = pwdKeys
         )
     }
 
@@ -1156,19 +1580,24 @@ class RonovaServerStore(
 
     fun isRonovaServerProfile(profile: EndpointProfile?): Boolean {
         if (profile == null) return false
-        if (profile.id == _state.value.endpointProfileId ||
+        val current = _state.value
+        if (profile.id == current.endpointProfileId ||
             profile.id == RonovaServerState.DEFAULT_RONOVA_ENDPOINT_ID
         ) {
             return true
         }
-        val currentRoot = _state.value.serverBaseUrl
-        if (currentRoot.isNotBlank()) {
-            val expectedOpenAiUrl = RonovaServerClient.buildOpenAiBaseUrl(currentRoot)
-            if (profile.baseUrl.trim().trimEnd('/').equals(expectedOpenAiUrl, ignoreCase = true)) {
-                return true
-            }
+        val profileOpenAiUrl = profile.baseUrl.trim().trimEnd('/')
+        val knownRoots = buildList {
+            if (current.serverBaseUrl.isNotBlank()) add(current.serverBaseUrl)
+            if (current.localServerUrl.isNotBlank()) add(current.localServerUrl)
+            if (current.remoteServerUrl.isNotBlank()) add(current.remoteServerUrl)
+            current.savedServerPresets.forEach { add(it.url) }
+            addAll(current.savedPasswordUrls)
         }
-        return false
+        return knownRoots.any { root ->
+            val expectedOpenAiUrl = RonovaServerClient.buildOpenAiBaseUrl(root)
+            expectedOpenAiUrl.isNotEmpty() && profileOpenAiUrl.equals(expectedOpenAiUrl, ignoreCase = true)
+        }
     }
 
     private fun encodeCatalog(catalog: RonovaServerCatalog): String {
@@ -1459,6 +1888,32 @@ class RonovaServerStore(
         }.getOrDefault(emptyMap())
     }
 
+    private fun encodeMessageSegments(map: Map<String, List<AssistantMessageSegment>>): String {
+        return JSONObject().apply {
+            map.forEach { (key, segments) ->
+                put(key, AssistantMessageSegment.encodeList(segments))
+            }
+        }.toString()
+    }
+
+    private fun decodeMessageSegments(jsonString: String?): Map<String, List<AssistantMessageSegment>> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(jsonString)
+            val map = LinkedHashMap<String, List<AssistantMessageSegment>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val arr = root.optJSONArray(key) ?: continue
+                val segments = AssistantMessageSegment.decodeList(arr)
+                if (key.isNotBlank() && segments.isNotEmpty()) {
+                    map[key] = segments
+                }
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
     private fun encodeMessageCollamProposals(map: Map<String, CollamProposal>): String {
         return JSONObject().apply {
             map.forEach { (messageId, proposal) ->
@@ -1736,9 +2191,76 @@ class RonovaServerStore(
         }.getOrDefault(emptyList())
     }
 
+    private fun encodeServerPresets(presets: List<ServerEndpointPreset>): String {
+        val arr = JSONArray()
+        presets.forEach { preset ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", preset.id)
+                    put("label", preset.label)
+                    put("url", preset.url)
+                    put("slot", preset.slot.wireValue)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeServerPresets(jsonString: String?): List<ServerEndpointPreset> {
+        if (jsonString.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(jsonString)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    val url = RonovaServerClient.normalizeServerBaseUrl(obj.optString("url", ""))
+                    if (id.isNotEmpty() && url.isNotEmpty()) {
+                        val slot = ServerUrlSlot.fromRaw(obj.optString("slot", ""))
+                        val label = obj.optString("label", "").trim().ifBlank { "${slot.label} Server" }
+                        add(ServerEndpointPreset(id = id, label = label, url = url, slot = slot))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeEncryptedPasswordsMap(map: Map<String, String>): String {
+        return JSONObject().apply {
+            map.forEach { (urlKey, encVal) ->
+                if (urlKey.isNotBlank() && encVal.isNotBlank()) {
+                    put(urlKey, encVal)
+                }
+            }
+        }.toString()
+    }
+
+    private fun decodeEncryptedPasswordsMap(jsonString: String?): Map<String, String> {
+        if (jsonString.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(jsonString)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val rawKey = keys.next()
+                    val key = RonovaServerClient.normalizeServerBaseUrl(rawKey)
+                    val value = obj.optString(rawKey, "").trim()
+                    if (key.isNotBlank() && value.isNotBlank()) {
+                        put(key, value)
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
     companion object {
         private const val PREFS_NAME = "ronova_server_prefs"
         private const val KEY_SERVER_BASE_URL = "server_base_url"
+        private const val KEY_LOCAL_SERVER_URL = "local_server_url"
+        private const val KEY_REMOTE_SERVER_URL = "remote_server_url"
+        private const val KEY_SAVED_SERVER_PRESETS_JSON = "saved_server_presets_json"
+        private const val KEY_SERVER_PASSWORDS_JSON = "server_passwords_enc_json"
+        private const val AUTH_CHALLENGE_DISMISS_COOLDOWN_MS = 2_000L
         private const val KEY_IS_CONNECTED = "is_connected"
         private const val KEY_LAST_SYNCED_AT = "last_synced_at_ms"
         private const val KEY_CATALOG_JSON = "catalog_json"
@@ -1761,6 +2283,7 @@ class RonovaServerStore(
         private const val KEY_LAST_ACTIVE_MODEL = "last_active_model_name"
         private const val KEY_MESSAGE_TOOL_EVENTS_JSON = "message_tool_events_json"
         private const val KEY_MESSAGE_TIMELINES_JSON = "message_process_timelines_json"
+        private const val KEY_MESSAGE_SEGMENTS_JSON = "message_segments_json"
         private const val KEY_MESSAGE_COLLAM_PROPOSALS_JSON = "message_collam_proposals_json"
         private const val KEY_MESSAGE_COLLAM_RESULTS_JSON = "message_collam_results_json"
         private const val KEY_MESSAGE_WEB_IMAGES_JSON = "message_web_images_json"
@@ -1769,6 +2292,7 @@ class RonovaServerStore(
         private const val KEY_MOZART_LIBRARY_TRACKS_JSON = "mozart_library_tracks_json"
         private const val KEY_MESSAGE_PERFORMANCE_METRICS_JSON = "message_performance_metrics_json"
         private const val MAX_PERSISTED_TOOL_EVENT_MESSAGES = 200
+        private const val MAX_PERSISTED_SEGMENTS = 500
         private const val MAX_PERSISTED_PERFORMANCE_METRICS = 2000
         private const val DEFAULT_MODEL_TELEMETRY_KEY = "default"
         private const val KEY_SEL_FLASH = "sel_flash"

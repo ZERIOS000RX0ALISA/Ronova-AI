@@ -25,15 +25,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
 import com.example.ui.theme.GazeGold
 import com.example.ui.theme.HorizonFlare
 import com.example.ui.theme.PaleSilverIvory
 import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.RonovaCrimsonMuted
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.ronovaPalette
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -61,6 +58,7 @@ fun RonovaPresetAvatar(
     showEditBadge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     val safeIndex = ((avatarIndex % RONOVA_PRESET_AVATARS.size) + RONOVA_PRESET_AVATARS.size) % RONOVA_PRESET_AVATARS.size
     val preset = RONOVA_PRESET_AVATARS[safeIndex]
 
@@ -76,14 +74,14 @@ fun RonovaPresetAvatar(
                     Brush.radialGradient(
                         colors = listOf(
                             preset.primaryColor.copy(alpha = 0.34f),
-                            SmokedCrimsonSlate,
-                            AbyssObsidian
+                            palette.surfaceCard,
+                            palette.background
                         )
                     )
                 )
                 .border(
                     width = if (showSelectionRing) 2.dp else 1.dp,
-                    color = if (showSelectionRing) preset.secondaryColor else CrimsonBorderSubtle,
+                    color = if (showSelectionRing) preset.secondaryColor else palette.borderSubtle,
                     shape = CircleShape
                 )
         ) {
@@ -137,7 +135,7 @@ fun RonovaPresetAvatar(
                             lineTo(cx - r * 0.54f, cy - r * 0.05f)
                             close()
                         }
-                        drawPath(path = hood, color = RonovaCrimsonMuted.copy(alpha = 0.65f))
+                        drawPath(path = hood, color = palette.accentMuted.copy(alpha = 0.65f))
                         drawPath(
                             path = hood,
                             color = PaleSilverIvory.copy(alpha = 0.78f),
@@ -210,7 +208,7 @@ fun RonovaPresetAvatar(
                             lineTo(cx - r * 0.48f, cy + r * 0.06f)
                             close()
                         }
-                        drawPath(path = mask, color = ElevatedSlateFill)
+                        drawPath(path = mask, color = palette.surfaceElevated)
                         drawPath(
                             path = mask,
                             color = GazeGold.copy(alpha = 0.88f),
@@ -277,8 +275,8 @@ fun RonovaPresetAvatar(
                     .offset(x = 2.dp, y = 2.dp)
                     .size(badgeSize)
                     .clip(CircleShape)
-                    .background(RonovaCrimson)
-                    .border(1.5.dp, AbyssObsidian, CircleShape)
+                    .background(palette.accent)
+                    .border(1.5.dp, palette.background, CircleShape)
                     .padding(3.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -292,5 +290,3 @@ fun RonovaPresetAvatar(
         }
     }
 }
-
-private val ElevatedSlateFill = Color(0xFF231820)

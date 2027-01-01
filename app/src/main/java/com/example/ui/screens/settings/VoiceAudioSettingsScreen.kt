@@ -95,16 +95,9 @@ import com.example.domain.audio.TtsVoiceItem
 import com.example.domain.audio.VoiceCaptureState
 import com.example.domain.audio.VoiceRecorderController
 import com.example.domain.ronova.RonovaServerState
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -128,6 +121,7 @@ fun VoiceAudioSettingsScreen(
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val palette = ronovaPalette
 
     val ownedPlayback = remember(playbackController) {
         if (playbackController == null) AndroidTtsAudioPlaybackController(context) else null
@@ -228,7 +222,7 @@ fun VoiceAudioSettingsScreen(
     }
 
     Scaffold(
-        containerColor = AbyssObsidian,
+        containerColor = palette.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Row(
@@ -250,7 +244,7 @@ fun VoiceAudioSettingsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back to Settings",
-                            tint = PaleSilverIvory
+                            tint = palette.textPrimary
                         )
                     }
                     Spacer(modifier = Modifier.width(4.dp))
@@ -258,7 +252,7 @@ fun VoiceAudioSettingsScreen(
                         text = "Voice & Audio",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                 }
 
@@ -270,14 +264,14 @@ fun VoiceAudioSettingsScreen(
                     if (isLoadingCatalog) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            color = HorizonFlare,
+                            color = palette.accentFlare,
                             strokeWidth = 2.dp
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Refresh Audio Catalog",
-                            tint = PaleSilverIvory
+                            tint = palette.textPrimary
                         )
                     }
                 }
@@ -299,8 +293,8 @@ fun VoiceAudioSettingsScreen(
                     val msg = catalogError ?: actionFeedback ?: playbackState.errorMessage.orEmpty()
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = SmokedCrimsonSlate,
-                        border = BorderStroke(1.dp, RonovaCrimson.copy(alpha = 0.65f)),
+                        color = palette.surfaceCard,
+                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.65f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -311,7 +305,7 @@ fun VoiceAudioSettingsScreen(
                             Text(
                                 text = msg,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PaleSilverIvory,
+                                color = palette.textPrimary,
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
@@ -323,7 +317,7 @@ fun VoiceAudioSettingsScreen(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Dismiss message",
-                                    tint = MutedAsh,
+                                    tint = palette.textMuted,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -401,13 +395,13 @@ fun VoiceAudioSettingsScreen(
                         text = "TTS VOICES (${catalog.ttsVoices.size})",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         letterSpacing = 0.8.sp
                     )
                     Text(
                         text = "Tap to select • Preview stream",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 }
             }
@@ -416,8 +410,8 @@ fun VoiceAudioSettingsScreen(
                 item(key = "empty_voices") {
                     Card(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-                        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                        colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+                        border = BorderStroke(1.dp, palette.borderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -430,18 +424,18 @@ fun VoiceAudioSettingsScreen(
                             Icon(
                                 imageVector = Icons.Default.GraphicEq,
                                 contentDescription = null,
-                                tint = MutedAsh,
+                                tint = palette.textMuted,
                                 modifier = Modifier.size(28.dp)
                             )
                             Text(
                                 text = "No TTS voices cataloged yet.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                             Text(
                                 text = "Connect to Ronova Server and tap Refresh, or record a custom voice.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                     }
@@ -581,11 +575,12 @@ private fun ActiveVoiceCard(
     val isPreviewLoading = activeVoice != null &&
         playbackState.activeKey == "preview:${activeVoice.id}" &&
         playbackState.isLoading
+    val palette = ronovaPalette
 
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-        border = BorderStroke(1.dp, RonovaCrimson),
+        colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+        border = BorderStroke(1.dp, palette.accent),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("active_voice_card")
@@ -606,7 +601,7 @@ private fun ActiveVoiceCard(
                         text = "ACTIVE VOICE",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = HorizonFlare,
+                        color = palette.accentFlare,
                         letterSpacing = 0.8.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -616,7 +611,7 @@ private fun ActiveVoiceCard(
                             textDirection = TextDirection.Content
                         ),
                         fontWeight = FontWeight.Bold,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -624,7 +619,7 @@ private fun ActiveVoiceCard(
                         Text(
                             text = "${activeVoice.engine} • ${activeVoice.language}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                 }
@@ -632,8 +627,8 @@ private fun ActiveVoiceCard(
                 // One-tap Play / Stop Preview Button
                 Surface(
                     shape = CircleShape,
-                    color = ElevatedCrimsonSlate,
-                    border = BorderStroke(1.dp, if (isPreviewPlaying) RonovaCrimson else CrimsonBorderSubtle),
+                    color = palette.surfaceElevated,
+                    border = BorderStroke(1.dp, if (isPreviewPlaying) palette.accent else palette.borderSubtle),
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
@@ -644,19 +639,19 @@ private fun ActiveVoiceCard(
                         when {
                             isPreviewLoading -> CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
-                                color = HorizonFlare,
+                                color = palette.accentFlare,
                                 strokeWidth = 2.dp
                             )
                             isPreviewPlaying -> Icon(
                                 imageVector = Icons.Default.Stop,
                                 contentDescription = "Stop Voice Preview",
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(20.dp)
                             )
                             else -> Icon(
                                 imageVector = Icons.Default.PlayArrow,
                                 contentDescription = "Play Active Voice Preview",
-                                tint = PaleSilverIvory,
+                                tint = palette.textPrimary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -667,10 +662,10 @@ private fun ActiveVoiceCard(
             OutlinedButton(
                 onClick = onOpenRecordCustomVoice,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                border = BorderStroke(1.dp, palette.borderSubtle),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = ElevatedCrimsonSlate,
-                    contentColor = PaleSilverIvory
+                    containerColor = palette.surfaceElevated,
+                    contentColor = palette.textPrimary
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -680,7 +675,7 @@ private fun ActiveVoiceCard(
                 Icon(
                     imageVector = Icons.Default.Mic,
                     contentDescription = null,
-                    tint = HorizonFlare,
+                    tint = palette.accentFlare,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -704,10 +699,11 @@ private fun SttAndSpeedCard(
     onSpeedChanging: (Float) -> Unit,
     onSpeedCommitted: (Float) -> Unit
 ) {
+    val palette = ronovaPalette
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+        colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+        border = BorderStroke(1.dp, palette.borderSubtle),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("stt_speed_card")
@@ -729,13 +725,13 @@ private fun SttAndSpeedCard(
                         text = "Speech Speed",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
                         text = String.format(Locale.US, "%.2fx", ttsSpeed),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = HorizonFlare,
+                        color = palette.accentFlare,
                         modifier = Modifier.testTag("tts_speed_value_label")
                     )
                 }
@@ -746,9 +742,9 @@ private fun SttAndSpeedCard(
                     valueRange = AudioCatalogResponse.MIN_TTS_SPEED..AudioCatalogResponse.MAX_TTS_SPEED,
                     steps = 5,
                     colors = SliderDefaults.colors(
-                        thumbColor = RonovaCrimson,
-                        activeTrackColor = RonovaCrimson,
-                        inactiveTrackColor = ElevatedCrimsonSlate
+                        thumbColor = palette.accent,
+                        activeTrackColor = palette.accent,
+                        inactiveTrackColor = palette.surfaceElevated
                     ),
                     modifier = Modifier.testTag("tts_speed_slider")
                 )
@@ -760,13 +756,13 @@ private fun SttAndSpeedCard(
                     text = "STT Engine (Speech-to-Text)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory
+                    color = palette.textPrimary
                 )
                 if (sttModels.isEmpty()) {
                     Text(
                         text = if (activeSttId.isNotBlank()) "Active: $activeSttId" else "Default server STT model",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 } else {
                     FlowRow(
@@ -778,10 +774,10 @@ private fun SttAndSpeedCard(
                                 activeSttId.equals(stt.name, ignoreCase = true)
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = ElevatedCrimsonSlate,
+                                color = palette.surfaceElevated,
                                 border = BorderStroke(
                                     width = 1.dp,
-                                    color = if (selected) RonovaCrimson else CrimsonBorderSubtle
+                                    color = if (selected) palette.accent else palette.borderSubtle
                                 ),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
@@ -798,14 +794,14 @@ private fun SttAndSpeedCard(
                                         Icon(
                                             imageVector = Icons.Default.CheckCircle,
                                             contentDescription = "Selected",
-                                            tint = HorizonFlare,
+                                            tint = palette.accentFlare,
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }
                                     Text(
                                         text = stt.name,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) PaleSilverIvory else MutedAsh
+                                        color = if (selected) palette.textPrimary else palette.textMuted
                                     )
                                 }
                             }
@@ -829,12 +825,13 @@ private fun TtsVoiceRowCard(
     onPreview: () -> Unit,
     onDelete: (() -> Unit)?
 ) {
+    val palette = ronovaPalette
     Card(
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+        colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
         border = BorderStroke(
             width = 1.dp,
-            color = if (isSelected) RonovaCrimson else CrimsonBorderSubtle
+            color = if (isSelected) palette.accent else palette.borderSubtle
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -866,7 +863,7 @@ private fun TtsVoiceRowCard(
                             textDirection = TextDirection.Content
                         ),
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -874,13 +871,13 @@ private fun TtsVoiceRowCard(
                     if (voice.isCustom) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = ElevatedCrimsonSlate,
-                            border = BorderStroke(0.75.dp, RonovaCrimson.copy(alpha = 0.7f))
+                            color = palette.surfaceElevated,
+                            border = BorderStroke(0.75.dp, palette.accent.copy(alpha = 0.7f))
                         ) {
                             Text(
                                 text = "Custom",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = HorizonFlare,
+                                color = palette.accentFlare,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -900,12 +897,12 @@ private fun TtsVoiceRowCard(
                     // Engine Badge
                     VoiceBadgePill(
                         text = voice.engine,
-                        textColor = PaleSilverIvory.copy(alpha = 0.85f)
+                        textColor = palette.textPrimary.copy(alpha = 0.85f)
                     )
                     // Language Tag
                     VoiceBadgePill(
                         text = voice.language.uppercase(Locale.US),
-                        textColor = MutedAsh
+                        textColor = palette.textMuted
                     )
                 }
             }
@@ -920,14 +917,14 @@ private fun TtsVoiceRowCard(
                         if (isDeleting) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
-                                color = HorizonFlare,
+                                color = palette.accentFlare,
                                 strokeWidth = 2.dp
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Default.DeleteOutline,
                                 contentDescription = "Delete custom voice ${voice.personality}",
-                                tint = MutedAsh,
+                                tint = palette.textMuted,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -941,19 +938,19 @@ private fun TtsVoiceRowCard(
                     when {
                         isPreviewLoading -> CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            color = HorizonFlare,
+                            color = palette.accentFlare,
                             strokeWidth = 2.dp
                         )
                         isPreviewPlaying -> Icon(
                             imageVector = Icons.Default.Stop,
                             contentDescription = "Stop preview for ${voice.personality}",
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(20.dp)
                         )
                         else -> Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Preview ${voice.personality}",
-                            tint = PaleSilverIvory,
+                            tint = palette.textPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -968,10 +965,11 @@ private fun VoiceBadgePill(
     text: String,
     textColor: Color
 ) {
+    val palette = ronovaPalette
     Surface(
         shape = RoundedCornerShape(6.dp),
-        color = ElevatedCrimsonSlate,
-        border = BorderStroke(0.5.dp, CrimsonBorderSubtle)
+        color = palette.surfaceElevated,
+        border = BorderStroke(0.5.dp, palette.borderSubtle)
     ) {
         Text(
             text = text,
@@ -1000,12 +998,13 @@ private fun VoiceCloneRecorderDialog(
     val elapsed = captureState.elapsedSeconds
     val hasValidDuration = elapsed >= CUSTOM_VOICE_MIN_SEC && recordedBytes != null && recordedBytes.isNotEmpty()
     val isPreviewPlaying = playbackState.activeKey == "custom_clone_draft" && playbackState.isPlaying
+    val palette = ronovaPalette
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = {
             Text(
                 text = "Record Custom Voice",
@@ -1021,7 +1020,7 @@ private fun VoiceCloneRecorderDialog(
                 Text(
                     text = "Speak clearly for 6 to 15 seconds to create a clone voice.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
 
                 OutlinedTextField(
@@ -1032,12 +1031,12 @@ private fun VoiceCloneRecorderDialog(
                     singleLine = true,
                     enabled = !isUploading,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = RonovaCrimson,
-                        unfocusedBorderColor = CrimsonBorderSubtle,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory,
-                        focusedLabelColor = HorizonFlare,
-                        unfocusedLabelColor = MutedAsh
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedLabelColor = palette.accentFlare,
+                        unfocusedLabelColor = palette.textMuted
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1047,10 +1046,10 @@ private fun VoiceCloneRecorderDialog(
                 // Timer & Level Box
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = ElevatedCrimsonSlate,
+                    color = palette.surfaceElevated,
                     border = BorderStroke(
                         1.dp,
-                        if (captureState.isRecording) RonovaCrimson else CrimsonBorderSubtle
+                        if (captureState.isRecording) palette.accent else palette.borderSubtle
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1065,14 +1064,14 @@ private fun VoiceCloneRecorderDialog(
                             text = String.format(Locale.US, "%.1fs / %.0fs", elapsed, CUSTOM_VOICE_MAX_SEC),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = if (captureState.isRecording) HorizonFlare else PaleSilverIvory,
+                            color = if (captureState.isRecording) palette.accentFlare else palette.textPrimary,
                             modifier = Modifier.testTag("custom_voice_timer_text")
                         )
 
                         LinearProgressIndicator(
                             progress = { (elapsed / CUSTOM_VOICE_MAX_SEC).coerceIn(0f, 1f) },
-                            color = if (elapsed >= CUSTOM_VOICE_MIN_SEC) StatusSuccessEmerald else RonovaCrimson,
-                            trackColor = AbyssObsidian,
+                            color = if (elapsed >= CUSTOM_VOICE_MIN_SEC) StatusSuccessEmerald else palette.accent,
+                            trackColor = palette.background,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
@@ -1082,8 +1081,8 @@ private fun VoiceCloneRecorderDialog(
                         if (captureState.isRecording) {
                             LinearProgressIndicator(
                                 progress = { captureState.amplitude.coerceIn(0.04f, 1f) },
-                                color = HorizonFlare,
-                                trackColor = AbyssObsidian,
+                                color = palette.accentFlare,
+                                trackColor = palette.background,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(4.dp)
@@ -1101,10 +1100,10 @@ private fun VoiceCloneRecorderDialog(
                                 },
                                 enabled = !isUploading,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (captureState.isRecording) RonovaCrimson else SmokedCrimsonSlate,
-                                    contentColor = PaleSilverIvory
+                                    containerColor = if (captureState.isRecording) palette.accent else palette.surfaceCard,
+                                    contentColor = palette.textPrimary
                                 ),
-                                border = BorderStroke(1.dp, RonovaCrimson),
+                                border = BorderStroke(1.dp, palette.accent),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("custom_voice_record_toggle")
@@ -1126,7 +1125,7 @@ private fun VoiceCloneRecorderDialog(
                                     Icon(
                                         imageVector = if (isPreviewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
                                         contentDescription = "Preview Recorded Voice",
-                                        tint = HorizonFlare
+                                        tint = palette.accentFlare
                                     )
                                 }
                             }
@@ -1143,7 +1142,7 @@ private fun VoiceCloneRecorderDialog(
                             Text(
                                 text = err,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = HorizonFlare
+                                color = palette.accentFlare
                             )
                         }
                     }
@@ -1159,7 +1158,7 @@ private fun VoiceCloneRecorderDialog(
                 enabled = !isUploading,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel", color = MutedAsh)
+                Text("Cancel", color = palette.textMuted)
             }
         },
         confirmButton = {
@@ -1170,7 +1169,7 @@ private fun VoiceCloneRecorderDialog(
                 },
                 enabled = !isUploading && !captureState.isRecording && hasValidDuration && personalityName.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = RonovaCrimson,
+                    containerColor = palette.accent,
                     contentColor = Color.White
                 ),
                 modifier = Modifier

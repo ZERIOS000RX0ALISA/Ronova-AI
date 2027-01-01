@@ -48,12 +48,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.example.domain.workspaces.WorkspaceColorKey
 import com.example.domain.workspaces.WorkspaceIconKey
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.ronovaPalette
 
 fun workspaceIconVector(iconKey: WorkspaceIconKey): ImageVector = when (iconKey) {
     WorkspaceIconKey.FOLDER -> Icons.Default.Folder
@@ -106,11 +101,12 @@ fun WorkspaceEditorDialog(
     onSave: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         modifier = Modifier.testTag("workspace_editor_dialog"),
         title = {
             Row(
@@ -126,7 +122,7 @@ fun WorkspaceEditorDialog(
                     text = if (isEditing) "Edit Workspace" else "New Workspace",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory
+                    color = palette.textPrimary
                 )
             }
         },
@@ -141,21 +137,21 @@ fun WorkspaceEditorDialog(
                     value = name,
                     onValueChange = onNameChange,
                     label = { Text("Workspace Name") },
-                    placeholder = { Text("e.g. Research, Study, Code", color = MutedAsh) },
+                    placeholder = { Text("e.g. Research, Study, Code", color = palette.textMuted) },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         textDirection = TextDirection.Content
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = RonovaCrimson,
-                        unfocusedBorderColor = CrimsonBorderSubtle,
-                        focusedLabelColor = PaleSilverIvory,
-                        unfocusedLabelColor = MutedAsh,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory,
-                        focusedContainerColor = ElevatedCrimsonSlate,
-                        unfocusedContainerColor = ElevatedCrimsonSlate,
-                        cursorColor = RonovaCrimson
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedLabelColor = palette.textPrimary,
+                        unfocusedLabelColor = palette.textMuted,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedContainerColor = palette.surfaceElevated,
+                        unfocusedContainerColor = palette.surfaceElevated,
+                        cursorColor = palette.accent
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -168,7 +164,7 @@ fun WorkspaceEditorDialog(
                         text = "Icon",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     Row(
                         modifier = Modifier
@@ -182,10 +178,10 @@ fun WorkspaceEditorDialog(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) ElevatedCrimsonSlate else Color.Transparent)
+                                    .background(if (selected) palette.surfaceElevated else Color.Transparent)
                                     .border(
                                         width = 1.dp,
-                                        color = if (selected) RonovaCrimson else CrimsonBorderSubtle,
+                                        color = if (selected) palette.accent else palette.borderSubtle,
                                         shape = RoundedCornerShape(12.dp)
                                     )
                                     .clickable { onIconSelected(key) }
@@ -195,7 +191,7 @@ fun WorkspaceEditorDialog(
                                 Icon(
                                     imageVector = workspaceIconVector(key),
                                     contentDescription = key.label,
-                                    tint = if (selected) PaleSilverIvory else MutedAsh,
+                                    tint = if (selected) palette.textPrimary else palette.textMuted,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -208,7 +204,7 @@ fun WorkspaceEditorDialog(
                         text = "Accent",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     Row(
                         modifier = Modifier
@@ -222,10 +218,10 @@ fun WorkspaceEditorDialog(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(if (selected) ElevatedCrimsonSlate else Color.Transparent)
+                                    .background(if (selected) palette.surfaceElevated else Color.Transparent)
                                     .border(
                                         width = if (selected) 1.dp else 0.5.dp,
-                                        color = if (selected) RonovaCrimson else CrimsonBorderSubtle,
+                                        color = if (selected) palette.accent else palette.borderSubtle,
                                         shape = CircleShape
                                     )
                                     .clickable { onColorSelected(key) }
@@ -251,7 +247,7 @@ fun WorkspaceEditorDialog(
                     placeholder = {
                         Text(
                             text = "Custom system prompt scoped to this workspace...",
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     },
                     minLines = 2,
@@ -260,15 +256,15 @@ fun WorkspaceEditorDialog(
                         textDirection = TextDirection.Content
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = RonovaCrimson,
-                        unfocusedBorderColor = CrimsonBorderSubtle,
-                        focusedLabelColor = PaleSilverIvory,
-                        unfocusedLabelColor = MutedAsh,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory,
-                        focusedContainerColor = ElevatedCrimsonSlate,
-                        unfocusedContainerColor = ElevatedCrimsonSlate,
-                        cursorColor = RonovaCrimson
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedLabelColor = palette.textPrimary,
+                        unfocusedLabelColor = palette.textMuted,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedContainerColor = palette.surfaceElevated,
+                        unfocusedContainerColor = palette.surfaceElevated,
+                        cursorColor = palette.accent
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -284,14 +280,14 @@ fun WorkspaceEditorDialog(
                 onClick = onSave,
                 enabled = name.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElevatedCrimsonSlate,
-                    contentColor = PaleSilverIvory,
-                    disabledContainerColor = SmokedCrimsonSlate,
-                    disabledContentColor = MutedAsh
+                    containerColor = palette.surfaceElevated,
+                    contentColor = palette.textPrimary,
+                    disabledContainerColor = palette.surfaceCard,
+                    disabledContentColor = palette.textMuted
                 ),
                 border = androidx.compose.foundation.BorderStroke(
                     width = 1.dp,
-                    color = if (name.trim().isNotEmpty()) RonovaCrimson else CrimsonBorderSubtle
+                    color = if (name.trim().isNotEmpty()) palette.accent else palette.borderSubtle
                 ),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
@@ -308,7 +304,7 @@ fun WorkspaceEditorDialog(
                     .heightIn(min = 48.dp)
                     .testTag("workspace_cancel_button")
             ) {
-                Text("Cancel", color = MutedAsh)
+                Text("Cancel", color = palette.textMuted)
             }
         }
     )

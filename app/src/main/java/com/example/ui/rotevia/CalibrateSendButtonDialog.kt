@@ -45,16 +45,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.agent.RonovaAgentAccessibilityService
 import com.example.domain.rotevia.CalibratedSendProfile
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.ronovaPalette
 import java.util.Locale
 
 @Composable
@@ -72,12 +65,13 @@ fun CalibrateSendButtonDialog(
     var kbRelX by remember { mutableFloatStateOf(initialProfile?.kbOpenRelX ?: 0.90f) }
     var kbRelY by remember { mutableFloatStateOf(initialProfile?.kbOpenRelY ?: 0.56f) }
     var captureStatus by remember { mutableStateOf<String?>(null) }
+    val palette = ronovaPalette
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = {
             Text(
                 text = "Calibrate Send Button",
@@ -90,7 +84,7 @@ fun CalibrateSendButtonDialog(
                 Text(
                     text = "Position the crosshair over the target app's Send button to capture its resource_id and fallback coordinates.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
                 OutlinedTextField(
                     value = packageName,
@@ -98,10 +92,10 @@ fun CalibrateSendButtonDialog(
                     label = { Text("Package Name") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = RonovaCrimson,
-                        unfocusedBorderColor = CrimsonBorderSubtle,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -114,10 +108,10 @@ fun CalibrateSendButtonDialog(
                     singleLine = true,
                     textStyle = RonovaMonospaceStyle,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = RonovaCrimson,
-                        unfocusedBorderColor = CrimsonBorderSubtle,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -130,8 +124,8 @@ fun CalibrateSendButtonDialog(
                         .fillMaxWidth()
                         .height(92.dp),
                     shape = RoundedCornerShape(10.dp),
-                    color = AbyssObsidian,
-                    border = BorderStroke(0.5.dp, CrimsonBorderSubtle)
+                    color = palette.background,
+                    border = BorderStroke(0.5.dp, palette.borderSubtle)
                 ) {
                     Box(modifier = Modifier.padding(8.dp)) {
                         val activeX = if (saveKeyboardOpenCoords) kbRelX else relX
@@ -141,20 +135,20 @@ fun CalibrateSendButtonDialog(
                                 .align(Alignment.TopStart)
                                 .offset(x = (activeX * 220f).dp, y = (activeY * 58f).dp)
                                 .size(18.dp)
-                                .background(RonovaCrimson.copy(alpha = 0.35f), CircleShape),
+                                .background(palette.accent.copy(alpha = 0.35f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.GpsFixed,
                                 contentDescription = "Crosshair",
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(14.dp)
                             )
                         }
                         Text(
                             text = String.format(Locale.US, "rel (%.2f, %.2f)", relX, relY),
                             style = RonovaMonospaceStyle,
-                            color = MutedAsh,
+                            color = palette.textMuted,
                             modifier = Modifier.align(Alignment.BottomStart)
                         )
                     }
@@ -163,17 +157,17 @@ fun CalibrateSendButtonDialog(
                 Text(
                     text = String.format(Locale.US, "X: %.2f  Y: %.2f", relX, relY),
                     style = MaterialTheme.typography.labelSmall,
-                    color = PaleSilverIvory
+                    color = palette.textPrimary
                 )
                 Slider(
                     value = relX,
                     onValueChange = { relX = it },
-                    colors = SliderDefaults.colors(thumbColor = RonovaCrimson, activeTrackColor = RonovaCrimson)
+                    colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent)
                 )
                 Slider(
                     value = relY,
                     onValueChange = { relY = it },
-                    colors = SliderDefaults.colors(thumbColor = RonovaCrimson, activeTrackColor = RonovaCrimson)
+                    colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent)
                 )
 
                 Row(
@@ -184,16 +178,16 @@ fun CalibrateSendButtonDialog(
                     Text(
                         text = "Also save keyboard-open coords",
                         style = MaterialTheme.typography.bodySmall,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Switch(
                         checked = saveKeyboardOpenCoords,
                         onCheckedChange = { saveKeyboardOpenCoords = it },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = RonovaCrimson,
-                            uncheckedThumbColor = MutedAsh,
-                            uncheckedTrackColor = ElevatedCrimsonSlate
+                            checkedTrackColor = palette.accent,
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.surfaceElevated
                         )
                     )
                 }
@@ -202,12 +196,12 @@ fun CalibrateSendButtonDialog(
                     Text(
                         text = String.format(Locale.US, "KB Open X: %.2f  Y: %.2f", kbRelX, kbRelY),
                         style = MaterialTheme.typography.labelSmall,
-                        color = HorizonFlare
+                        color = palette.accentFlare
                     )
                     Slider(
                         value = kbRelY,
                         onValueChange = { kbRelY = it },
-                        colors = SliderDefaults.colors(thumbColor = HorizonFlare, activeTrackColor = HorizonFlare)
+                        colors = SliderDefaults.colors(thumbColor = palette.accentFlare, activeTrackColor = palette.accentFlare)
                     )
                 }
 
@@ -227,21 +221,21 @@ fun CalibrateSendButtonDialog(
                             }
                         }
                     },
-                    border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .testTag("calibrate_capture_button")
                 ) {
-                    Text("Capture from Active Screen", color = PaleSilverIvory)
+                    Text("Capture from Active Screen", color = palette.textPrimary)
                 }
 
                 captureStatus?.let { msg ->
                     Text(
                         text = msg,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (msg.startsWith("Captured")) StatusSuccessEmerald else HorizonFlare
+                        color = if (msg.startsWith("Captured")) StatusSuccessEmerald else palette.accentFlare
                     )
                 }
             }
@@ -266,7 +260,7 @@ fun CalibrateSendButtonDialog(
                 },
                 enabled = packageName.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = RonovaCrimson,
+                    containerColor = palette.accent,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(10.dp),
@@ -282,7 +276,7 @@ fun CalibrateSendButtonDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel", color = MutedAsh)
+                Text("Cancel", color = palette.textMuted)
             }
         }
     )

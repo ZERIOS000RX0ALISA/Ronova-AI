@@ -33,15 +33,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.rotevia.ScheduledNoteParser
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.ronovaPalette
 
 /**
  * Reusable dialog for adding RoTeVia scheduled notes in Unicode/Arabic-safe shorthand:
@@ -60,12 +54,13 @@ fun AddScheduledNoteDialog(
 
     val parsed = remember(rawNote) { ScheduledNoteParser.parse(rawNote) }
     val resolvedTarget = targetOverride ?: parsed?.inferredExecutionTarget ?: "device"
+    val palette = ronovaPalette
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = {
             Text(
                 text = "Add Scheduled Note",
@@ -78,7 +73,7 @@ fun AddScheduledNoteDialog(
                 Text(
                     text = "Format: HH:MM <goal> \$<target>\$ #<payload>#",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
                 OutlinedTextField(
                     value = rawNote,
@@ -86,17 +81,17 @@ fun AddScheduledNoteDialog(
                     placeholder = {
                         Text(
                             text = "13:50 اكتب رسالة في واتساب \$عمر\$ #كيف حالك#",
-                            color = MutedAsh.copy(alpha = 0.7f),
+                            color = palette.textMuted.copy(alpha = 0.7f),
                             style = MaterialTheme.typography.bodySmall
                         )
                     },
                     minLines = 2,
                     maxLines = 4,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = RonovaCrimson,
-                        unfocusedBorderColor = CrimsonBorderSubtle,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -109,7 +104,7 @@ fun AddScheduledNoteDialog(
                             .fillMaxWidth()
                             .testTag("schedule_note_preview"),
                         shape = RoundedCornerShape(10.dp),
-                        color = ElevatedCrimsonSlate,
+                        color = palette.surfaceElevated,
                         border = BorderStroke(0.5.dp, StatusSuccessEmerald.copy(alpha = 0.45f))
                     ) {
                         Column(
@@ -125,20 +120,20 @@ fun AddScheduledNoteDialog(
                             Text(
                                 text = "Goal: ${parsed.goal}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                             parsed.target?.let {
                                 Text(
                                     text = "Recipient: $it",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = HorizonFlare
+                                    color = palette.accentFlare
                                 )
                             }
                             parsed.payload?.let {
                                 Text(
                                     text = "Payload: $it",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             }
                         }
@@ -162,16 +157,16 @@ fun AddScheduledNoteDialog(
                             onClick = { targetOverride = value },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = RonovaCrimson.copy(alpha = 0.25f),
-                                selectedLabelColor = PaleSilverIvory,
-                                containerColor = ElevatedCrimsonSlate,
-                                labelColor = MutedAsh
+                                selectedContainerColor = palette.accent.copy(alpha = 0.25f),
+                                selectedLabelColor = palette.textPrimary,
+                                containerColor = palette.surfaceElevated,
+                                labelColor = palette.textMuted
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = selected,
-                                borderColor = CrimsonBorderSubtle,
-                                selectedBorderColor = RonovaCrimson
+                                borderColor = palette.borderSubtle,
+                                selectedBorderColor = palette.accent
                             ),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
@@ -189,12 +184,12 @@ fun AddScheduledNoteDialog(
                         Text(
                             text = "Pre-approved",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = if (preApproved) "Runs automatically when due" else "Prompts approval card when due",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                     Switch(
@@ -202,9 +197,9 @@ fun AddScheduledNoteDialog(
                         onCheckedChange = { preApproved = it },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = RonovaCrimson,
-                            uncheckedThumbColor = MutedAsh,
-                            uncheckedTrackColor = ElevatedCrimsonSlate
+                            checkedTrackColor = palette.accent,
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.surfaceElevated
                         ),
                         modifier = Modifier.testTag("schedule_pre_approved_switch")
                     )
@@ -216,7 +211,7 @@ fun AddScheduledNoteDialog(
                 onClick = { onSave(rawNote.trim(), preApproved, resolvedTarget) },
                 enabled = parsed != null,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = RonovaCrimson,
+                    containerColor = palette.accent,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(10.dp),
@@ -234,7 +229,7 @@ fun AddScheduledNoteDialog(
                     .heightIn(min = 48.dp)
                     .testTag("schedule_cancel_button")
             ) {
-                Text("Cancel", color = MutedAsh)
+                Text("Cancel", color = palette.textMuted)
             }
         }
     )

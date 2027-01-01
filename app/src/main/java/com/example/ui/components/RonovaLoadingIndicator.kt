@@ -25,12 +25,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.AbyssObsidian
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.RonovaCrimsonMuted
+import com.example.ui.theme.ronovaPalette
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -48,6 +44,7 @@ fun RonovaLoadingIndicator(
     trackAlpha: Float = 0.22f,
     isReasoning: Boolean = false
 ) {
+    val palette = ronovaPalette
     val infiniteTransition = rememberInfiniteTransition(label = "ronova_crimson_eye_loading")
     val orbitAngle by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -85,7 +82,7 @@ fun RonovaLoadingIndicator(
 
             // 1. Subtle outer orbital track
             drawCircle(
-                color = RonovaCrimsonMuted.copy(alpha = trackAlpha),
+                color = palette.accentMuted.copy(alpha = trackAlpha),
                 radius = ringRadius,
                 center = Offset(cx, cy),
                 style = Stroke(width = strokePx)
@@ -93,13 +90,13 @@ fun RonovaLoadingIndicator(
 
             // 2. Orbiting crimson flare sweep (+ GazeGold shimmer when reasoning is active)
             val sweepAngle = 150f
-            val flareHighlight = if (isReasoning) GazeGold else HorizonFlare
+            val flareHighlight = if (isReasoning) GazeGold else palette.accentFlare
             rotate(degrees = orbitAngle, pivot = Offset(cx, cy)) {
                 drawArc(
                     brush = Brush.sweepGradient(
                         0.0f to Color.Transparent,
-                        0.15f to RonovaCrimsonMuted.copy(alpha = 0.45f),
-                        0.32f to RonovaCrimson,
+                        0.15f to palette.accentMuted.copy(alpha = 0.45f),
+                        0.32f to palette.accent,
                         0.40f to flareHighlight,
                         0.44f to Color.Transparent,
                         center = Offset(cx, cy)
@@ -125,7 +122,7 @@ fun RonovaLoadingIndicator(
                 center = beadCenter
             )
             drawCircle(
-                color = PaleSilverIvory,
+                color = palette.textPrimary,
                 radius = strokePx * 0.65f,
                 center = beadCenter
             )
@@ -139,13 +136,13 @@ fun RonovaLoadingIndicator(
                 quadraticTo(cx, cy + eyeHalfH * 1.38f, cx - eyeHalfW, cy)
                 close()
             }
-            drawPath(path = eyePath, color = AbyssObsidian)
+            drawPath(path = eyePath, color = palette.background)
             drawPath(
                 path = eyePath,
                 color = if (isReasoning) {
                     GazeGold.copy(alpha = 0.65f + irisPulse * 0.25f)
                 } else {
-                    RonovaCrimson.copy(alpha = 0.85f)
+                    palette.accent.copy(alpha = 0.85f)
                 },
                 style = Stroke(
                     width = (strokePx * 0.65f).coerceAtLeast(1.1f),
@@ -157,9 +154,9 @@ fun RonovaLoadingIndicator(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = if (isReasoning) {
-                        listOf(GazeGold.copy(alpha = 0.92f), HorizonFlare, RonovaCrimson)
+                        listOf(GazeGold.copy(alpha = 0.92f), palette.accentFlare, palette.accent)
                     } else {
-                        listOf(HorizonFlare, RonovaCrimson, RonovaCrimsonMuted)
+                        listOf(palette.accentFlare, palette.accent, palette.accentMuted)
                     },
                     center = Offset(cx, cy),
                     radius = irisRadius
@@ -176,7 +173,7 @@ fun RonovaLoadingIndicator(
                 lineTo(cx - irisRadius * 0.24f, cy)
                 close()
             }
-            drawPath(path = pupilPath, color = AbyssObsidian)
+            drawPath(path = pupilPath, color = palette.background)
         }
     }
 }

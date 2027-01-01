@@ -51,13 +51,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.example.domain.ronova.WebImageResult
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.ronovaPalette
 
 @Composable
 fun WebImagesCarousel(
@@ -68,6 +62,7 @@ fun WebImagesCarousel(
 ) {
     if (images.isEmpty()) return
     val context = LocalContext.current
+    val palette = ronovaPalette
     val resolvedLoader = imageLoader ?: remember(context) { ImageLoader(context) }
 
     LazyRow(
@@ -84,8 +79,8 @@ fun WebImagesCarousel(
             Card(
                 onClick = { onImageClick(item) },
                 shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-                border = BorderStroke(0.75.dp, CrimsonBorderSubtle),
+                colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+                border = BorderStroke(0.75.dp, palette.borderSubtle),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 modifier = Modifier
                     .size(width = 148.dp, height = 108.dp)
@@ -107,7 +102,7 @@ fun WebImagesCarousel(
                                 Brush.verticalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        AbyssObsidian.copy(alpha = 0.88f)
+                                        palette.background.copy(alpha = 0.88f)
                                     )
                                 )
                             )
@@ -117,7 +112,7 @@ fun WebImagesCarousel(
                             text = item.title,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -135,6 +130,7 @@ fun WebImageViewerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val palette = ronovaPalette
     val resolvedLoader = imageLoader ?: remember(context) { ImageLoader(context) }
 
     Dialog(
@@ -145,7 +141,7 @@ fun WebImageViewerDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("web_image_viewer_dialog"),
-            color = AbyssObsidian
+            color = palette.background
         ) {
             Box(
                 modifier = Modifier
@@ -177,14 +173,14 @@ fun WebImageViewerDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(SmokedCrimsonSlate.copy(alpha = 0.85f))
-                            .border(0.75.dp, CrimsonBorderSubtle, CircleShape)
+                            .background(palette.surfaceCard.copy(alpha = 0.85f))
+                            .border(0.75.dp, palette.borderSubtle, CircleShape)
                             .testTag("web_image_viewer_close")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close Image Preview",
-                            tint = PaleSilverIvory,
+                            tint = palette.textPrimary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -197,8 +193,8 @@ fun WebImageViewerDialog(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(SmokedCrimsonSlate.copy(alpha = 0.96f))
-                        .border(0.75.dp, CrimsonBorderSubtle, RoundedCornerShape(16.dp))
+                        .background(palette.surfaceCard.copy(alpha = 0.96f))
+                        .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -206,7 +202,7 @@ fun WebImageViewerDialog(
                         text = image.title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("web_image_viewer_title")
@@ -218,8 +214,8 @@ fun WebImageViewerDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(ElevatedCrimsonSlate)
-                                .border(0.75.dp, CrimsonBorderSubtle, RoundedCornerShape(10.dp))
+                                .background(palette.surfaceElevated)
+                                .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(10.dp))
                                 .clickable {
                                     val launched = runCatching {
                                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(image.sourceUrl)).apply {
@@ -243,13 +239,13 @@ fun WebImageViewerDialog(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = "Open source link",
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = image.sourceUrl,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = HorizonFlare,
+                                color = palette.accentFlare,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -259,7 +255,7 @@ fun WebImageViewerDialog(
                         Text(
                             text = "No source URL available",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                 }

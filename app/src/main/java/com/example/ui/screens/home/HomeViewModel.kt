@@ -31,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,6 +40,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 data class HomeUiState(
+    val isVaultUnlocked: Boolean = false,
     val workspaces: List<Workspace> = emptyList(),
     val currentWorkspace: Workspace? = null,
     val conversations: List<Conversation> = emptyList(),
@@ -75,6 +77,7 @@ class HomeViewModel(
     private val workspaceApiClient: WorkspaceApiClient = WorkspaceApiClient()
 ) : ViewModel() {
 
+    private val _isVaultUnlocked = MutableStateFlow(false)
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
@@ -88,6 +91,12 @@ class HomeViewModel(
 
     init {
         initializeData()
+    }
+
+    private suspend fun isWorkspacePrivate(workspaceId: String?): Boolean {
+        if (workspaceId.isNullOrBlank()) return false
+        if (workspaceId == AppDatabase.DEFAULT_VAULT_WORKSPACE_ID) return true
+        return workspaceRepository.isWorkspacePrivate(workspaceId)
     }
 
     private fun observeConversationsForWorkspace(wsId: String) {
@@ -143,11 +152,12 @@ class HomeViewModel(
         viewModelScope.launch {
             val defaultWs = workspaceRepository.ensureDefaultWorkspace()
             val savedActiveWsId = ronovaServerStore?.state?.value?.activeWorkspaceId.orEmpty()
-            val initialWs = if (savedActiveWsId.isNotBlank()) {
-                workspaceRepository.getWorkspace(savedActiveWsId) ?: defaultWs
+            val savedPublicWs = if (savedActiveWsId.isNotBlank()) {
+                workspaceRepository.getWorkspace(savedActiveWsId)?.takeIf { !it.isPrivate }
             } else {
-                defaultWs
+                null
             }
+            val initialWs = savedPublicWs ?: defaultWs
             _uiState.update { it.copy(currentWorkspace = initialWs) }
             observeConversationsForWorkspace(initialWs.id)
 
@@ -177,15 +187,27 @@ class HomeViewModel(
                 }
             }
 
-            // Observe workspaces
+            // Observe public OR private workspaces strictly based on vault lock state
             launch {
-                workspaceRepository.allWorkspaces.collect { list ->
+                combine(
+                    _isVaultUnlocked,
+                    workspaceRepository.publicWorkspaces,
+                    workspaceRepository.privateWorkspaces
+                ) { unlocked, pubList, privList ->
+                    unlocked to if (unlocked) privList else pubList
+                }.collect { (unlocked, list) ->
                     val currentId = _uiState.value.currentWorkspace?.id
+                    val preferredDefaultId = if (unlocked) {
+                        AppDatabase.DEFAULT_VAULT_WORKSPACE_ID
+                    } else {
+                        AppDatabase.DEFAULT_WORKSPACE_ID
+                    }
                     val selected = list.firstOrNull { it.id == currentId }
-                        ?: list.firstOrNull { it.id == AppDatabase.DEFAULT_WORKSPACE_ID }
+                        ?: list.firstOrNull { it.id == preferredDefaultId }
                         ?: list.firstOrNull()
                     _uiState.update { state ->
                         state.copy(
+                            isVaultUnlocked = unlocked,
                             workspaces = list,
                             currentWorkspace = selected
                         )
@@ -216,8 +238,117 @@ class HomeViewModel(
         _uiState.update { it.copy(selectedTab = tab) }
     }
 
+    fun setVaultUnlocked(unlocked: Boolean) {
+        viewModelScope.launch {
+            if (unlocked) {
+                silverPlaceSseJob?.cancel()
+                sourcePollingJob?.cancel()
+                val vaultWs = workspaceRepository.ensureDefaultVaultWorkspace()
+                _isVaultUnlocked.value = true
+                _uiState.update {
+                    it.copy(
+                        isVaultUnlocked = true,
+                        currentWorkspace = vaultWs
+                    )
+                }
+                observeConversationsForWorkspace(vaultWs.id)
+            } else {
+                val savedActiveWsId = ronovaServerStore?.state?.value?.activeWorkspaceId.orEmpty()
+                val publicWs = if (savedActiveWsId.isNotBlank()) {
+                    workspaceRepository.getWorkspace(savedActiveWsId)?.takeIf { !it.isPrivate }
+                } else {
+                    null
+                } ?: workspaceRepository.ensureDefaultWorkspace()
+                _isVaultUnlocked.value = false
+                _uiState.update {
+                    it.copy(
+                        isVaultUnlocked = false,
+                        currentWorkspace = publicWs
+                    )
+                }
+                observeConversationsForWorkspace(publicWs.id)
+            }
+        }
+    }
+
+    suspend fun getPublicWorkspacesSnapshot(): List<Workspace> {
+        workspaceRepository.ensureDefaultWorkspace()
+        return workspaceRepository.publicWorkspaces.first()
+    }
+
+    suspend fun getPrivateWorkspacesSnapshot(): List<Workspace> {
+        workspaceRepository.ensureDefaultVaultWorkspace()
+        return workspaceRepository.privateWorkspaces.first()
+    }
+
+    fun moveConversationToWorkspace(
+        conversationId: String,
+        targetWorkspaceId: String,
+        onMoved: (() -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val targetWs = workspaceRepository.getWorkspace(targetWorkspaceId) ?: return@launch
+            conversationRepository.moveConversationToWorkspace(conversationId, targetWs.id)
+            if (targetWs.isPrivate) {
+                ronovaServerStore?.saveChatMemorySettings(
+                    conversationId = conversationId,
+                    excludeFromMemory = true,
+                    pinnedNote = ""
+                )
+            }
+            val currentWsId = _uiState.value.currentWorkspace?.id
+            if (!currentWsId.isNullOrBlank()) {
+                observeConversationsForWorkspace(currentWsId)
+            }
+            observedDetailWorkspaceId?.let { detailId ->
+                observeDetailWorkspace(detailId)
+            }
+            onMoved?.invoke()
+        }
+    }
+
+    fun createPrivateWorkspaceAndMove(
+        name: String,
+        conversationId: String,
+        onCompleted: ((Workspace) -> Unit)? = null
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        viewModelScope.launch {
+            val created = workspaceRepository.createWorkspace(
+                name = cleanName,
+                isPrivate = true
+            )
+            ronovaServerStore?.saveWorkspaceMetadata(
+                WorkspaceMetadata(
+                    localWorkspaceId = created.id,
+                    serverWorkspaceId = "",
+                    name = created.name,
+                    iconKey = WorkspaceIconKey.LAYERS,
+                    colorKey = WorkspaceColorKey.CRIMSON,
+                    systemPrompt = "",
+                    strictMemoryIsolation = true,
+                    updatedAtMs = created.createdAt
+                )
+            )
+            conversationRepository.moveConversationToWorkspace(conversationId, created.id)
+            ronovaServerStore?.saveChatMemorySettings(
+                conversationId = conversationId,
+                excludeFromMemory = true,
+                pinnedNote = ""
+            )
+            if (_isVaultUnlocked.value) {
+                _uiState.update { it.copy(currentWorkspace = created) }
+                observeConversationsForWorkspace(created.id)
+            }
+            onCompleted?.invoke(created)
+        }
+    }
+
     fun selectWorkspace(workspace: Workspace) {
-        ronovaServerStore?.saveActiveWorkspaceId(workspace.id)
+        if (!workspace.isPrivate) {
+            ronovaServerStore?.saveActiveWorkspaceId(workspace.id)
+        }
         _uiState.update { it.copy(currentWorkspace = workspace) }
         observeConversationsForWorkspace(workspace.id)
     }
@@ -294,15 +425,21 @@ class HomeViewModel(
         iconKey: WorkspaceIconKey = WorkspaceIconKey.FOLDER,
         colorKey: WorkspaceColorKey = WorkspaceColorKey.CHARCOAL,
         systemPrompt: String = "",
+        isPrivate: Boolean? = null,
         onCreated: ((Workspace) -> Unit)? = null
     ) {
         val cleanName = name.trim()
         if (cleanName.isEmpty()) return
         val cleanPrompt = systemPrompt.trim()
         viewModelScope.launch {
+            val effectiveIsPrivate = isPrivate ?: _isVaultUnlocked.value
             val localId = UUID.randomUUID().toString()
             val serverState = ronovaServerStore?.state?.value
-            val remoteDto = if (serverState != null && serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {
+            val remoteDto = if (!effectiveIsPrivate &&
+                serverState != null &&
+                serverState.isConnected &&
+                serverState.serverBaseUrl.isNotBlank()
+            ) {
                 workspaceApiClient.createWorkspace(
                     baseUrl = serverState.serverBaseUrl,
                     name = cleanName,
@@ -318,30 +455,49 @@ class HomeViewModel(
                 null
             }
 
-            val canonicalId = remoteDto?.id?.takeIf { it.isNotBlank() } ?: localId
-            val resolvedName = remoteDto?.name?.takeIf { it.isNotBlank() } ?: cleanName
+            val canonicalId = if (effectiveIsPrivate) {
+                localId
+            } else {
+                remoteDto?.id?.takeIf { it.isNotBlank() } ?: localId
+            }
+            val resolvedName = if (effectiveIsPrivate) {
+                cleanName
+            } else {
+                remoteDto?.name?.takeIf { it.isNotBlank() } ?: cleanName
+            }
             val now = System.currentTimeMillis()
-            val updatedAtMs = remoteDto?.updatedAtMs?.takeIf { it > 0L } ?: now
-            val createdAtMs = remoteDto?.createdAtMs?.takeIf { it > 0L } ?: updatedAtMs
+            val updatedAtMs = if (effectiveIsPrivate) now else (remoteDto?.updatedAtMs?.takeIf { it > 0L } ?: now)
+            val createdAtMs = if (effectiveIsPrivate) now else (remoteDto?.createdAtMs?.takeIf { it > 0L } ?: updatedAtMs)
 
             val created = workspaceRepository.upsertWorkspaceWithId(
                 id = canonicalId,
                 name = resolvedName,
-                createdAt = createdAtMs
+                createdAt = createdAtMs,
+                isPrivate = effectiveIsPrivate
             )
             ronovaServerStore?.saveWorkspaceMetadata(
                 WorkspaceMetadata(
                     localWorkspaceId = created.id,
-                    serverWorkspaceId = remoteDto?.id.orEmpty(),
+                    serverWorkspaceId = if (effectiveIsPrivate) "" else remoteDto?.id.orEmpty(),
                     name = created.name,
-                    iconKey = remoteDto?.iconKey ?: iconKey,
-                    colorKey = remoteDto?.colorKey ?: colorKey,
-                    systemPrompt = remoteDto?.systemPrompt?.ifBlank { cleanPrompt } ?: cleanPrompt,
-                    strictMemoryIsolation = remoteDto?.strictMemoryIsolation ?: true,
+                    iconKey = if (effectiveIsPrivate) iconKey else (remoteDto?.iconKey ?: iconKey),
+                    colorKey = if (effectiveIsPrivate) colorKey else (remoteDto?.colorKey ?: colorKey),
+                    systemPrompt = if (effectiveIsPrivate) {
+                        cleanPrompt
+                    } else {
+                        remoteDto?.systemPrompt?.ifBlank { cleanPrompt } ?: cleanPrompt
+                    },
+                    strictMemoryIsolation = if (effectiveIsPrivate) {
+                        true
+                    } else {
+                        remoteDto?.strictMemoryIsolation ?: true
+                    },
                     updatedAtMs = updatedAtMs
                 )
             )
-            ronovaServerStore?.saveActiveWorkspaceId(created.id)
+            if (!effectiveIsPrivate) {
+                ronovaServerStore?.saveActiveWorkspaceId(created.id)
+            }
             _uiState.update {
                 it.copy(
                     isCreateWorkspaceDialogOpen = false,
@@ -361,6 +517,7 @@ class HomeViewModel(
         val color = _uiState.value.newWorkspaceColor
         val prompt = _uiState.value.newWorkspaceSystemPrompt.trim()
         viewModelScope.launch {
+            val isPrivate = target.isPrivate || isWorkspacePrivate(target.id)
             val updated = workspaceRepository.updateWorkspaceName(target.id, cleanName)
                 ?: target.copy(name = cleanName)
             val existingMeta = _uiState.value.workspaceMetadataById[target.id]
@@ -370,6 +527,8 @@ class HomeViewModel(
                 iconKey = icon,
                 colorKey = color,
                 systemPrompt = prompt,
+                strictMemoryIsolation = if (isPrivate) true else (existingMeta?.strictMemoryIsolation ?: true),
+                serverWorkspaceId = if (isPrivate) "" else (existingMeta?.serverWorkspaceId.orEmpty()),
                 updatedAtMs = now
             )
             ronovaServerStore?.saveWorkspaceMetadata(nextMeta)
@@ -380,7 +539,9 @@ class HomeViewModel(
                     currentWorkspace = if (state.currentWorkspace?.id == target.id) updated else state.currentWorkspace
                 )
             }
-            patchRemoteWorkspaceIfConnected(target.id, nextMeta)
+            if (!isPrivate) {
+                patchRemoteWorkspaceIfConnected(target.id, nextMeta)
+            }
         }
     }
 
@@ -388,32 +549,45 @@ class HomeViewModel(
         val cleanPrompt = systemPrompt.trim()
         val existingMeta = _uiState.value.workspaceMetadataById[workspaceId]
         val wsName = _uiState.value.workspaces.firstOrNull { it.id == workspaceId }?.name.orEmpty()
-        val nextMeta = (existingMeta ?: WorkspaceMetadata(localWorkspaceId = workspaceId, name = wsName)).copy(
-            systemPrompt = cleanPrompt,
-            updatedAtMs = System.currentTimeMillis()
-        )
-        ronovaServerStore?.saveWorkspaceMetadata(nextMeta)
         viewModelScope.launch {
-            patchRemoteWorkspaceIfConnected(workspaceId, nextMeta)
+            val isPrivate = isWorkspacePrivate(workspaceId)
+            val nextMeta = (existingMeta ?: WorkspaceMetadata(localWorkspaceId = workspaceId, name = wsName)).copy(
+                systemPrompt = cleanPrompt,
+                strictMemoryIsolation = if (isPrivate) true else (existingMeta?.strictMemoryIsolation ?: true),
+                serverWorkspaceId = if (isPrivate) "" else (existingMeta?.serverWorkspaceId.orEmpty()),
+                updatedAtMs = System.currentTimeMillis()
+            )
+            ronovaServerStore?.saveWorkspaceMetadata(nextMeta)
+            if (!isPrivate) {
+                patchRemoteWorkspaceIfConnected(workspaceId, nextMeta)
+            }
         }
     }
 
     fun updateWorkspaceStrictIsolation(workspaceId: String, enabled: Boolean) {
         val existingMeta = _uiState.value.workspaceMetadataById[workspaceId]
         val wsName = _uiState.value.workspaces.firstOrNull { it.id == workspaceId }?.name.orEmpty()
-        val nextMeta = (existingMeta ?: WorkspaceMetadata(localWorkspaceId = workspaceId, name = wsName)).copy(
-            strictMemoryIsolation = enabled,
-            updatedAtMs = System.currentTimeMillis()
-        )
-        ronovaServerStore?.saveWorkspaceMetadata(nextMeta)
         viewModelScope.launch {
-            patchRemoteWorkspaceIfConnected(workspaceId, nextMeta)
+            val isPrivate = isWorkspacePrivate(workspaceId)
+            val effectiveEnabled = if (isPrivate) true else enabled
+            val nextMeta = (existingMeta ?: WorkspaceMetadata(localWorkspaceId = workspaceId, name = wsName)).copy(
+                strictMemoryIsolation = effectiveEnabled,
+                serverWorkspaceId = if (isPrivate) "" else (existingMeta?.serverWorkspaceId.orEmpty()),
+                updatedAtMs = System.currentTimeMillis()
+            )
+            ronovaServerStore?.saveWorkspaceMetadata(nextMeta)
+            if (!isPrivate) {
+                patchRemoteWorkspaceIfConnected(workspaceId, nextMeta)
+            }
         }
     }
 
     fun deleteWorkspace(workspace: Workspace, onDeleted: (() -> Unit)? = null) {
-        if (workspace.id == AppDatabase.DEFAULT_WORKSPACE_ID) return
+        if (workspace.id == AppDatabase.DEFAULT_WORKSPACE_ID ||
+            workspace.id == AppDatabase.DEFAULT_VAULT_WORKSPACE_ID
+        ) return
         viewModelScope.launch {
+            val wasPrivate = workspace.isPrivate || isWorkspacePrivate(workspace.id)
             val meta = _uiState.value.workspaceMetadataById[workspace.id]
             val serverState = ronovaServerStore?.state?.value
             val remoteId = meta?.serverWorkspaceId?.takeIf { it.isNotBlank() } ?: workspace.id
@@ -422,13 +596,17 @@ class HomeViewModel(
             workspaceRepository.deleteWorkspace(workspace.id)
             ronovaServerStore?.removeWorkspaceMetadataAndSources(workspace.id)
 
-            val fallback = workspaceRepository.ensureDefaultWorkspace()
+            val fallback = if (_isVaultUnlocked.value || wasPrivate) {
+                workspaceRepository.ensureDefaultVaultWorkspace()
+            } else {
+                workspaceRepository.ensureDefaultWorkspace()
+            }
             if (_uiState.value.currentWorkspace?.id == workspace.id) {
                 selectWorkspace(fallback)
             }
             onDeleted?.invoke()
 
-            if (ronovaServerStore != null) {
+            if (!wasPrivate && ronovaServerStore != null) {
                 if (serverState != null && serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {
                     val result = workspaceApiClient.deleteWorkspace(
                         baseUrl = serverState.serverBaseUrl,
@@ -509,6 +687,7 @@ class HomeViewModel(
         localWorkspaceId: String,
         metadata: WorkspaceMetadata
     ) {
+        if (isWorkspacePrivate(localWorkspaceId)) return
         val store = ronovaServerStore ?: return
         val serverState = store.state.value
         if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return
@@ -562,9 +741,12 @@ class HomeViewModel(
                 val pendingDeletedWorkspaceIds = store.state.value.pendingDeletes
                     .filter { it.type == PendingDeleteType.WORKSPACE }
                     .mapTo(mutableSetOf()) { it.targetId }
-                val remoteList = remoteResult.getOrNull()?.filterNot { it.id in pendingDeletedWorkspaceIds }
+                val privateIds = workspaceRepository.privateWorkspaces.first().mapTo(mutableSetOf()) { it.id } +
+                    AppDatabase.DEFAULT_VAULT_WORKSPACE_ID
+                val remoteList = remoteResult.getOrNull()
+                    ?.filterNot { it.id in pendingDeletedWorkspaceIds || it.id in privateIds }
                 if (remoteList != null) {
-                    val currentLocal = workspaceRepository.allWorkspaces.first()
+                    val currentLocal = workspaceRepository.publicWorkspaces.first()
                     val existingMeta = store.state.value.workspaceMetadataById
                     val matchedLocalIds = mutableSetOf<String>()
                     val syncedRemoteIds = remoteList.mapTo(mutableSetOf()) { it.id }
@@ -617,16 +799,17 @@ class HomeViewModel(
                             val inserted = workspaceRepository.upsertWorkspaceWithId(
                                 id = remote.id,
                                 name = remote.name,
-                                createdAt = createdAt
+                                createdAt = createdAt,
+                                isPrivate = false
                             )
                             store.saveWorkspaceMetadata(mergedMeta.copy(localWorkspaceId = inserted.id))
                         }
                     }
 
-                    // Push any remaining unsynced local workspaces up to ronova-server
-                    val localAfterPull = workspaceRepository.allWorkspaces.first()
+                    // Push ONLY public unsynced local workspaces up to ronova-server (NEVER Private Vault!)
+                    val localAfterPull = workspaceRepository.publicWorkspaces.first()
                     for (localWs in localAfterPull) {
-                        if (localWs.id == AppDatabase.DEFAULT_WORKSPACE_ID) continue
+                        if (localWs.id == AppDatabase.DEFAULT_WORKSPACE_ID || localWs.isPrivate) continue
                         val meta = store.state.value.metadataForWorkspace(localWs.id)
                         val alreadyOnServer = localWs.id in syncedRemoteIds ||
                             (meta?.serverWorkspaceId?.takeIf { it.isNotBlank() }?.let { it in syncedRemoteIds } == true)
@@ -647,6 +830,7 @@ class HomeViewModel(
         if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) return
         val remoteId = resolveRemoteWorkspaceId(localWorkspaceId)
         viewModelScope.launch {
+            if (isWorkspacePrivate(localWorkspaceId)) return@launch
             flushPendingDeletes()
             workspaceApiClient.fetchWorkspaceSources(
                 baseUrl = serverState.serverBaseUrl,
@@ -696,6 +880,7 @@ class HomeViewModel(
         silverPlaceSseJob?.cancel()
         silverPlaceSseWorkspaceKey = streamKey
         silverPlaceSseJob = viewModelScope.launch {
+            if (isWorkspacePrivate(localWorkspaceId)) return@launch
             try {
                 workspaceApiClient.observeSilverPlaceProgress(
                     baseUrl = serverState.serverBaseUrl,
@@ -934,6 +1119,7 @@ class HomeViewModel(
             return
         }
         viewModelScope.launch {
+            if (isWorkspacePrivate(localWorkspaceId)) return@launch
             _uiState.update {
                 it.copy(
                     indexingWorkspaceIds = it.indexingWorkspaceIds + localWorkspaceId,
@@ -1060,6 +1246,7 @@ class HomeViewModel(
             return
         }
         viewModelScope.launch {
+            if (isWorkspacePrivate(localWorkspaceId)) return@launch
             _uiState.update { it.copy(isUploadingSource = true, workspaceErrorMessage = null) }
             try {
                 var (effectiveLocalId, remoteId) = syncLocalWorkspaceToServer(
@@ -1141,18 +1328,19 @@ class HomeViewModel(
         val remoteId = resolveRemoteWorkspaceId(localWorkspaceId)
         val existing = store.state.value.sourcesForWorkspace(localWorkspaceId)
         store.saveWorkspaceSources(localWorkspaceId, existing.filterNot { it.id == sourceId })
-        if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
-            store.enqueuePendingDelete(
-                PendingDeleteAction(
-                    id = "src:$remoteId:$sourceId",
-                    type = PendingDeleteType.SOURCE,
-                    targetId = sourceId,
-                    parentWorkspaceId = remoteId
-                )
-            )
-            return
-        }
         viewModelScope.launch {
+            if (isWorkspacePrivate(localWorkspaceId)) return@launch
+            if (!serverState.isConnected || serverState.serverBaseUrl.isBlank()) {
+                store.enqueuePendingDelete(
+                    PendingDeleteAction(
+                        id = "src:$remoteId:$sourceId",
+                        type = PendingDeleteType.SOURCE,
+                        targetId = sourceId,
+                        parentWorkspaceId = remoteId
+                    )
+                )
+                return@launch
+            }
             val result = workspaceApiClient.deleteWorkspaceSource(
                 baseUrl = serverState.serverBaseUrl,
                 workspaceId = remoteId,
@@ -1195,6 +1383,7 @@ class HomeViewModel(
         localWorkspaceId: String,
         forceCreate: Boolean
     ): Pair<String, String> {
+        if (isWorkspacePrivate(localWorkspaceId)) return localWorkspaceId to localWorkspaceId
         val store = ronovaServerStore ?: return localWorkspaceId to localWorkspaceId
         val existingMeta = store.state.value.metadataForWorkspace(localWorkspaceId)
         val existingRemote = existingMeta?.serverWorkspaceId?.takeIf { it.isNotBlank() }
@@ -1313,7 +1502,12 @@ class HomeViewModel(
     }
 
     fun createNewChat(onConversationCreated: (Conversation) -> Unit) {
-        val targetWsId = _uiState.value.currentWorkspace?.id ?: AppDatabase.DEFAULT_WORKSPACE_ID
+        val fallbackId = if (_isVaultUnlocked.value) {
+            AppDatabase.DEFAULT_VAULT_WORKSPACE_ID
+        } else {
+            AppDatabase.DEFAULT_WORKSPACE_ID
+        }
+        val targetWsId = _uiState.value.currentWorkspace?.id ?: fallbackId
         createNewChatInWorkspace(targetWsId, onConversationCreated)
     }
 
@@ -1332,7 +1526,11 @@ class HomeViewModel(
         viewModelScope.launch {
             try {
                 val ws = workspaceRepository.getWorkspace(workspaceId)
-                    ?: workspaceRepository.ensureDefaultWorkspace()
+                    ?: if (_isVaultUnlocked.value) {
+                        workspaceRepository.ensureDefaultVaultWorkspace()
+                    } else {
+                        workspaceRepository.ensureDefaultWorkspace()
+                    }
                 if (_uiState.value.currentWorkspace?.id != ws.id) {
                     selectWorkspace(ws)
                 }
@@ -1384,11 +1582,13 @@ class HomeViewModel(
         viewModelScope.launch {
             val resolvedTitle = conversationRepository.updateTitle(target.id, newTitle)
             _uiState.update { it.copy(renameConversationDialogTarget = null) }
-            syncChatMetaNonBlocking(
-                chatId = target.id,
-                title = resolvedTitle,
-                workspaceName = workspaceName
-            )
+            if (!isWorkspacePrivate(target.workspaceId)) {
+                syncChatMetaNonBlocking(
+                    chatId = target.id,
+                    title = resolvedTitle,
+                    workspaceName = workspaceName
+                )
+            }
         }
     }
 
@@ -1419,8 +1619,11 @@ class HomeViewModel(
 
     fun deleteConversation(id: String, onDeleted: (() -> Unit)? = null) {
         viewModelScope.launch {
+            val conv = conversationRepository.getConversation(id)
+            val isPrivate = isWorkspacePrivate(conv?.workspaceId)
             conversationRepository.deleteConversation(id)
             onDeleted?.invoke()
+            if (isPrivate) return@launch
             val store = ronovaServerStore ?: return@launch
             val serverState = store.state.value
             if (serverState.isConnected && serverState.serverBaseUrl.isNotBlank()) {

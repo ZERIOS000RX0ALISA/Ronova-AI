@@ -43,19 +43,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.rotevia.AuditLogEntry
 import com.example.domain.rotevia.AuditOutcome
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
 import com.example.ui.theme.StatusWarningOrange
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.launch
 
 @Composable
@@ -64,6 +57,7 @@ fun RoTeViaAuditLogScreen(
     onFetchAudit: suspend () -> Result<List<AuditLogEntry>>,
     onBack: () -> Unit
 ) {
+    val palette = ronovaPalette
     BackHandler(onBack = onBack)
     val scope = rememberCoroutineScope()
     var entries by remember(initialEntries) { mutableStateOf(initialEntries) }
@@ -85,12 +79,12 @@ fun RoTeViaAuditLogScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = AbyssObsidian,
+        containerColor = palette.background,
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AbyssObsidian)
+                    .background(palette.background)
                     .statusBarsPadding()
             ) {
                 Row(
@@ -106,7 +100,7 @@ fun RoTeViaAuditLogScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = PaleSilverIvory
+                            tint = palette.textPrimary
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -114,12 +108,12 @@ fun RoTeViaAuditLogScreen(
                             text = "RoTeVia Audit Log",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = "${entries.size} recorded events",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                     IconButton(
@@ -129,14 +123,14 @@ fun RoTeViaAuditLogScreen(
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
-                                color = RonovaCrimson,
+                                color = palette.accent,
                                 strokeWidth = 2.dp
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Refresh audit log",
-                                tint = PaleSilverIvory
+                                tint = palette.textPrimary
                             )
                         }
                     }
@@ -168,7 +162,7 @@ fun RoTeViaAuditLogScreen(
                 Text(
                     text = "No RoTeVia audit events recorded yet.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MutedAsh,
+                    color = palette.textMuted,
                     modifier = Modifier.padding(top = 48.dp)
                 )
             } else {
@@ -191,12 +185,13 @@ fun RoTeViaAuditLogScreen(
 
 @Composable
 private fun AuditLogRowCard(entry: AuditLogEntry) {
+    val palette = ronovaPalette
     val badgeColor = when (entry.outcome) {
         AuditOutcome.AUTO_READ -> GazeGold
         AuditOutcome.APPROVED -> StatusSuccessEmerald
         AuditOutcome.REJECTED -> StatusWarningOrange
         AuditOutcome.BLOCKED_BLACKLIST -> StatusErrorCrimson
-        AuditOutcome.LAYER_DISABLED -> MutedAsh
+        AuditOutcome.LAYER_DISABLED -> palette.textMuted
         AuditOutcome.CANCELLED -> StatusWarningOrange
         AuditOutcome.FAILED -> StatusErrorCrimson
     }
@@ -206,8 +201,8 @@ private fun AuditLogRowCard(entry: AuditLogEntry) {
             .fillMaxWidth()
             .testTag("audit_log_item_${entry.id}"),
         shape = RoundedCornerShape(12.dp),
-        color = SmokedCrimsonSlate,
-        border = BorderStroke(0.5.dp, CrimsonBorderSubtle)
+        color = palette.surfaceCard,
+        border = BorderStroke(0.5.dp, palette.borderSubtle)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -222,7 +217,7 @@ private fun AuditLogRowCard(entry: AuditLogEntry) {
                     text = "${entry.layer} • ${entry.action.ifBlank { entry.classification }}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -246,12 +241,12 @@ private fun AuditLogRowCard(entry: AuditLogEntry) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp),
-                    color = ElevatedCrimsonSlate
+                    color = palette.surfaceElevated
                 ) {
                     Text(
                         text = entry.commandPreview,
                         style = RonovaMonospaceStyle,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
@@ -266,12 +261,12 @@ private fun AuditLogRowCard(entry: AuditLogEntry) {
                 Text(
                     text = entry.classification.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = HorizonFlare
+                    color = palette.accentFlare
                 )
                 Text(
                     text = entry.timestamp.ifBlank { "Recent" },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
             }
         }

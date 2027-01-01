@@ -1,6 +1,13 @@
 package com.example
 
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
+import android.net.Uri
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -23,6 +30,7 @@ import com.example.domain.adapter.OpenAICompatibleAdapter
 import com.example.domain.collam.CollamExecutionManager
 import com.example.domain.collam.StudioImageCategory
 import com.example.domain.mozart.MozartAudioController
+import com.example.domain.mozart.MozartAudioHelper
 import com.example.domain.mozart.MozartClient
 import com.example.domain.mozart.MozartEngineStatus
 import com.example.domain.mozart.MozartExecutionManager
@@ -574,6 +582,75 @@ class MozartFeatureTest {
             }
         }
         composeTestRule.onNodeWithText("25s • 64 BPM • Instrumental").assertIsDisplayed()
+        Unit
+    }
+
+    @Test
+    fun mozartAudioHelper_savesToMediaStoreAudioUri_withMusicRelativePathAndResolvedMimeTypes(): Unit = runBlocking {
+        assertEquals("audio/mpeg", MozartAudioHelper.resolveAudioMimeType("track.mp3"))
+        assertEquals("audio/wav", MozartAudioHelper.resolveAudioMimeType("track.wav"))
+        assertEquals("audio/flac", MozartAudioHelper.resolveAudioMimeType("track.flac"))
+        assertEquals("audio/mpeg", MozartAudioHelper.resolveAudioMimeType("track.mp3", fallbackMimeType = "audio/wav"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tempOutFile = java.io.File(context.cacheDir, "mediastore_capture_${System.nanoTime()}.bin")
+        var insertedUri: Uri? = null
+        var insertedValues: ContentValues? = null
+        val updatedValues = mutableListOf<ContentValues>()
+
+        val fakeMediaProvider = object : ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?
+            ): Cursor? = null
+            override fun getType(uri: Uri): String? = "audio/mpeg"
+            override fun insert(uri: Uri, values: ContentValues?): Uri {
+                insertedUri = uri
+                insertedValues = values?.let { ContentValues(it) }
+                return Uri.withAppendedPath(uri, "42")
+            }
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 1
+            override fun update(
+                uri: Uri,
+                values: ContentValues?,
+                selection: String?,
+                selectionArgs: Array<out String>?
+            ): Int {
+                values?.let { updatedValues.add(ContentValues(it)) }
+                return 1
+            }
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                tempOutFile.createNewFile()
+                return ParcelFileDescriptor.open(tempOutFile, ParcelFileDescriptor.MODE_READ_WRITE)
+            }
+        }
+        val providerInfo = android.content.pm.ProviderInfo().apply {
+            authority = MediaStore.AUTHORITY
+        }
+        fakeMediaProvider.attachInfo(context, providerInfo)
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, fakeMediaProvider)
+
+        val payload = byteArrayOf(0x49, 0x44, 0x33, 0x04, 0x11, 0x22)
+        val result = MozartAudioHelper.saveAudioToDownloads(
+            context = context,
+            bytes = payload,
+            fileName = "mozart_crimson_song.mp3",
+            mimeType = "audio/wav"
+        )
+        assertTrue("Expected save success, got: $result", result.isSuccess)
+        assertEquals(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, insertedUri)
+        assertNotNull(insertedValues)
+        assertEquals("mozart_crimson_song.mp3", insertedValues!!.getAsString(MediaStore.Audio.Media.DISPLAY_NAME))
+        assertEquals("audio/mpeg", insertedValues!!.getAsString(MediaStore.Audio.Media.MIME_TYPE))
+        assertEquals("${Environment.DIRECTORY_MUSIC}/Ronova Mozart", insertedValues!!.getAsString(MediaStore.Audio.Media.RELATIVE_PATH))
+        assertEquals(1, insertedValues!!.getAsInteger(MediaStore.Audio.Media.IS_PENDING))
+        assertTrue(updatedValues.any { it.getAsInteger(MediaStore.Audio.Media.IS_PENDING) == 0 })
+        assertTrue(tempOutFile.readBytes().contentEquals(payload))
+        tempOutFile.delete()
         Unit
     }
 }

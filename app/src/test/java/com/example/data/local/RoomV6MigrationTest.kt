@@ -1496,7 +1496,7 @@ class RoomV6MigrationTest {
             raw.version = 6
         }
 
-        // 2. Open with current AppDatabase (v7): must migrate cleanly without identity-hash crash or data loss
+        // 2. Open with current AppDatabase (v8): must migrate cleanly without identity-hash crash or data loss
         val upgradedDb = AppDatabase.buildDatabase(
             context,
             dbName,
@@ -1504,7 +1504,7 @@ class RoomV6MigrationTest {
             allowMainThreadQueries = true
         )
         try {
-            assertEquals(7, upgradedDb.openHelper.readableDatabase.version)
+            assertEquals(8, upgradedDb.openHelper.readableDatabase.version)
             val answers = upgradedDb.answerVersionDao().getAnswersForMessage("a-v6")
             assertEquals(1, answers.size)
             assertEquals("av-v6", answers[0].answerId)

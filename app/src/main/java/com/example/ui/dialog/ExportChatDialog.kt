@@ -51,13 +51,9 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.model.Conversation
 import com.example.domain.export.ConversationExporter
 import com.example.domain.export.ExportFormat
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
+import com.example.ui.theme.ronovaPalette
 
 @Composable
 fun ExportChatDialog(
@@ -72,11 +68,12 @@ fun ExportChatDialog(
     val previewFileName = remember(conversation.title, selectedFormat) {
         ConversationExporter.buildExportFileName(conversation.title, selectedFormat)
     }
+    val palette = ronovaPalette
 
     Dialog(onDismissRequest = { if (!isExporting) onDismiss() }) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = SmokedCrimsonSlate,
+            color = palette.surfaceCard,
             tonalElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -99,12 +96,12 @@ fun ExportChatDialog(
                             text = "Export Conversation",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = conversation.title.ifBlank { "Untitled Chat" },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh,
+                            color = palette.textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -117,7 +114,7 @@ fun ExportChatDialog(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close Export Dialog",
-                            tint = MutedAsh,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -137,7 +134,7 @@ fun ExportChatDialog(
                                 .heightIn(min = 56.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(
-                                    if (isSelected) RonovaCrimson.copy(alpha = 0.14f)
+                                    if (isSelected) palette.accent.copy(alpha = 0.14f)
                                     else Color.White.copy(alpha = 0.04f)
                                 )
                                 .clickable(enabled = !isExporting) { selectedFormat = format }
@@ -151,7 +148,7 @@ fun ExportChatDialog(
                                     .size(36.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(
-                                        if (isSelected) RonovaCrimson.copy(alpha = 0.22f)
+                                        if (isSelected) palette.accent.copy(alpha = 0.22f)
                                         else Color.White.copy(alpha = 0.06f)
                                     ),
                                 contentAlignment = Alignment.Center
@@ -159,7 +156,7 @@ fun ExportChatDialog(
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = null,
-                                    tint = if (isSelected) HorizonFlare else MutedAsh,
+                                    tint = if (isSelected) palette.accentFlare else palette.textMuted,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -168,20 +165,20 @@ fun ExportChatDialog(
                                     text = format.title,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                                 Text(
                                     text = format.subtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     fontSize = 11.5.sp,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             }
                             if (isSelected) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = "Selected",
-                                    tint = HorizonFlare,
+                                    tint = palette.accentFlare,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -200,12 +197,12 @@ fun ExportChatDialog(
                     Text(
                         text = "File: ",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     Text(
                         text = previewFileName,
                         style = RonovaMonospaceStyle.copy(fontSize = 11.5.sp),
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -236,7 +233,7 @@ fun ExportChatDialog(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color.White.copy(alpha = 0.07f),
-                            contentColor = PaleSilverIvory
+                            contentColor = palette.textPrimary
                         ),
                         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                         modifier = Modifier
@@ -247,13 +244,13 @@ fun ExportChatDialog(
                         Icon(
                             imageVector = Icons.Default.Share,
                             contentDescription = null,
-                            tint = PaleSilverIvory,
+                            tint = palette.textPrimary,
                             modifier = Modifier.size(17.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Share",
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
@@ -263,7 +260,7 @@ fun ExportChatDialog(
                         onClick = { onSaveToDevice(selectedFormat) },
                         enabled = !isExporting,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = RonovaCrimson,
+                            containerColor = palette.accent,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(12.dp),

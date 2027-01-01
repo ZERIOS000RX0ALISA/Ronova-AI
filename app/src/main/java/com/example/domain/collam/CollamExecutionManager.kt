@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.diagnostics.LogCategory
 import com.example.diagnostics.LogLevel
 import com.example.diagnostics.RonovaLogManager
+import com.example.domain.notifications.CompletionTaskKind
+import com.example.domain.notifications.GenerationCompletionNotifier
 import com.example.domain.ronova.RonovaServerStore
 import com.example.domain.safety.SAFETY_DEFAULT_SANITIZED_NOTICE
 import com.example.domain.safety.SafetyEvent
@@ -44,7 +46,8 @@ data class StudioGalleryState(
 
 class CollamExecutionManager(
     private val collamClient: CollamClient = CollamClient(),
-    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val appContext: Context? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
@@ -130,6 +133,7 @@ class CollamExecutionManager(
             )
         }
 
+        val jobStartMs = System.currentTimeMillis()
         _activeJobsByMessageId.update { current ->
             current + (
                 anchorMessageId to CollamJobState(
@@ -140,6 +144,7 @@ class CollamExecutionManager(
                     kind = CollamExecutionKind.GENERATE,
                     isRunning = true,
                     isCancelled = false,
+                    startedAtMs = jobStartMs,
                     errorMessage = null,
                     safetyEvent = null,
                     sanitizedNotice = null,
@@ -853,8 +858,10 @@ class CollamExecutionManager(
                 existing + (anchorMessageId to merged)
             }
         }
+        var startedAtMs: Long? = null
         _activeJobsByMessageId.update { current ->
             val prev = current[anchorMessageId] ?: return@update current
+            startedAtMs = prev.startedAtMs
             current + (
                 anchorMessageId to prev.copy(
                     isRunning = false,
@@ -863,6 +870,13 @@ class CollamExecutionManager(
                     progress = prev.progress.copy(stage = "Complete", percent = 100),
                     errorMessage = if (results.isEmpty()) "No image returned by Collam server." else null
                 )
+            )
+        }
+        if (results.isNotEmpty() && startedAtMs != null) {
+            GenerationCompletionNotifier.notifyIfEligible(
+                context = appContext,
+                taskKind = CompletionTaskKind.IMAGE_GENERATION,
+                elapsedMs = System.currentTimeMillis() - startedAtMs!!
             )
         }
     }
@@ -977,12 +991,14 @@ class CollamExecutionManager(
         activeRunTokens[VIEWER_UPSCALE_JOB_KEY] = runToken
         runningJobs.remove(VIEWER_UPSCALE_JOB_KEY)?.cancel()
         val jobId = UUID.randomUUID().toString()
+        val upscaleStartMs = System.currentTimeMillis()
         _viewerActiveUpscaleJob.value = CollamJobState(
             jobId = jobId,
             conversationId = conversationId,
             kind = CollamExecutionKind.UPSCALE,
             isRunning = true,
             isCancelled = false,
+            startedAtMs = upscaleStartMs,
             progress = CollamProgress(
                 stage = "Upscaling $scale...",
                 percent = 0,
@@ -1029,6 +1045,11 @@ class CollamExecutionManager(
                     )
                 }
                 if (finished != null) {
+                    GenerationCompletionNotifier.notifyIfEligible(
+                        context = appContext,
+                        taskKind = CompletionTaskKind.IMAGE_GENERATION,
+                        elapsedMs = System.currentTimeMillis() - upscaleStartMs
+                    )
                     onCompleted(finished)
                 }
             } catch (e: CancellationException) {
@@ -1518,7 +1539,8 @@ class CollamExecutionManager(
 
         fun getInstance(context: Context): CollamExecutionManager {
             return instance ?: synchronized(this) {
-                instance ?: CollamExecutionManager().also { instance = it }
+                val appCtx = context.applicationContext
+                instance ?: CollamExecutionManager(appContext = appCtx).also { instance = it }
             }
         }
     }

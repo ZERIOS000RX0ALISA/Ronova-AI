@@ -51,11 +51,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -83,6 +86,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import com.example.domain.safety.SafetyMode
 import com.example.localization.LocalAppStrings
@@ -118,30 +122,21 @@ import com.example.R
 import com.example.data.model.Conversation
 import com.example.data.model.EndpointProfile
 import com.example.data.model.ProfileCategory
-import com.example.data.model.ProviderType
 import com.example.data.model.ReasoningMode
-import com.example.data.model.Workspace
 import com.example.domain.ronova.RonovaServerClient
+import com.example.data.model.Workspace
 import com.example.domain.ronova.RonovaServerState
 import com.example.ui.components.RonovaHorizonDivider
 import com.example.ui.components.RonovaPresetAvatar
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
 import com.example.ui.theme.StatusWarningOrange
+import com.example.ui.theme.ronovaPalette
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal val HairlineDividerColor = Color.White.copy(alpha = 0.08f)
-internal val SubtleTonalFill = Color(0xFF18181C)
 
 internal fun resolveActiveTierLabel(
     currentProfile: EndpointProfile?,
@@ -193,6 +188,8 @@ internal fun RonovaTopBar(
     isRonovaServerActive: Boolean = false,
     connectionHealth: ConnectionHealthStatus = ConnectionHealthStatus.DISCONNECTED,
     isAutoReconnecting: Boolean = false,
+    isPrivateVaultActive: Boolean = false,
+    onLockAndExitVault: () -> Unit = {},
     onOpenDrawer: () -> Unit,
     onOpenServerStatus: () -> Unit = {},
     onOpenModelPicker: () -> Unit = onOpenServerStatus,
@@ -200,6 +197,7 @@ internal fun RonovaTopBar(
     onNewChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     val strings = LocalAppStrings.current
     val controllerLabel = when {
         isRonovaServerActive -> strings.ronovaServer
@@ -272,7 +270,7 @@ internal fun RonovaTopBar(
             .fillMaxWidth()
             .background(
                 if (isTransparentBackground) Color.Transparent
-                else AbyssObsidian.copy(alpha = 0.96f)
+                else palette.background.copy(alpha = 0.96f)
             )
             .statusBarsPadding()
             .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -287,7 +285,7 @@ internal fun RonovaTopBar(
             Icon(
                 imageVector = Icons.Default.Menu,
                 contentDescription = "Open Navigation Drawer",
-                tint = PaleSilverIvory,
+                tint = palette.textPrimary,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -333,7 +331,7 @@ internal fun RonovaTopBar(
                         text = controllerLabel,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -347,7 +345,7 @@ internal fun RonovaTopBar(
                         text = statusCompactText,
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 11.sp,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -357,7 +355,7 @@ internal fun RonovaTopBar(
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
-                            color = PaleSilverIvory.copy(alpha = 0.78f),
+                            color = palette.textPrimary.copy(alpha = 0.78f),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(Color.White.copy(alpha = 0.08f))
@@ -366,16 +364,74 @@ internal fun RonovaTopBar(
                         )
                     }
                 }
-                if (ronovaServerState.isConnected && ronovaServerState.safetyMode == SafetyMode.KIDS) {
+                if (isPrivateVaultActive) {
+                    Row(
+                        modifier = Modifier
+                            .padding(top = 3.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.accentMuted.copy(alpha = 0.55f))
+                            .border(0.75.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .testTag("topbar_private_vault_badge"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Private Vault Active",
+                            tint = palette.accentFlare,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "Private Vault",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                } else if (ronovaServerState.isConnected && ronovaServerState.safetyMode == SafetyMode.KIDS) {
                     KidsModeTopStatusPill(modifier = Modifier.padding(top = 3.dp))
                 }
             }
         }
 
-        // End: Borderless Chat Options + New Chat IconButtons (48.dp touch targets)
+        // End: Lock & Exit Vault (if active) + Chat Options + New Chat IconButtons (48.dp touch targets)
         Row(
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (isPrivateVaultActive) {
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.surfaceElevated)
+                        .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                        .clickable(onClick = onLockAndExitVault)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("topbar_lock_exit_vault_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Lock and Exit Private Vault",
+                        tint = palette.accentFlare,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Lock & Exit",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
             IconButton(
                 onClick = onOpenChatOptions,
                 modifier = Modifier.testTag("chat_options_button")
@@ -383,7 +439,7 @@ internal fun RonovaTopBar(
                 Icon(
                     imageVector = Icons.Default.MoreVert,
                     contentDescription = "Chat Options and SilverPlace Memory",
-                    tint = PaleSilverIvory.copy(alpha = 0.85f),
+                    tint = palette.textPrimary.copy(alpha = 0.85f),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -395,7 +451,7 @@ internal fun RonovaTopBar(
                 Icon(
                     imageVector = Icons.Default.EditNote,
                     contentDescription = strings.newChat,
-                    tint = HorizonFlare,
+                    tint = palette.accentFlare,
                     modifier = Modifier.size(23.dp)
                 )
             }
@@ -405,63 +461,69 @@ internal fun RonovaTopBar(
 
 @Composable
 internal fun RonovaEmptyChatBackdrop(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showWelcomeArtwork: Boolean = true
 ) {
-    Box(modifier = modifier.background(AbyssObsidian)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.56f)
-                .align(Alignment.TopCenter)
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.bg_ronova_eye),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = 0.88f,
-                modifier = Modifier.fillMaxSize()
-            )
-            // Top subtle scrim so top bar controls stay crisp
+    val palette = ronovaPalette
+    Box(modifier = modifier.background(palette.background)) {
+        if (showWelcomeArtwork) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(110.dp)
+                    .fillMaxHeight(0.56f)
                     .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                AbyssObsidian.copy(alpha = 0.78f),
-                                Color.Transparent
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.bg_ronova_eye),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.88f,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("empty_chat_eye_artwork")
+                )
+                // Top subtle scrim so top bar controls stay crisp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    palette.background.copy(alpha = 0.78f),
+                                    Color.Transparent
+                                )
                             )
                         )
-                    )
-            )
-            // Side vignette for clean lateral framing
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0.0f to AbyssObsidian.copy(alpha = 0.65f),
-                            0.2f to Color.Transparent,
-                            0.8f to Color.Transparent,
-                            1.0f to AbyssObsidian.copy(alpha = 0.65f)
+                )
+                // Side vignette for clean lateral framing
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                0.0f to palette.background.copy(alpha = 0.65f),
+                                0.2f to Color.Transparent,
+                                0.8f to Color.Transparent,
+                                1.0f to palette.background.copy(alpha = 0.65f)
+                            )
                         )
-                    )
-            )
-            // Smooth bottom vertical fade into AbyssObsidian
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.42f to AbyssObsidian.copy(alpha = 0.25f),
-                            0.74f to AbyssObsidian.copy(alpha = 0.76f),
-                            1.0f to AbyssObsidian
+                )
+                // Smooth bottom vertical fade into theme background
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.42f to palette.background.copy(alpha = 0.25f),
+                                0.74f to palette.background.copy(alpha = 0.76f),
+                                1.0f to palette.background
+                            )
                         )
-                    )
-            )
+                )
+            }
         }
     }
 }
@@ -483,6 +545,7 @@ internal fun RonovaEmptyChatHero(
     onNavigateToAddModel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     val greetingPhrase = remember { ENGLISH_WELCOME_PHRASES.random() }
 
     Column(
@@ -501,7 +564,7 @@ internal fun RonovaEmptyChatHero(
         ) {
             Spacer(modifier = Modifier.height(32.dp))
 
-            // Winged emblem cleanly feathered into the matte obsidian backdrop
+            // Winged emblem cleanly feathered into the matte backdrop
             Box(
                 modifier = Modifier.size(124.dp),
                 contentAlignment = Alignment.Center
@@ -532,7 +595,7 @@ internal fun RonovaEmptyChatHero(
             Text(
                 text = "RONOVA AI",
                 style = MaterialTheme.typography.displaySmall,
-                color = PaleSilverIvory,
+                color = palette.textPrimary,
                 textAlign = TextAlign.Center
             )
 
@@ -550,7 +613,7 @@ internal fun RonovaEmptyChatHero(
                 text = greetingPhrase,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Normal,
-                color = PaleSilverIvory.copy(alpha = 0.78f),
+                color = palette.textPrimary.copy(alpha = 0.78f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
@@ -565,8 +628,8 @@ internal fun RonovaEmptyChatHero(
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(ElevatedCrimsonSlate)
-                        .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(14.dp))
+                        .background(palette.surfaceElevated)
+                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
                         .clickable(onClick = onNavigateToAddModel)
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                         .testTag("hero_add_model_button"),
@@ -576,7 +639,7 @@ internal fun RonovaEmptyChatHero(
                     Icon(
                         imageVector = Icons.Default.Add,
                         contentDescription = null,
-                        tint = HorizonFlare,
+                        tint = palette.accentFlare,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -584,7 +647,7 @@ internal fun RonovaEmptyChatHero(
                         text = heroStrings.connectModelEndpoint,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                 }
             }
@@ -604,6 +667,9 @@ internal fun RonovaNavigationDrawerSheet(
     conversations: List<Conversation>,
     ronovaServerState: RonovaServerState = RonovaServerState(),
     pinnedConversationIds: Set<String> = emptySet(),
+    isPrivateVaultUnlocked: Boolean = false,
+    onClickPrivateVault: () -> Unit = {},
+    onMoveConversation: ((Conversation) -> Unit)? = null,
     onCloseDrawer: () -> Unit,
     onNewChat: () -> Unit,
     onOpenAgent: () -> Unit = {},
@@ -623,6 +689,7 @@ internal fun RonovaNavigationDrawerSheet(
     onOpenLocalProfile: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
+    val palette = ronovaPalette
     val strings = LocalAppStrings.current
     var isSearchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -647,8 +714,8 @@ internal fun RonovaNavigationDrawerSheet(
     }
 
     ModalDrawerSheet(
-        drawerContainerColor = AbyssObsidian,
-        drawerContentColor = PaleSilverIvory,
+        drawerContainerColor = palette.background,
+        drawerContentColor = palette.textPrimary,
         modifier = Modifier.widthIn(max = 312.dp)
     ) {
         Column(
@@ -657,11 +724,11 @@ internal fun RonovaNavigationDrawerSheet(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Clean Header: RONOVA AI + compact Search icon on the right
+            // Clean Header: RONOVA AI + discreet Private Vault Lock + Search icon on the right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+                    .padding(start = 18.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -679,30 +746,75 @@ internal fun RonovaNavigationDrawerSheet(
                             .clip(CircleShape)
                     )
                     Text(
-                        text = "RONOVA AI",
+                        text = if (isPrivateVaultUnlocked) "PRIVATE VAULT" else "RONOVA AI",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = PaleSilverIvory,
-                        maxLines = 1
+                        color = if (isPrivateVaultUnlocked) palette.accentFlare else palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                IconButton(
-                    onClick = {
-                        if (isSearchVisible) {
-                            isSearchVisible = false
-                            searchQuery = ""
-                        } else {
-                            isSearchVisible = true
-                        }
-                    },
-                    modifier = Modifier.testTag("drawer_search_toggle_button")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onClickPrivateVault,
+                        modifier = Modifier.testTag("drawer_private_vault_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isPrivateVaultUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                            contentDescription = if (isPrivateVaultUnlocked) "Lock and Exit Private Vault" else "Open Private Vault",
+                            tint = if (isPrivateVaultUnlocked) palette.accentFlare else palette.textMuted,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (isSearchVisible) {
+                                isSearchVisible = false
+                                searchQuery = ""
+                            } else {
+                                isSearchVisible = true
+                            }
+                        },
+                        modifier = Modifier.testTag("drawer_search_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = if (isPrivateVaultUnlocked) "Search Vault Chats" else "Search Chats",
+                            tint = if (isSearchVisible) palette.accentFlare else palette.textMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            if (isPrivateVaultUnlocked) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.accentMuted.copy(alpha = 0.35f))
+                        .border(0.75.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("drawer_private_vault_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search Chats",
-                        tint = if (isSearchVisible) HorizonFlare else MutedAsh,
-                        modifier = Modifier.size(20.dp)
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = palette.accentFlare,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Strict local & memory isolation active",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -714,9 +826,9 @@ internal fun RonovaNavigationDrawerSheet(
                     onValueChange = { searchQuery = it },
                     placeholder = {
                         Text(
-                            text = strings.searchChats,
+                            text = if (isPrivateVaultUnlocked) "Search Vault chats" else strings.searchChats,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     },
                     singleLine = true,
@@ -724,7 +836,7 @@ internal fun RonovaNavigationDrawerSheet(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = null,
-                            tint = MutedAsh,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(18.dp)
                         )
                     },
@@ -734,7 +846,7 @@ internal fun RonovaNavigationDrawerSheet(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Clear Search",
-                                    tint = MutedAsh,
+                                    tint = palette.textMuted,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -744,11 +856,11 @@ internal fun RonovaNavigationDrawerSheet(
                     colors = TextFieldDefaults.colors(
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
-                        focusedContainerColor = ElevatedCrimsonSlate,
-                        unfocusedContainerColor = SmokedCrimsonSlate,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory,
-                        cursorColor = HorizonFlare
+                        focusedContainerColor = palette.surfaceElevated,
+                        unfocusedContainerColor = palette.surfaceCard,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        cursorColor = palette.accentFlare
                     ),
                     textStyle = MaterialTheme.typography.bodySmall.copy(
                         textDirection = TextDirection.Content
@@ -769,38 +881,40 @@ internal fun RonovaNavigationDrawerSheet(
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                DrawerNavRow(
-                                    icon = Icons.Default.PhoneAndroid,
-                                    label = strings.agent,
-                                    showActiveDot = isAgentRunning,
-                                    testTag = "drawer_agent_button",
-                                    onClick = {
-                                        onCloseDrawer()
-                                        onOpenAgent()
-                                    }
-                                )
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                DrawerNavRow(
-                                    icon = Icons.Default.Collections,
-                                    label = strings.studio,
-                                    testTag = "drawer_studio_button",
-                                    onClick = {
-                                        onCloseDrawer()
-                                        onOpenStudio()
-                                    }
-                                )
+                        if (!isPrivateVaultUnlocked) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    DrawerNavRow(
+                                        icon = Icons.Default.PhoneAndroid,
+                                        label = strings.agent,
+                                        showActiveDot = isAgentRunning,
+                                        testTag = "drawer_agent_button",
+                                        onClick = {
+                                            onCloseDrawer()
+                                            onOpenAgent()
+                                        }
+                                    )
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    DrawerNavRow(
+                                        icon = Icons.Default.Collections,
+                                        label = strings.studio,
+                                        testTag = "drawer_studio_button",
+                                        onClick = {
+                                            onCloseDrawer()
+                                            onOpenStudio()
+                                        }
+                                    )
+                                }
                             }
                         }
                         DrawerNavRow(
                             icon = Icons.Default.Folder,
-                            label = strings.workspaces,
+                            label = if (isPrivateVaultUnlocked) "Vault Workspaces" else strings.workspaces,
                             trailingBadge = currentWorkspace?.name?.takeIf {
                                 it.isNotBlank() && it != "Default Workspace"
                             },
@@ -810,15 +924,17 @@ internal fun RonovaNavigationDrawerSheet(
                                 onOpenWorkspaces()
                             }
                         )
-                        DrawerNavRow(
-                            icon = Icons.Default.PhotoLibrary,
-                            label = strings.library,
-                            testTag = "drawer_library_button",
-                            onClick = {
-                                onCloseDrawer()
-                                onOpenLibrary()
-                            }
-                        )
+                        if (!isPrivateVaultUnlocked) {
+                            DrawerNavRow(
+                                icon = Icons.Default.PhotoLibrary,
+                                label = strings.library,
+                                testTag = "drawer_library_button",
+                                onClick = {
+                                    onCloseDrawer()
+                                    onOpenLibrary()
+                                }
+                            )
+                        }
                     }
 
                     HorizontalDivider(
@@ -838,6 +954,12 @@ internal fun RonovaNavigationDrawerSheet(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                val moveLabel = if (isPrivateVaultUnlocked) {
+                    "Move to Public Workspace"
+                } else {
+                    "Move to Private Vault"
+                }
+
                 if (pinnedConversations.isNotEmpty()) {
                     item(key = "pinned_chats_dropdown_header") {
                         val chevronRotation by animateFloatAsState(
@@ -862,20 +984,20 @@ internal fun RonovaNavigationDrawerSheet(
                                 Icon(
                                     imageVector = Icons.Default.PushPin,
                                     contentDescription = null,
-                                    tint = MutedAsh,
+                                    tint = palette.textMuted,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = "Pinned (${pinnedConversations.size})",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             }
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = if (isPinnedExpanded) "Collapse pinned chats" else "Expand pinned chats",
-                                tint = MutedAsh,
+                                tint = palette.textMuted,
                                 modifier = Modifier
                                     .size(18.dp)
                                     .rotate(chevronRotation)
@@ -888,6 +1010,13 @@ internal fun RonovaNavigationDrawerSheet(
                                 conversation = conv,
                                 isActive = conv.id == currentConversationId,
                                 isPinned = true,
+                                moveActionLabel = if (onMoveConversation != null) moveLabel else null,
+                                onMove = if (onMoveConversation != null) {
+                                    {
+                                        onCloseDrawer()
+                                        onMoveConversation(conv)
+                                    }
+                                } else null,
                                 onClick = {
                                     onCloseDrawer()
                                     onSelectConversation(conv.id)
@@ -909,11 +1038,13 @@ internal fun RonovaNavigationDrawerSheet(
                         Text(
                             text = if (searchQuery.isNotBlank()) {
                                 "No chats match \"${searchQuery.trim()}\"."
+                            } else if (isPrivateVaultUnlocked) {
+                                "No private conversations in this Vault workspace yet."
                             } else {
                                 "No conversations yet."
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh,
+                            color = palette.textMuted,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         )
                     }
@@ -924,7 +1055,7 @@ internal fun RonovaNavigationDrawerSheet(
                                 text = "Chats",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MutedAsh,
+                                color = palette.textMuted,
                                 modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 2.dp)
                             )
                         }
@@ -934,6 +1065,13 @@ internal fun RonovaNavigationDrawerSheet(
                             conversation = conv,
                             isActive = conv.id == currentConversationId,
                             isPinned = false,
+                            moveActionLabel = if (onMoveConversation != null) moveLabel else null,
+                            onMove = if (onMoveConversation != null) {
+                                {
+                                    onCloseDrawer()
+                                    onMoveConversation(conv)
+                                }
+                            } else null,
                             onClick = {
                                 onCloseDrawer()
                                 onSelectConversation(conv.id)
@@ -955,7 +1093,7 @@ internal fun RonovaNavigationDrawerSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SmokedCrimsonSlate.copy(alpha = 0.55f))
+                    .background(palette.surfaceCard.copy(alpha = 0.55f))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -966,10 +1104,10 @@ internal fun RonovaNavigationDrawerSheet(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(ElevatedCrimsonSlate)
+                        .background(palette.surfaceElevated)
                         .border(
                             width = 1.dp,
-                            color = if (isNewChatPressed) RonovaCrimson else CrimsonBorderSubtle,
+                            color = if (isNewChatPressed) palette.accent else palette.borderSubtle,
                             shape = RoundedCornerShape(14.dp)
                         )
                         .clickable(
@@ -987,7 +1125,7 @@ internal fun RonovaNavigationDrawerSheet(
                     Icon(
                         imageVector = Icons.Default.Add,
                         contentDescription = null,
-                        tint = PaleSilverIvory,
+                        tint = palette.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -995,7 +1133,7 @@ internal fun RonovaNavigationDrawerSheet(
                         text = strings.newChat,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1023,10 +1161,10 @@ internal fun RonovaNavigationDrawerSheet(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(SmokedCrimsonSlate)
+                        .background(palette.surfaceCard)
                         .border(
                             width = 1.dp,
-                            color = if (isServerPressed) RonovaCrimson else CrimsonBorderSubtle,
+                            color = if (isServerPressed) palette.accent else palette.borderSubtle,
                             shape = RoundedCornerShape(12.dp)
                         )
                         .clickable(
@@ -1051,7 +1189,7 @@ internal fun RonovaNavigationDrawerSheet(
                     Text(
                         text = serverStatusLabel,
                         style = RonovaMonospaceStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -1059,7 +1197,7 @@ internal fun RonovaNavigationDrawerSheet(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = "Open Ronova Server and Models",
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -1093,7 +1231,7 @@ internal fun RonovaNavigationDrawerSheet(
                             text = ronovaServerState.username.ifBlank { "Alexander" },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory,
+                            color = palette.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1109,7 +1247,7 @@ internal fun RonovaNavigationDrawerSheet(
                         Icon(
                             imageVector = Icons.Default.Settings,
                             contentDescription = strings.settings,
-                            tint = PaleSilverIvory,
+                            tint = palette.textPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1128,6 +1266,7 @@ private fun DrawerNavRow(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val palette = ronovaPalette
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     Row(
@@ -1135,9 +1274,9 @@ private fun DrawerNavRow(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(11.dp))
-            .background(if (isPressed) ElevatedCrimsonSlate else Color.Transparent)
+            .background(if (isPressed) palette.surfaceElevated else Color.Transparent)
             .then(
-                if (isPressed) Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(11.dp))
+                if (isPressed) Modifier.border(1.dp, palette.accent, RoundedCornerShape(11.dp))
                 else Modifier
             )
             .clickable(
@@ -1158,14 +1297,14 @@ private fun DrawerNavRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = PaleSilverIvory.copy(alpha = 0.85f),
+                tint = palette.textPrimary.copy(alpha = 0.85f),
                 modifier = Modifier.size(19.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
-                color = PaleSilverIvory,
+                color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1174,7 +1313,7 @@ private fun DrawerNavRow(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(RonovaCrimson)
+                        .background(palette.accent)
                         .testTag("${testTag}_active_dot")
                 )
             }
@@ -1183,7 +1322,7 @@ private fun DrawerNavRow(
             Text(
                 text = trailingBadge,
                 style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
-                color = MutedAsh,
+                color = palette.textMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -1200,12 +1339,15 @@ private fun DrawerConversationRow(
     conversation: Conversation,
     isActive: Boolean,
     isPinned: Boolean,
+    moveActionLabel: String? = null,
+    onMove: (() -> Unit)? = null,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onRename: () -> Unit,
     onExport: () -> Unit = {},
     onDelete: () -> Unit
 ) {
+    val palette = ronovaPalette
     var menuExpanded by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -1216,10 +1358,10 @@ private fun DrawerConversationRow(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (isActive || isPressed) ElevatedCrimsonSlate else Color.Transparent)
+                .background(if (isActive || isPressed) palette.surfaceElevated else Color.Transparent)
                 .then(
                     if (isActive || isPressed) {
-                        Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(10.dp))
+                        Modifier.border(1.dp, palette.accent, RoundedCornerShape(10.dp))
                     } else {
                         Modifier
                     }
@@ -1238,7 +1380,7 @@ private fun DrawerConversationRow(
             Icon(
                 imageVector = Icons.Default.ChatBubbleOutline,
                 contentDescription = null,
-                tint = if (isActive) PaleSilverIvory else MutedAsh,
+                tint = if (isActive) palette.textPrimary else palette.textMuted,
                 modifier = Modifier.size(16.dp)
             )
             Text(
@@ -1247,7 +1389,7 @@ private fun DrawerConversationRow(
                     textDirection = TextDirection.Content
                 ),
                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isActive) PaleSilverIvory else PaleSilverIvory.copy(alpha = 0.88f),
+                color = if (isActive) palette.textPrimary else palette.textPrimary.copy(alpha = 0.88f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -1257,15 +1399,15 @@ private fun DrawerConversationRow(
         DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
-            containerColor = SmokedCrimsonSlate
+            containerColor = palette.surfaceCard
         ) {
             DropdownMenuItem(
-                text = { Text(if (isPinned) "Unpin" else "Pin", color = PaleSilverIvory) },
+                text = { Text(if (isPinned) "Unpin" else "Pin", color = palette.textPrimary) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.PushPin,
                         contentDescription = null,
-                        tint = if (isPinned) GazeGold else MutedAsh
+                        tint = if (isPinned) GazeGold else palette.textMuted
                     )
                 },
                 onClick = {
@@ -1275,12 +1417,12 @@ private fun DrawerConversationRow(
                 modifier = Modifier.testTag("drawer_pin_conversation_${conversation.id}")
             )
             DropdownMenuItem(
-                text = { Text("Rename", color = PaleSilverIvory) },
+                text = { Text("Rename", color = palette.textPrimary) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = null,
-                        tint = MutedAsh
+                        tint = palette.textMuted
                     )
                 },
                 onClick = {
@@ -1289,13 +1431,30 @@ private fun DrawerConversationRow(
                 },
                 modifier = Modifier.testTag("drawer_rename_conversation_${conversation.id}")
             )
+            if (!moveActionLabel.isNullOrBlank() && onMove != null) {
+                DropdownMenuItem(
+                    text = { Text(moveActionLabel, color = palette.textPrimary) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.DriveFileMove,
+                            contentDescription = null,
+                            tint = palette.accentFlare
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onMove()
+                    },
+                    modifier = Modifier.testTag("drawer_move_conversation_${conversation.id}")
+                )
+            }
             DropdownMenuItem(
-                text = { Text("Export", color = PaleSilverIvory) },
+                text = { Text("Export", color = palette.textPrimary) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.FileDownload,
                         contentDescription = null,
-                        tint = MutedAsh
+                        tint = palette.textMuted
                     )
                 },
                 onClick = {
@@ -1405,6 +1564,7 @@ internal fun ModelPickerBottomSheet(
     onAddNew: () -> Unit,
     onOpenRonovaServerPanel: () -> Unit = onAddNew
 ) {
+    val palette = ronovaPalette
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val effectiveActiveTier = activeCategory.ifBlank { ProfileCategory.FLASH }
 
@@ -1471,8 +1631,8 @@ internal fun ModelPickerBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SmokedCrimsonSlate,
-        contentColor = PaleSilverIvory
+        containerColor = palette.surfaceCard,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -1487,7 +1647,7 @@ internal fun ModelPickerBottomSheet(
                 text = "Select model",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = PaleSilverIvory
+                color = palette.textPrimary
             )
 
             // Compact 3-Tier Slot Selector: Flash / Think / Astra
@@ -1504,12 +1664,12 @@ internal fun ModelPickerBottomSheet(
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (tier.isSelected) ElevatedCrimsonSlate
+                                if (tier.isSelected) palette.surfaceElevated
                                 else Color.Transparent
                             )
                             .then(
                                 if (tier.isSelected) {
-                                    Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(12.dp))
+                                    Modifier.border(1.dp, palette.accent, RoundedCornerShape(12.dp))
                                 } else {
                                     Modifier.border(0.75.dp, HairlineDividerColor, RoundedCornerShape(12.dp))
                                 }
@@ -1530,7 +1690,7 @@ internal fun ModelPickerBottomSheet(
                             Icon(
                                 imageVector = tier.icon,
                                 contentDescription = null,
-                                tint = if (tier.isSelected) HorizonFlare else MutedAsh,
+                                tint = if (tier.isSelected) palette.accentFlare else palette.textMuted,
                                 modifier = Modifier.size(18.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -1538,7 +1698,7 @@ internal fun ModelPickerBottomSheet(
                                     text = tier.title,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (tier.isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = PaleSilverIvory,
+                                    color = palette.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1548,7 +1708,7 @@ internal fun ModelPickerBottomSheet(
                                         textDirection = TextDirection.Content
                                     ),
                                     fontSize = 11.sp,
-                                    color = MutedAsh,
+                                    color = palette.textMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1558,7 +1718,7 @@ internal fun ModelPickerBottomSheet(
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Selected",
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1578,7 +1738,7 @@ internal fun ModelPickerBottomSheet(
                     text = "Effort",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     modifier = Modifier.padding(end = 12.dp)
                 )
 
@@ -1592,7 +1752,7 @@ internal fun ModelPickerBottomSheet(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(SubtleTonalFill)
+                        .background(palette.surfaceElevated.copy(alpha = 0.72f))
                         .padding(3.dp)
                         .testTag("model_sheet_effort_row"),
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -1611,12 +1771,12 @@ internal fun ModelPickerBottomSheet(
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(
-                                    if (isOptionSelected) ElevatedCrimsonSlate
+                                    if (isOptionSelected) palette.surfaceElevated
                                     else Color.Transparent
                                 )
                                 .then(
                                     if (isOptionSelected) {
-                                        Modifier.border(1.dp, RonovaCrimson, RoundedCornerShape(9.dp))
+                                        Modifier.border(1.dp, palette.accent, RoundedCornerShape(9.dp))
                                     } else {
                                         Modifier
                                     }
@@ -1630,7 +1790,7 @@ internal fun ModelPickerBottomSheet(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 11.sp,
                                 fontWeight = if (isOptionSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isOptionSelected) PaleSilverIvory else MutedAsh,
+                                color = if (isOptionSelected) palette.textPrimary else palette.textMuted,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -1660,20 +1820,20 @@ internal fun ModelPickerBottomSheet(
                     Icon(
                         imageVector = Icons.Default.Settings,
                         contentDescription = null,
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = "More / Manage endpoints",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = "Manage endpoints",
-                    tint = MutedAsh,
+                    tint = palette.textMuted,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1697,6 +1857,7 @@ internal fun ServerStatusBottomSheet(
     onOpenServerSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val controllerLabel = when {
         isRonovaServerActive -> "Ronova Server"
@@ -1728,8 +1889,8 @@ internal fun ServerStatusBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SmokedCrimsonSlate,
-        contentColor = PaleSilverIvory
+        containerColor = palette.surfaceCard,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -1750,7 +1911,7 @@ internal fun ServerStatusBottomSheet(
                         text = controllerLabel,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1766,7 +1927,7 @@ internal fun ServerStatusBottomSheet(
                         Text(
                             text = if (parsedPort != null) "$healthTitle • Port $parsedPort" else healthTitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                 }
@@ -1774,10 +1935,10 @@ internal fun ServerStatusBottomSheet(
                     text = tierLabel,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(SubtleTonalFill)
+                        .background(palette.surfaceElevated.copy(alpha = 0.72f))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
@@ -1792,12 +1953,12 @@ internal fun ServerStatusBottomSheet(
                     Text(
                         text = "Endpoint",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     Text(
                         text = hostText,
                         style = RonovaMonospaceStyle.copy(fontSize = 12.sp),
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 240.dp)
@@ -1810,13 +1971,13 @@ internal fun ServerStatusBottomSheet(
                     Text(
                         text = "Active model",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     Text(
                         text = modelText,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 220.dp)
@@ -1831,7 +1992,7 @@ internal fun ServerStatusBottomSheet(
                     color = if (connectionHealth == ConnectionHealthStatus.DISCONNECTED) {
                         StatusErrorCrimson
                     } else {
-                        PaleSilverIvory.copy(alpha = 0.85f)
+                        palette.textPrimary.copy(alpha = 0.85f)
                     },
                     modifier = Modifier.testTag("server_status_feedback")
                 )
@@ -1853,7 +2014,7 @@ internal fun ServerStatusBottomSheet(
                 ) {
                     if (isRefreshing) {
                         CircularProgressIndicator(
-                            color = HorizonFlare,
+                            color = palette.accentFlare,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp)
                         )
@@ -1861,7 +2022,7 @@ internal fun ServerStatusBottomSheet(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Reconnect and Check Health",
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1870,12 +2031,12 @@ internal fun ServerStatusBottomSheet(
                             text = if (isRefreshing) "Checking connection..." else "Reconnect & Health Check",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = "Ping server and sync available models",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                 }
@@ -1903,7 +2064,7 @@ internal fun ServerStatusBottomSheet(
                         Icon(
                             imageVector = Icons.Default.Dns,
                             contentDescription = null,
-                            tint = MutedAsh,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(20.dp)
                         )
                         Column {
@@ -1911,19 +2072,19 @@ internal fun ServerStatusBottomSheet(
                                 text = "Server & Endpoint Settings",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                             Text(
                                 text = "Configure host IP, port, credentials, and endpoints",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = null,
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1940,19 +2101,23 @@ internal fun ChatOptionsBottomSheet(
     conversationTitle: String,
     initialExcludeFromMemory: Boolean,
     initialPinnedNote: String,
+    isPrivateVaultChat: Boolean = false,
     onSave: (excludeFromMemory: Boolean, pinnedNote: String) -> Unit,
     onRenameChat: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var excludeFromMemory by remember(initialExcludeFromMemory) { mutableStateOf(initialExcludeFromMemory) }
+    var excludeFromMemory by remember(initialExcludeFromMemory, isPrivateVaultChat) {
+        mutableStateOf(if (isPrivateVaultChat) true else initialExcludeFromMemory)
+    }
     var pinnedNote by remember(initialPinnedNote) { mutableStateOf(initialPinnedNote) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SmokedCrimsonSlate,
-        contentColor = PaleSilverIvory
+        containerColor = palette.surfaceCard,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -1970,15 +2135,15 @@ internal fun ChatOptionsBottomSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Chat Options & SilverPlace Memory",
+                        text = if (isPrivateVaultChat) "Private Vault Chat Options" else "Chat Options & SilverPlace Memory",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
                         text = conversationTitle.ifBlank { "Current Chat" },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1994,11 +2159,11 @@ internal fun ChatOptionsBottomSheet(
                         Icon(
                             imageVector = Icons.Default.Edit,
                             contentDescription = null,
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Rename", color = HorizonFlare)
+                        Text("Rename", color = palette.accentFlare)
                     }
                 }
             }
@@ -2010,7 +2175,7 @@ internal fun ChatOptionsBottomSheet(
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { excludeFromMemory = !excludeFromMemory }
+                    .clickable(enabled = !isPrivateVaultChat) { excludeFromMemory = !excludeFromMemory }
                     .padding(horizontal = 4.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -2024,23 +2189,28 @@ internal fun ChatOptionsBottomSheet(
                         text = "Exclude from SilverPlace memory",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
-                        text = "Skip storing or recalling long-term SilverPlace memory for this chat",
+                        text = if (isPrivateVaultChat) {
+                            "Locked ON automatically for Private Vault isolation"
+                        } else {
+                            "Skip storing or recalling long-term SilverPlace memory for this chat"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 }
                 Switch(
                     checked = excludeFromMemory,
-                    onCheckedChange = { excludeFromMemory = it },
+                    enabled = !isPrivateVaultChat,
+                    onCheckedChange = { if (!isPrivateVaultChat) excludeFromMemory = it },
                     modifier = Modifier.testTag("chat_exclude_memory_toggle"),
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = RonovaCrimson,
-                        uncheckedThumbColor = MutedAsh,
-                        uncheckedTrackColor = ElevatedCrimsonSlate
+                        checkedThumbColor = palette.onAccent,
+                        checkedTrackColor = palette.accent,
+                        uncheckedThumbColor = palette.textMuted,
+                        uncheckedTrackColor = palette.surfaceElevated
                     )
                 )
             }
@@ -2052,7 +2222,7 @@ internal fun ChatOptionsBottomSheet(
                     text = "Pinned chat note",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory
+                    color = palette.textPrimary
                 )
                 TextField(
                     value = pinnedNote,
@@ -2061,7 +2231,7 @@ internal fun ChatOptionsBottomSheet(
                         Text(
                             text = "Add a persistent 1–2 line context note for this chat...",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     },
                     minLines = 2,
@@ -2070,11 +2240,11 @@ internal fun ChatOptionsBottomSheet(
                     colors = TextFieldDefaults.colors(
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
-                        focusedContainerColor = ElevatedCrimsonSlate,
-                        unfocusedContainerColor = ElevatedCrimsonSlate,
-                        focusedTextColor = PaleSilverIvory,
-                        unfocusedTextColor = PaleSilverIvory,
-                        cursorColor = HorizonFlare
+                        focusedContainerColor = palette.surfaceElevated,
+                        unfocusedContainerColor = palette.surfaceElevated,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        cursorColor = palette.accentFlare
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2092,16 +2262,16 @@ internal fun ChatOptionsBottomSheet(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                 ) {
-                    Text("Cancel", color = MutedAsh)
+                    Text("Cancel", color = palette.textMuted)
                 }
                 Button(
                     onClick = {
-                        onSave(excludeFromMemory, pinnedNote)
+                        onSave(if (isPrivateVaultChat) true else excludeFromMemory, pinnedNote)
                         onDismiss()
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = RonovaCrimson,
-                        contentColor = Color.White
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier

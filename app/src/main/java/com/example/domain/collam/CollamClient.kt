@@ -613,6 +613,7 @@ class CollamClient(
             .readTimeout(0, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
+            .addInterceptor(com.example.domain.ronova.RonovaAuthInterceptor(alwaysTreatAsRonovaServer = true))
             .build()
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

@@ -137,20 +137,34 @@ class WorkspaceRepository(
         list.map { it.toDomain() }
     }
 
+    val publicWorkspaces: Flow<List<Workspace>> = workspaceDao.getPublicWorkspaces().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    val privateWorkspaces: Flow<List<Workspace>> = workspaceDao.getPrivateWorkspaces().map { list ->
+        list.map { it.toDomain() }
+    }
+
     suspend fun getWorkspace(id: String): Workspace? {
         return workspaceDao.getWorkspaceById(id)?.toDomain()
+    }
+
+    suspend fun isWorkspacePrivate(id: String): Boolean {
+        return workspaceDao.isWorkspacePrivate(id) == true
     }
 
     suspend fun createWorkspace(
         name: String,
         id: String = UUID.randomUUID().toString(),
-        createdAt: Long = System.currentTimeMillis()
+        createdAt: Long = System.currentTimeMillis(),
+        isPrivate: Boolean = false
     ): Workspace {
         val entity = WorkspaceEntity(
             id = id,
-            name = name.trim().ifEmpty { "New Workspace" },
+            name = name.trim().ifEmpty { if (isPrivate) "Private Vault" else "New Workspace" },
             defaultEndpointProfileId = null,
-            createdAt = createdAt
+            createdAt = createdAt,
+            isPrivate = isPrivate
         )
         workspaceDao.insertWorkspace(entity)
         return entity.toDomain()
@@ -166,17 +180,22 @@ class WorkspaceRepository(
     suspend fun upsertWorkspaceWithId(
         id: String,
         name: String,
-        createdAt: Long = System.currentTimeMillis()
+        createdAt: Long = System.currentTimeMillis(),
+        isPrivate: Boolean = false
     ): Workspace {
         val existing = workspaceDao.getWorkspaceById(id)
         val entity = if (existing != null) {
-            existing.copy(name = name.trim().ifEmpty { existing.name })
+            existing.copy(
+                name = name.trim().ifEmpty { existing.name },
+                isPrivate = existing.isPrivate || isPrivate
+            )
         } else {
             WorkspaceEntity(
                 id = id,
                 name = name.trim().ifEmpty { "Workspace" },
                 defaultEndpointProfileId = null,
-                createdAt = createdAt
+                createdAt = createdAt,
+                isPrivate = isPrivate
             )
         }
         workspaceDao.insertWorkspace(entity)
@@ -189,12 +208,14 @@ class WorkspaceRepository(
         name: String,
         createdAt: Long = System.currentTimeMillis()
     ): Workspace {
+        val existingOld = workspaceDao.getWorkspaceById(oldId)
         val target = upsertWorkspaceWithId(
             id = newId,
             name = name,
-            createdAt = createdAt
+            createdAt = createdAt,
+            isPrivate = existingOld?.isPrivate == true
         )
-        if (oldId != newId && oldId != AppDatabase.DEFAULT_WORKSPACE_ID) {
+        if (oldId != newId && oldId != AppDatabase.DEFAULT_WORKSPACE_ID && oldId != AppDatabase.DEFAULT_VAULT_WORKSPACE_ID) {
             workspaceDao.deleteWorkspace(oldId)
         }
         return target
@@ -211,17 +232,39 @@ class WorkspaceRepository(
             id = AppDatabase.DEFAULT_WORKSPACE_ID,
             name = "Default Workspace",
             defaultEndpointProfileId = null,
-            createdAt = System.currentTimeMillis()
+            createdAt = System.currentTimeMillis(),
+            isPrivate = false
         )
         workspaceDao.insertWorkspace(defaultWs)
         return defaultWs.toDomain()
+    }
+
+    suspend fun ensureDefaultVaultWorkspace(): Workspace {
+        val existingList = workspaceDao.getPrivateWorkspaces().first()
+        if (existingList.isNotEmpty()) return existingList.first().toDomain()
+        val existing = workspaceDao.getWorkspaceById(AppDatabase.DEFAULT_VAULT_WORKSPACE_ID)
+        if (existing != null) {
+            val fixed = if (!existing.isPrivate) existing.copy(isPrivate = true) else existing
+            if (fixed != existing) workspaceDao.updateWorkspace(fixed)
+            return fixed.toDomain()
+        }
+        val vaultWs = WorkspaceEntity(
+            id = AppDatabase.DEFAULT_VAULT_WORKSPACE_ID,
+            name = "Private Vault",
+            defaultEndpointProfileId = null,
+            createdAt = System.currentTimeMillis(),
+            isPrivate = true
+        )
+        workspaceDao.insertWorkspace(vaultWs)
+        return vaultWs.toDomain()
     }
 
     private fun WorkspaceEntity.toDomain() = Workspace(
         id = id,
         name = name,
         defaultEndpointProfileId = defaultEndpointProfileId,
-        createdAt = createdAt
+        createdAt = createdAt,
+        isPrivate = isPrivate
     )
 }
 
@@ -248,6 +291,14 @@ class ConversationRepository(
 
     suspend fun getLatestConversation(): Conversation? {
         return conversationDao.getLatestConversation()?.toDomain()
+    }
+
+    suspend fun getLatestPublicConversation(): Conversation? {
+        return conversationDao.getLatestPublicConversation()?.toDomain()
+    }
+
+    suspend fun moveConversationToWorkspace(conversationId: String, targetWorkspaceId: String) {
+        conversationDao.updateWorkspaceId(conversationId, targetWorkspaceId, clock())
     }
 
     suspend fun findExistingEmptyConversation(workspaceId: String): Conversation? {

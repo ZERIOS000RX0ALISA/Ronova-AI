@@ -79,24 +79,18 @@ import com.example.domain.mozart.MozartTrackItem
 import com.example.domain.mozart.formatAudioDurationMs
 import com.example.domain.mozart.normalizeMozartStageLabel
 import com.example.domain.safety.SafetyEvent
+import com.example.ui.components.CollapsibleErrorCard
+import com.example.ui.components.LiveElapsedTimerText
 import com.example.ui.safety.CollamSanitizedNoticeBadge
 import com.example.ui.safety.RonovaSafetyBlockCard
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
-
-private val MozartFrameSurface = Color(0xFF141417)
-private val MozartFrameBorder = Color(0xFF26262C)
 
 @Composable
 fun MozartGenerationPlayerCard(
@@ -129,6 +123,7 @@ fun MozartGenerationPlayerCard(
     ) {
         return
     }
+    val palette = ronovaPalette
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -142,13 +137,13 @@ fun MozartGenerationPlayerCard(
         val isHorizontalFrameVisible = isRunning || activeTrack != null
         if (isHorizontalFrameVisible) {
             val activeAccentBorder = if (isRunning || playbackState.activeTrackId == activeTrack?.id && playbackState.isPlaying) {
-                RonovaCrimson.copy(alpha = 0.45f)
+                palette.accent.copy(alpha = 0.45f)
             } else {
-                MozartFrameBorder
+                palette.borderSubtle
             }
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = MozartFrameSurface,
+                color = palette.surfaceCard,
                 border = BorderStroke(1.dp, activeAccentBorder),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -176,6 +171,7 @@ fun MozartGenerationPlayerCard(
                         MozartHorizontalGeneratingContent(
                             stageLabel = stageLabel,
                             percent = job?.progress?.percent ?: 0,
+                            startedAtMs = job?.startedAtMs,
                             onCancel = onCancelJob
                         )
                     }
@@ -195,8 +191,8 @@ fun MozartGenerationPlayerCard(
         } else if (isCancelled) {
             Card(
                 shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-                border = BorderStroke(1.dp, CrimsonBorderSubtle),
+                colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+                border = BorderStroke(1.dp, palette.borderSubtle),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("mozart_generation_cancelled_card")
@@ -216,7 +212,7 @@ fun MozartGenerationPlayerCard(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = null,
-                            tint = MutedAsh,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(18.dp)
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -224,12 +220,12 @@ fun MozartGenerationPlayerCard(
                                 text = "Cancelled",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                             Text(
                                 text = "Music generation stopped.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                     }
@@ -247,79 +243,28 @@ fun MozartGenerationPlayerCard(
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Run music generation again",
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "Run Again",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = HorizonFlare
+                                color = palette.accentFlare
                             )
                         }
                     }
                 }
             }
         } else if (errorMsg != null) {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
-                border = BorderStroke(1.dp, CrimsonBorderSubtle),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("mozart_generation_error_card")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ErrorOutline,
-                            contentDescription = null,
-                            tint = StatusErrorCrimson,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = errorMsg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PaleSilverIvory
-                        )
-                    }
-                    if (onRetryJob != null) {
-                        Row(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(onClick = onRetryJob)
-                                .padding(horizontal = 10.dp)
-                                .testTag("mozart_error_retry_button"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Retry music generation",
-                                tint = HorizonFlare,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Retry",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = HorizonFlare
-                            )
-                        }
-                    }
-                }
-            }
+            CollapsibleErrorCard(
+                rawError = errorMsg,
+                cornerRadiusDp = 14,
+                borderColor = palette.borderSubtle,
+                cardTestTag = "mozart_generation_error_card",
+                retryTestTag = "mozart_error_retry_button",
+                onRetry = onRetryJob
+            )
         }
     }
 }
@@ -328,6 +273,7 @@ fun MozartGenerationPlayerCard(
 private fun MozartHorizontalGeneratingContent(
     stageLabel: String,
     percent: Int,
+    startedAtMs: Long? = null,
     onCancel: (() -> Unit)?
 ) {
     val transition = rememberInfiniteTransition(label = "mozart_generating_anim")
@@ -358,6 +304,7 @@ private fun MozartHorizontalGeneratingContent(
         ),
         label = "mozart_crimson_pulse"
     )
+    val palette = ronovaPalette
 
     Box(
         modifier = Modifier
@@ -366,9 +313,22 @@ private fun MozartHorizontalGeneratingContent(
     ) {
         // Minimalist monochrome line-art instruments + floating notes + pulsing waveform
         Canvas(modifier = Modifier.fillMaxSize()) {
-            drawMinimalistLineArtInstruments()
-            drawPulsingWaveform(phase = wavePhase, pulseAlpha = crimsonPulse)
-            drawFloatingNotes(progress = noteDrift, crimsonGlowAlpha = crimsonPulse)
+            drawMinimalistLineArtInstruments(
+                textPrimary = palette.textPrimary,
+                accentFlare = palette.accentFlare
+            )
+            drawPulsingWaveform(
+                phase = wavePhase,
+                pulseAlpha = crimsonPulse,
+                accent = palette.accent,
+                textPrimary = palette.textPrimary
+            )
+            drawFloatingNotes(
+                progress = noteDrift,
+                crimsonGlowAlpha = crimsonPulse,
+                accentFlare = palette.accentFlare,
+                textPrimary = palette.textPrimary
+            )
         }
 
         // Foreground compact stage pill + subtle Cancel button
@@ -382,7 +342,7 @@ private fun MozartHorizontalGeneratingContent(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xCC0B0B0D))
+                    .background(palette.background.copy(alpha = 0.8f))
                     .padding(horizontal = 10.dp, vertical = 6.dp)
                     .testTag("mozart_stage_pill"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -392,15 +352,24 @@ private fun MozartHorizontalGeneratingContent(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(RonovaCrimson.copy(alpha = crimsonPulse))
+                        .background(palette.accent.copy(alpha = crimsonPulse))
                 )
                 Text(
                     text = if (percent > 0) "$stageLabel ($percent%)" else stageLabel,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     maxLines = 1
                 )
+                if (startedAtMs != null) {
+                    LiveElapsedTimerText(
+                        startedAtMs = startedAtMs,
+                        isRunning = true,
+                        color = palette.textMuted,
+                        prefix = "• ",
+                        modifier = Modifier.testTag("mozart_live_timer")
+                    )
+                }
             }
 
             if (onCancel != null) {
@@ -417,14 +386,14 @@ private fun MozartHorizontalGeneratingContent(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Cancel music generation",
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = "Cancel",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory.copy(alpha = 0.85f)
+                        color = palette.textPrimary.copy(alpha = 0.85f)
                     )
                 }
             }
@@ -444,12 +413,13 @@ fun MozartInlineAudioPlayerCard(
 ) {
     val isActiveTrack = playbackState.activeTrackId == track.id
     val isPlaying = isActiveTrack && playbackState.isPlaying
+    val palette = ronovaPalette
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MozartFrameSurface,
+        color = palette.surfaceCard,
         border = BorderStroke(
             1.dp,
-            if (isPlaying) RonovaCrimson.copy(alpha = 0.55f) else MozartFrameBorder
+            if (isPlaying) palette.accent.copy(alpha = 0.55f) else palette.borderSubtle
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -490,6 +460,7 @@ private fun MozartInlineAudioPlayerContent(
         }
     }
     var downloadedFeedback by remember(track.id) { mutableStateOf(false) }
+    val palette = ronovaPalette
     LaunchedEffect(downloadedFeedback) {
         if (downloadedFeedback) {
             delay(1800L)
@@ -519,7 +490,7 @@ private fun MozartInlineAudioPlayerContent(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(RonovaCrimson),
+                    .background(palette.accent),
                 contentAlignment = Alignment.Center
             ) {
                 if (isBuffering) {
@@ -556,7 +527,7 @@ private fun MozartInlineAudioPlayerContent(
                     text = track.displayTitle(),
                     style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Content),
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -566,7 +537,7 @@ private fun MozartInlineAudioPlayerContent(
                 Text(
                     text = "$elapsedText / $totalText",
                     style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                    color = MutedAsh,
+                    color = palette.textMuted,
                     maxLines = 1,
                     modifier = Modifier.testTag("mozart_player_time_${track.id}")
                 )
@@ -610,7 +581,7 @@ private fun MozartInlineAudioPlayerContent(
                         val left = idx * slotWidth + (slotWidth - barWidth) / 2f
                         val top = centerY - barH / 2f
                         drawRoundRect(
-                            color = if (played) HorizonFlare else PaleSilverIvory.copy(alpha = 0.24f),
+                            color = if (played) palette.accentFlare else palette.textPrimary.copy(alpha = 0.24f),
                             topLeft = Offset(left, top),
                             size = Size(barWidth, barH),
                             cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
@@ -634,7 +605,7 @@ private fun MozartInlineAudioPlayerContent(
                 Icon(
                     imageVector = if (downloadedFeedback) Icons.Default.Check else Icons.Default.Download,
                     contentDescription = "Save audio track",
-                    tint = if (downloadedFeedback) StatusSuccessEmerald else PaleSilverIvory.copy(alpha = 0.85f),
+                    tint = if (downloadedFeedback) StatusSuccessEmerald else palette.textPrimary.copy(alpha = 0.85f),
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -646,7 +617,7 @@ private fun MozartInlineAudioPlayerContent(
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Regenerate music track",
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -655,9 +626,12 @@ private fun MozartInlineAudioPlayerContent(
     }
 }
 
-private fun DrawScope.drawMinimalistLineArtInstruments() {
-    val lineColor = PaleSilverIvory.copy(alpha = 0.16f)
-    val accentLineColor = HorizonFlare.copy(alpha = 0.22f)
+private fun DrawScope.drawMinimalistLineArtInstruments(
+    textPrimary: Color,
+    accentFlare: Color
+) {
+    val lineColor = textPrimary.copy(alpha = 0.16f)
+    val accentLineColor = accentFlare.copy(alpha = 0.22f)
     val stroke = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
 
     // 1. Minimalist piano keys near left-bottom
@@ -718,7 +692,12 @@ private fun DrawScope.drawMinimalistLineArtInstruments() {
     drawPath(bellPath, color = accentLineColor, style = stroke)
 }
 
-private fun DrawScope.drawPulsingWaveform(phase: Float, pulseAlpha: Float) {
+private fun DrawScope.drawPulsingWaveform(
+    phase: Float,
+    pulseAlpha: Float,
+    accent: Color,
+    textPrimary: Color
+) {
     val barCount = 46
     val slot = size.width / barCount
     val barW = (slot * 0.42f).coerceAtLeast(1.8.dp.toPx())
@@ -733,9 +712,9 @@ private fun DrawScope.drawPulsingWaveform(phase: Float, pulseAlpha: Float) {
         val isCrimsonBand = i % 5 == 2
         drawRoundRect(
             color = if (isCrimsonBand) {
-                RonovaCrimson.copy(alpha = 0.28f * pulseAlpha)
+                accent.copy(alpha = 0.28f * pulseAlpha)
             } else {
-                PaleSilverIvory.copy(alpha = 0.14f)
+                textPrimary.copy(alpha = 0.14f)
             },
             topLeft = Offset(x, midY - h / 2f),
             size = Size(barW, h),
@@ -744,7 +723,12 @@ private fun DrawScope.drawPulsingWaveform(phase: Float, pulseAlpha: Float) {
     }
 }
 
-private fun DrawScope.drawFloatingNotes(progress: Float, crimsonGlowAlpha: Float) {
+private fun DrawScope.drawFloatingNotes(
+    progress: Float,
+    crimsonGlowAlpha: Float,
+    accentFlare: Color,
+    textPrimary: Color
+) {
     val noteCount = 5
     for (i in 0 until noteCount) {
         val p = (progress + i / noteCount.toFloat()) % 1f
@@ -753,9 +737,9 @@ private fun DrawScope.drawFloatingNotes(progress: Float, crimsonGlowAlpha: Float
         val fade = sin(p * PI).toFloat().coerceIn(0f, 1f)
         val isHighlight = i % 2 == 0
         val color = if (isHighlight) {
-            HorizonFlare.copy(alpha = 0.65f * crimsonGlowAlpha * fade)
+            accentFlare.copy(alpha = 0.65f * crimsonGlowAlpha * fade)
         } else {
-            PaleSilverIvory.copy(alpha = 0.52f * fade)
+            textPrimary.copy(alpha = 0.52f * fade)
         }
         val r = 2.6.dp.toPx()
         // Note head

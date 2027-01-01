@@ -99,17 +99,10 @@ import com.example.agent.RonovaAgentAccessibilityService
 import com.example.domain.agent.AgentPermissionsHelper
 import com.example.domain.overlay.MediaProjectionConsentHolder
 import com.example.domain.overlay.ScreenCaptureManager
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusSuccessEmerald
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -279,6 +272,7 @@ fun PermissionsDiagnosticsScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val palette = ronovaPalette
     val lifecycleOwner = LocalLifecycleOwner.current
     val ownedController = remember(micMeterController) {
         if (micMeterController == null) AndroidMicLevelMeterController() else null
@@ -387,12 +381,12 @@ fun PermissionsDiagnosticsScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = AbyssObsidian,
+        containerColor = palette.background,
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AbyssObsidian)
+                    .background(palette.background)
                     .statusBarsPadding()
             ) {
                 val strings = LocalAppStrings.current
@@ -413,7 +407,7 @@ fun PermissionsDiagnosticsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = strings.back,
-                            tint = PaleSilverIvory
+                            tint = palette.textPrimary
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -421,12 +415,12 @@ fun PermissionsDiagnosticsScreen(
                             text = strings.permissionsAndDiagnostics,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = "Hardware permissions, live mic meter & system readiness",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                 }
@@ -463,10 +457,10 @@ fun PermissionsDiagnosticsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(ElevatedCrimsonSlate)
+                            .background(palette.surfaceElevated)
                             .border(
                                 width = 1.dp,
-                                color = if (meterState.isTesting) RonovaCrimson else CrimsonBorderSubtle,
+                                color = if (meterState.isTesting) palette.accent else palette.borderSubtle,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .padding(12.dp),
@@ -484,7 +478,7 @@ fun PermissionsDiagnosticsScreen(
                                 Icon(
                                     imageVector = Icons.Default.GraphicEq,
                                     contentDescription = null,
-                                    tint = if (meterState.isTesting) HorizonFlare else MutedAsh,
+                                    tint = if (meterState.isTesting) palette.accentFlare else palette.textMuted,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -495,13 +489,13 @@ fun PermissionsDiagnosticsScreen(
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                             }
                             Text(
                                 text = "${meterState.dbFs.roundToInt()} dBFS",
                                 style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                                color = if (meterState.isTesting) HorizonFlare else MutedAsh,
+                                color = if (meterState.isTesting) palette.accentFlare else palette.textMuted,
                                 modifier = Modifier.testTag("perm_mic_db_readout")
                             )
                         }
@@ -516,7 +510,7 @@ fun PermissionsDiagnosticsScreen(
                                 .fillMaxWidth()
                                 .height(10.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(AbyssObsidian)
+                                .background(palette.background)
                                 .testTag("perm_mic_db_bar")
                         ) {
                             Box(
@@ -529,7 +523,7 @@ fun PermissionsDiagnosticsScreen(
                                             colors = listOf(
                                                 StatusSuccessEmerald,
                                                 GazeGold,
-                                                RonovaCrimson
+                                                palette.accent
                                             )
                                         )
                                     )
@@ -540,7 +534,7 @@ fun PermissionsDiagnosticsScreen(
                             Text(
                                 text = err,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = HorizonFlare
+                                color = palette.accentFlare
                             )
                         }
                     }
@@ -562,7 +556,7 @@ fun PermissionsDiagnosticsScreen(
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (meterState.isTesting) ElevatedCrimsonSlate else RonovaCrimson,
+                                containerColor = if (meterState.isTesting) palette.surfaceElevated else palette.accent,
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(10.dp),
@@ -583,8 +577,8 @@ fun PermissionsDiagnosticsScreen(
                         if (!isMicGranted) {
                             OutlinedButton(
                                 onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                                border = BorderStroke(1.dp, RonovaCrimson),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = HorizonFlare),
+                                border = BorderStroke(1.dp, palette.accent),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.accentFlare),
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 modifier = Modifier
@@ -597,8 +591,8 @@ fun PermissionsDiagnosticsScreen(
 
                         OutlinedButton(
                             onClick = openAppSettings,
-                            border = BorderStroke(1.dp, CrimsonBorderSubtle),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PaleSilverIvory),
+                            border = BorderStroke(1.dp, palette.borderSubtle),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
@@ -631,12 +625,12 @@ fun PermissionsDiagnosticsScreen(
                             "System Document Picker fallback active."
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     OutlinedButton(
                         onClick = openAppSettings,
-                        border = BorderStroke(1.dp, CrimsonBorderSubtle),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PaleSilverIvory),
+                        border = BorderStroke(1.dp, palette.borderSubtle),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
@@ -672,7 +666,7 @@ fun PermissionsDiagnosticsScreen(
                                     notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = RonovaCrimson,
+                                    containerColor = palette.accent,
                                     contentColor = Color.White
                                 ),
                                 shape = RoundedCornerShape(10.dp),
@@ -687,8 +681,8 @@ fun PermissionsDiagnosticsScreen(
 
                         OutlinedButton(
                             onClick = openAppSettings,
-                            border = BorderStroke(1.dp, CrimsonBorderSubtle),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PaleSilverIvory),
+                            border = BorderStroke(1.dp, palette.borderSubtle),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
@@ -711,7 +705,7 @@ fun PermissionsDiagnosticsScreen(
                     text = "RONOVA AGENT REQUIREMENTS",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = HorizonFlare,
+                    color = palette.accentFlare,
                     modifier = Modifier.padding(top = 6.dp)
                 )
 
@@ -727,7 +721,7 @@ fun PermissionsDiagnosticsScreen(
                     Button(
                         onClick = { AgentPermissionsHelper.openAccessibilitySettings(context) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isAccessibilityGranted) ElevatedCrimsonSlate else RonovaCrimson,
+                            containerColor = if (isAccessibilityGranted) palette.surfaceElevated else palette.accent,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -760,7 +754,7 @@ fun PermissionsDiagnosticsScreen(
                     Button(
                         onClick = { AgentPermissionsHelper.openOverlaySettings(context) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (overlayAllowed) ElevatedCrimsonSlate else RonovaCrimson,
+                            containerColor = if (overlayAllowed) palette.surfaceElevated else palette.accent,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -793,7 +787,7 @@ fun PermissionsDiagnosticsScreen(
                     Button(
                         onClick = { AgentPermissionsHelper.openExactAlarmSettings(context) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isExactAlarmGranted) ElevatedCrimsonSlate else RonovaCrimson,
+                            containerColor = if (isExactAlarmGranted) palette.surfaceElevated else palette.accent,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -830,7 +824,7 @@ fun PermissionsDiagnosticsScreen(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isScreenCaptureReady) ElevatedCrimsonSlate else RonovaCrimson,
+                            containerColor = if (isScreenCaptureReady) palette.surfaceElevated else palette.accent,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -863,7 +857,7 @@ fun PermissionsDiagnosticsScreen(
                     Button(
                         onClick = { AgentPermissionsHelper.requestIgnoreBatteryOptimizations(context) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isBatteryExempt) ElevatedCrimsonSlate else RonovaCrimson,
+                            containerColor = if (isBatteryExempt) palette.surfaceElevated else palette.accent,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -900,15 +894,16 @@ private fun PermissionStatusCard(
     testTag: String,
     content: @Composable () -> Unit
 ) {
+    val palette = ronovaPalette
     val badgeColor = when (status) {
         PermissionStatusState.GRANTED -> StatusSuccessEmerald
-        PermissionStatusState.DENIED -> RonovaCrimson
+        PermissionStatusState.DENIED -> palette.accent
         PermissionStatusState.RESTRICTED -> GazeGold
     }
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = SmokedCrimsonSlate,
-        border = BorderStroke(1.dp, CrimsonBorderSubtle),
+        color = palette.surfaceCard,
+        border = BorderStroke(1.dp, palette.borderSubtle),
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag)
@@ -926,13 +921,13 @@ private fun PermissionStatusCard(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(ElevatedCrimsonSlate),
+                        .background(palette.surfaceElevated),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = HorizonFlare,
+                        tint = palette.accentFlare,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -941,14 +936,14 @@ private fun PermissionStatusCard(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 }
                 Surface(

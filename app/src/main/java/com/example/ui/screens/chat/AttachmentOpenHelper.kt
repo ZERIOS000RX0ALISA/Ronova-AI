@@ -65,8 +65,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.data.model.Attachment
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.RonovaPurple
+import com.example.ui.theme.ronovaPalette
 import java.io.File
 import java.util.Locale
 
@@ -347,6 +346,7 @@ internal fun ImageAttachmentViewerDialog(
     onDismiss: () -> Unit,
     loadImageBytes: (suspend (String) -> ByteArray?)? = null
 ) {
+    val palette = ronovaPalette
     val context = LocalContext.current
     val resolvedMime = remember(attachment) { resolveAttachmentMimeType(attachment) }
     val needsPersistedLoad = attachment.base64Data.isNullOrBlank() &&
@@ -402,7 +402,7 @@ internal fun ImageAttachmentViewerDialog(
                 containerColor = MaterialTheme.colorScheme.surface
             ),
             border = CardDefaults.outlinedCardBorder().copy(
-                brush = SolidColor(RonovaPurple.copy(alpha = 0.45f))
+                brush = SolidColor(palette.accent.copy(alpha = 0.45f))
             ),
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
         ) {
@@ -425,13 +425,13 @@ internal fun ImageAttachmentViewerDialog(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(RonovaPurple.copy(alpha = 0.18f)),
+                                .background(palette.accent.copy(alpha = 0.18f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Image,
                                 contentDescription = null,
-                                tint = RonovaPurple,
+                                tint = palette.accent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -543,7 +543,7 @@ internal fun ImageAttachmentViewerDialog(
                                 Icon(
                                     imageVector = Icons.Default.BrokenImage,
                                     contentDescription = null,
-                                    tint = RonovaCrimson,
+                                    tint = palette.accent,
                                     modifier = Modifier.size(40.dp)
                                 )
                                 Text(
@@ -849,6 +849,7 @@ internal fun ExternalDocumentErrorDialog(
     error: ExternalDocumentOpenResult.Error,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("external_doc_error_dialog"),
@@ -856,7 +857,7 @@ internal fun ExternalDocumentErrorDialog(
             Icon(
                 imageVector = Icons.Default.ErrorOutline,
                 contentDescription = null,
-                tint = RonovaCrimson
+                tint = palette.accent
             )
         },
         title = {
@@ -879,7 +880,7 @@ internal fun ExternalDocumentErrorDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("external_doc_error_dismiss_button")
             ) {
-                Text("OK", color = RonovaPurple, fontWeight = FontWeight.Bold)
+                Text("OK", color = palette.accent, fontWeight = FontWeight.Bold)
             }
         }
     )

@@ -64,28 +64,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.safety.SafetyEvent
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.RonovaCrimsonMuted
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
 import com.example.ui.theme.StatusWarningOrange
+import com.example.ui.theme.ronovaPalette
 
 @Composable
 fun KidsModeTopStatusPill(
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     Surface(
         modifier = modifier.testTag("kids_mode_status_pill"),
         shape = RoundedCornerShape(999.dp),
-        color = RonovaCrimsonMuted.copy(alpha = 0.42f),
-        border = BorderStroke(0.5.dp, RonovaCrimson.copy(alpha = 0.55f))
+        color = palette.accentMuted.copy(alpha = 0.42f),
+        border = BorderStroke(0.5.dp, palette.accent.copy(alpha = 0.55f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -103,7 +96,7 @@ fun KidsModeTopStatusPill(
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Medium,
-                color = PaleSilverIvory,
+                color = palette.textPrimary,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -117,12 +110,13 @@ fun CollamSanitizedNoticeBadge(
     notice: String,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("collam_sanitized_notice_badge"),
         shape = RoundedCornerShape(10.dp),
-        color = ElevatedCrimsonSlate.copy(alpha = 0.78f),
+        color = palette.surfaceElevated.copy(alpha = 0.78f),
         border = BorderStroke(0.5.dp, StatusWarningOrange.copy(alpha = 0.35f))
     ) {
         Row(
@@ -141,7 +135,7 @@ fun CollamSanitizedNoticeBadge(
                 style = MaterialTheme.typography.labelSmall.copy(
                     textDirection = TextDirection.Content
                 ),
-                color = PaleSilverIvory.copy(alpha = 0.88f),
+                color = palette.textPrimary.copy(alpha = 0.88f),
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -161,18 +155,19 @@ fun RonovaSafetyBlockCard(
     onRetry: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null
 ) {
+    val palette = ronovaPalette
     val isSupportCard = safetyEvent.showSupportResources
     val showPinUnlock = safetyEvent.canUnlockWithPin && !isSupportCard && onUnlockWithPin != null
     val borderColor = if (isSupportCard) {
         StatusWarningOrange.copy(alpha = 0.48f)
     } else {
-        RonovaCrimson.copy(alpha = 0.72f)
+        palette.accent.copy(alpha = 0.72f)
     }
-    val iconTint = if (isSupportCard) StatusWarningOrange else HorizonFlare
+    val iconTint = if (isSupportCard) StatusWarningOrange else palette.accentFlare
     val iconContainer = if (isSupportCard) {
         StatusWarningOrange.copy(alpha = 0.14f)
     } else {
-        RonovaCrimsonMuted.copy(alpha = 0.55f)
+        palette.accentMuted.copy(alpha = 0.55f)
     }
 
     Surface(
@@ -180,7 +175,7 @@ fun RonovaSafetyBlockCard(
             .fillMaxWidth()
             .testTag("ronova_safety_block_card"),
         shape = RoundedCornerShape(14.dp),
-        color = SmokedCrimsonSlate,
+        color = palette.surfaceCard,
         border = BorderStroke(1.dp, borderColor),
         tonalElevation = 2.dp
     ) {
@@ -217,14 +212,14 @@ fun RonovaSafetyBlockCard(
                             textDirection = TextDirection.Content
                         ),
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
                         text = safetyEvent.effectiveMessage,
                         style = MaterialTheme.typography.bodySmall.copy(
                             textDirection = TextDirection.Content
                         ),
-                        color = PaleSilverIvory.copy(alpha = 0.84f)
+                        color = palette.textPrimary.copy(alpha = 0.84f)
                     )
                 }
 
@@ -236,7 +231,7 @@ fun RonovaSafetyBlockCard(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Dismiss safety notice",
-                            tint = MutedAsh,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -248,8 +243,8 @@ fun RonovaSafetyBlockCard(
                     onClick = onOpenSupportResources,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ElevatedCrimsonSlate,
-                        contentColor = PaleSilverIvory
+                        containerColor = palette.surfaceElevated,
+                        contentColor = palette.textPrimary
                     ),
                     border = BorderStroke(0.75.dp, StatusWarningOrange.copy(alpha = 0.5f)),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
@@ -282,8 +277,8 @@ fun RonovaSafetyBlockCard(
                         enabled = !isUnlocking,
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = RonovaCrimson,
-                            contentColor = PaleSilverIvory
+                            containerColor = palette.accent,
+                            contentColor = palette.textPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier
@@ -295,7 +290,7 @@ fun RonovaSafetyBlockCard(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                         } else {
                             Icon(
@@ -320,8 +315,8 @@ fun RonovaSafetyBlockCard(
                             onClick = onRetry,
                             enabled = !isUnlocking,
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(0.75.dp, CrimsonBorderSubtle),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PaleSilverIvory),
+                            border = BorderStroke(0.75.dp, palette.borderSubtle),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("safety_retry_button")
@@ -338,8 +333,8 @@ fun RonovaSafetyBlockCard(
                 OutlinedButton(
                     onClick = onRetry,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(0.75.dp, RonovaCrimson.copy(alpha = 0.45f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PaleSilverIvory),
+                    border = BorderStroke(0.75.dp, palette.accent.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
@@ -383,6 +378,7 @@ fun SafetyPinDialog(
     var pinInput by remember { mutableStateOf("") }
     var confirmPinInput by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
+    val palette = ronovaPalette
 
     val displayedError = localError ?: externalError
 
@@ -414,14 +410,14 @@ fun SafetyPinDialog(
     AlertDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
         modifier = Modifier.testTag("safety_pin_dialog"),
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         icon = {
             Icon(
                 imageVector = Icons.Default.Lock,
                 contentDescription = "Safety PIN",
-                tint = HorizonFlare,
+                tint = palette.accentFlare,
                 modifier = Modifier.size(24.dp)
             )
         },
@@ -437,7 +433,7 @@ fun SafetyPinDialog(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
 
                 if (mode == SafetyPinDialogMode.SET_OR_CHANGE_PIN && hasExistingPin) {
@@ -533,8 +529,8 @@ fun SafetyPinDialog(
                 onClick = { submit() },
                 enabled = !isSubmitting,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = RonovaCrimson,
-                    contentColor = PaleSilverIvory
+                    containerColor = palette.accent,
+                    contentColor = palette.textPrimary
                 ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -544,7 +540,7 @@ fun SafetyPinDialog(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Spacer(Modifier.width(8.dp))
                 }
@@ -559,7 +555,7 @@ fun SafetyPinDialog(
                     .heightIn(min = 48.dp)
                     .testTag("safety_pin_cancel_button")
             ) {
-                Text("Cancel", color = MutedAsh)
+                Text("Cancel", color = palette.textMuted)
             }
         }
     )
@@ -567,15 +563,15 @@ fun SafetyPinDialog(
 
 @Composable
 private fun safetyPinFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = RonovaCrimson,
-    unfocusedBorderColor = CrimsonBorderSubtle,
-    focusedLabelColor = PaleSilverIvory,
-    unfocusedLabelColor = MutedAsh,
-    cursorColor = HorizonFlare,
-    focusedTextColor = PaleSilverIvory,
-    unfocusedTextColor = PaleSilverIvory,
-    focusedContainerColor = AbyssObsidian.copy(alpha = 0.45f),
-    unfocusedContainerColor = AbyssObsidian.copy(alpha = 0.35f)
+    focusedBorderColor = ronovaPalette.accent,
+    unfocusedBorderColor = ronovaPalette.borderSubtle,
+    focusedLabelColor = ronovaPalette.textPrimary,
+    unfocusedLabelColor = ronovaPalette.textMuted,
+    cursorColor = ronovaPalette.accentFlare,
+    focusedTextColor = ronovaPalette.textPrimary,
+    unfocusedTextColor = ronovaPalette.textPrimary,
+    focusedContainerColor = ronovaPalette.background.copy(alpha = 0.45f),
+    unfocusedContainerColor = ronovaPalette.background.copy(alpha = 0.35f)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -584,12 +580,13 @@ fun SupportResourcesBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val palette = ronovaPalette
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SmokedCrimsonSlate,
-        contentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        contentColor = palette.textPrimary,
         modifier = Modifier.testTag("support_resources_sheet")
     ) {
         Column(
@@ -623,12 +620,12 @@ fun SupportResourcesBottomSheet(
                         text = "Support & Crisis Resources",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
                         text = "Confidential, compassionate help is available 24/7.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 }
             }
@@ -636,7 +633,7 @@ fun SupportResourcesBottomSheet(
             Text(
                 text = "If you or someone you know is in distress, feeling overwhelmed, or thinking about self-harm, please reach out right away. Trained counselors can listen and help you stay safe.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = PaleSilverIvory.copy(alpha = 0.9f)
+                color = palette.textPrimary.copy(alpha = 0.9f)
             )
 
             SupportResourceItem(
@@ -662,8 +659,8 @@ fun SupportResourcesBottomSheet(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElevatedCrimsonSlate,
-                    contentColor = PaleSilverIvory
+                    containerColor = palette.surfaceElevated,
+                    contentColor = palette.textPrimary
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -683,9 +680,10 @@ private fun SupportResourceItem(
     title: String,
     detail: String
 ) {
+    val palette = ronovaPalette
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = ElevatedCrimsonSlate,
+        color = palette.surfaceElevated,
         border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f)),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -697,12 +695,12 @@ private fun SupportResourceItem(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = PaleSilverIvory
+                color = palette.textPrimary
             )
             Text(
                 text = detail,
                 style = MaterialTheme.typography.bodySmall,
-                color = MutedAsh
+                color = palette.textMuted
             )
         }
     }

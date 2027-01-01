@@ -39,6 +39,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -75,11 +76,13 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -115,6 +118,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -138,6 +142,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -168,6 +174,9 @@ import com.example.domain.export.ExportedConversationFile
 import com.example.domain.mozart.MozartAudioHelper
 import com.example.domain.mozart.extractAndStripMozartProposal
 import com.example.domain.mozart.stripMozartProposalBlock
+import com.example.domain.queue.QueuedPromptItem
+import com.example.domain.ronova.AssistantMessageSegment
+import com.example.domain.ronova.AssistantSegmentAccumulator
 import com.example.domain.ronova.MessagePerformanceMetrics
 import com.example.domain.ronova.PerformanceMetricsCalculator
 import com.example.domain.ronova.ReasoningHeadlineExtractor
@@ -178,6 +187,8 @@ import com.example.domain.ronova.RonovaTimelineEntry
 import com.example.domain.ronova.RonovaTimelineOrganizer
 import com.example.domain.ronova.RonovaToolEvent
 import com.example.domain.ronova.RonovaToolState
+import com.example.domain.ronova.SegmentStorageKey
+import com.example.domain.ronova.SegmentToolState
 import com.example.domain.ronova.VisionStatusResponse
 import com.example.domain.ronova.WebImageResult
 import com.example.domain.safety.SafetyEvent
@@ -187,6 +198,10 @@ import com.example.ui.collam.CollamApprovalCard
 import com.example.ui.collam.CollamEditBottomSheet
 import com.example.ui.collam.CollamGenerationCard
 import com.example.ui.collam.CollamImageViewerDialog
+import com.example.ui.components.CollapsibleErrorCard
+import com.example.ui.components.LiveElapsedTimerText
+import com.example.ui.components.PromptQueueBar
+import com.example.ui.components.PromptQueueManagementSheet
 import com.example.ui.components.RonovaLoadingIndicator
 import com.example.ui.components.WebImageViewerDialog
 import com.example.ui.components.WebImagesCarousel
@@ -203,19 +218,12 @@ import com.example.ui.renderer.USER_MESSAGE_MAX_COLLAPSED_LINES
 import com.example.ui.renderer.buildCollapsedUserMessagePreview
 import com.example.ui.renderer.isRtlText
 import com.example.ui.renderer.isUserMessageCollapsible
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
 import com.example.ui.theme.PerformanceMetricGray
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
 import com.example.ui.theme.StatusWarningOrange
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -245,8 +253,14 @@ fun ChatScreen(
     onDeleteConversation: (Conversation) -> Unit = {},
     pinnedConversationIds: Set<String> = emptySet(),
     onTogglePinConversation: (String) -> Unit = {},
-    onOpenRoLiVa: () -> Unit = {}
+    onOpenRoLiVa: () -> Unit = {},
+    showWelcomeArtwork: Boolean = true,
+    isPrivateVaultUnlocked: Boolean = false,
+    onClickPrivateVault: () -> Unit = {},
+    onLockAndExitVault: () -> Unit = {},
+    onMoveConversation: ((Conversation) -> Unit)? = null
 ) {
+    val palette = ronovaPalette
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -275,6 +289,7 @@ fun ChatScreen(
     var pendingSafetyUnlockAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pendingSafetyUnlockEvent by remember { mutableStateOf<SafetyEvent?>(null) }
     var isSupportResourcesSheetOpen by remember { mutableStateOf(false) }
+    var isQueueSheetOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentWorkspace?.name) {
         currentWorkspace?.name?.let { viewModel.setWorkspaceName(it) }
@@ -286,6 +301,7 @@ fun ChatScreen(
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
+        viewModel.setScreenActive(true)
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 viewModel.onAppResumed()
@@ -293,6 +309,7 @@ fun ChatScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            viewModel.setScreenActive(false)
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -484,6 +501,9 @@ fun ChatScreen(
                 },
                 pinnedConversationIds = pinnedConversationIds,
                 onTogglePinConversation = onTogglePinConversation,
+                isPrivateVaultUnlocked = isPrivateVaultUnlocked,
+                onClickPrivateVault = onClickPrivateVault,
+                onMoveConversation = onMoveConversation,
                 onSelectWorkspace = onSelectWorkspace,
                 onOpenCreateWorkspace = onOpenCreateWorkspace,
                 onNavigateToAddModel = onNavigateToAddModel,
@@ -496,10 +516,13 @@ fun ChatScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(AbyssObsidian)
+                .background(palette.background)
         ) {
             if (isEmptyState) {
-                RonovaEmptyChatBackdrop(modifier = Modifier.fillMaxSize())
+                RonovaEmptyChatBackdrop(
+                    modifier = Modifier.fillMaxSize(),
+                    showWelcomeArtwork = showWelcomeArtwork
+                )
             }
 
             Scaffold(
@@ -513,6 +536,8 @@ fun ChatScreen(
                         isRonovaServerActive = state.isRonovaServerActive,
                         connectionHealth = state.connectionHealth,
                         isAutoReconnecting = state.isAutoReconnecting,
+                        isPrivateVaultActive = isPrivateVaultUnlocked || currentWorkspace?.isPrivate == true,
+                        onLockAndExitVault = onLockAndExitVault,
                         onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
                         onOpenServerStatus = { isServerStatusOpen = true },
                         onOpenChatOptions = { isChatOptionsOpen = true },
@@ -588,6 +613,12 @@ fun ChatScreen(
                         },
                         loadImageBytes = { attId -> viewModel.loadImageAttachmentBytes(attId) },
                         uploadedRefIdsByAttachmentId = state.uploadedRefIdsByAttachmentId,
+                        queuedPrompts = state.queuedPrompts,
+                        isQueuePaused = state.isQueuePaused,
+                        isMediaGenerating = state.isMediaGenerating,
+                        onOpenQueueSheet = { isQueueSheetOpen = true },
+                        onResumeQueue = { viewModel.resumePromptQueue() },
+                        onClearQueue = { viewModel.clearPromptQueue() },
                         modifier = Modifier
                             .navigationBarsPadding()
                             .imePadding()
@@ -607,70 +638,20 @@ fun ChatScreen(
                         exit = fadeOut()
                     ) {
                         state.errorMessage?.let { err ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(StatusErrorCrimson.copy(alpha = 0.12f))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = StatusErrorCrimson,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = err,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = PaleSilverIvory
-                                    )
-                                }
-                                if (state.canRetryLastMessage && !state.isGenerating) {
-                                    Row(
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .padding(horizontal = 4.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { viewModel.retryLastMessage() }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                                            .testTag("error_banner_retry_button"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Refresh,
-                                            contentDescription = "Retry",
-                                            tint = HorizonFlare,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Retry",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = HorizonFlare
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { viewModel.clearError() }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Dismiss",
-                                        tint = MutedAsh,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+                            CollapsibleErrorCard(
+                                rawError = err,
+                                containerColor = StatusErrorCrimson.copy(alpha = 0.12f),
+                                cornerRadiusDp = 12,
+                                cardTestTag = "chat_error_banner_card",
+                                retryTestTag = "error_banner_retry_button",
+                                onRetry = if (state.canRetryLastMessage && !state.isGenerating) {
+                                    { viewModel.retryLastMessage() }
+                                } else {
+                                    null
+                                },
+                                onDismiss = { viewModel.clearError() },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
                         }
                     }
 
@@ -799,6 +780,22 @@ fun ChatScreen(
                                             null
                                         }
                                     }
+                                    val resolvedExplicitSegments = remember(
+                                        message.id,
+                                        message.activeAnswerIndex,
+                                        message.answerHistory,
+                                        message.segments,
+                                        state.messageSegments
+                                    ) {
+                                        if (isAssistant) {
+                                            SegmentStorageKey.resolveExplicitForAssistantMessage(
+                                                segmentsByKey = state.messageSegments,
+                                                message = message
+                                            )
+                                        } else {
+                                            emptyList()
+                                        }
+                                    }
 
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
@@ -813,6 +810,7 @@ fun ChatScreen(
                                             suppressFailedRetryBanner = state.activeSafetyEvent != null,
                                             toolEvents = state.messageToolEvents[message.id].orEmpty(),
                                             timelineEntries = state.messageTimelines[message.id].orEmpty(),
+                                            segments = resolvedExplicitSegments,
                                             performanceMetrics = resolvedPerformanceMetrics,
                                             fallbackModelName = state.currentProfile?.selectedModel,
                                             ttsPlaybackState = state.ttsPlaybackState,
@@ -1075,9 +1073,11 @@ fun ChatScreen(
                                                 streamingReasoningContent = state.streamingReasoningContent,
                                                 streamingAnswerContent = cleanedStreamingAnswer,
                                                 thoughtDurationSeconds = state.streamingThoughtDurationSeconds,
+                                                streamingStartedAtMs = state.streamingStartedAtMs,
                                                 liveStatusMessage = state.liveStatusMessage,
                                                 toolEvents = state.streamingToolEventHistory,
                                                 timelineEntries = state.streamingTimelineEntries,
+                                                streamingSegments = state.streamingSegments,
                                                 streamingWebImages = state.streamingWebImages,
                                                 onWebImageClick = { webImg ->
                                                     viewingWebImage = webImg
@@ -1147,8 +1147,8 @@ fun ChatScreen(
                                     }
                                 },
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = SmokedCrimsonSlate,
-                                    contentColor = HorizonFlare
+                                    containerColor = palette.surfaceCard,
+                                    contentColor = palette.accentFlare
                                 ),
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -1240,6 +1240,7 @@ fun ChatScreen(
             conversationTitle = currentConv?.title ?: "Current Chat",
             initialExcludeFromMemory = state.excludeFromMemory,
             initialPinnedNote = state.pinnedChatNote,
+            isPrivateVaultChat = isPrivateVaultUnlocked || currentWorkspace?.isPrivate == true,
             onSave = { exclude, note ->
                 viewModel.updateChatMemorySettings(excludeFromMemory = exclude, pinnedNote = note)
             },
@@ -1247,6 +1248,20 @@ fun ChatScreen(
                 { onRenameConversation(conv) }
             },
             onDismiss = { isChatOptionsOpen = false }
+        )
+    }
+
+    if (isQueueSheetOpen && state.queuedPrompts.isNotEmpty()) {
+        PromptQueueManagementSheet(
+            items = state.queuedPrompts,
+            isPaused = state.isQueuePaused,
+            pauseReason = state.queuePauseReason,
+            onMoveUp = { viewModel.moveQueuedPromptUp(it) },
+            onEdit = { viewModel.editQueuedPrompt(it) },
+            onRemove = { viewModel.removeQueuedPrompt(it) },
+            onResume = { viewModel.resumePromptQueue() },
+            onClearAll = { viewModel.clearPromptQueue() },
+            onDismiss = { isQueueSheetOpen = false }
         )
     }
 
@@ -1459,6 +1474,7 @@ fun ThinkingBox(
     timelineKey: String = "default",
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     var isExpanded by remember {
         mutableStateOf(initiallyExpanded)
     }
@@ -1533,8 +1549,8 @@ fun ThinkingBox(
                         tint = when {
                             latestToolEvent?.state == RonovaToolState.FROZEN && !hasReasoningText -> StatusWarningOrange
                             latestToolEvent?.state == RonovaToolState.FAILED && !hasReasoningText -> StatusErrorCrimson
-                            isSilverPlaceStatusActive -> HorizonFlare
-                            isLive -> PaleSilverIvory.copy(alpha = 0.85f)
+                            isSilverPlaceStatusActive -> palette.accentFlare
+                            isLive -> palette.textPrimary.copy(alpha = 0.85f)
                             else -> warmMutedGray
                         },
                         modifier = Modifier.size(16.dp)
@@ -1553,8 +1569,8 @@ fun ThinkingBox(
                                 color = when {
                                     latestToolEvent?.state == RonovaToolState.FROZEN && !hasReasoningText -> StatusWarningOrange
                                     latestToolEvent?.state == RonovaToolState.FAILED && !hasReasoningText -> StatusErrorCrimson
-                                    isSilverPlaceStatusActive && !hasReasoningText -> HorizonFlare
-                                    isLive -> PaleSilverIvory.copy(alpha = 0.88f)
+                                    isSilverPlaceStatusActive && !hasReasoningText -> palette.accentFlare
+                                    isLive -> palette.textPrimary.copy(alpha = 0.88f)
                                     else -> warmMutedGray
                                 },
                                 fontWeight = FontWeight.SemiBold
@@ -1583,7 +1599,7 @@ fun ThinkingBox(
                                         Icon(
                                             imageVector = Icons.Default.AutoAwesome,
                                             contentDescription = null,
-                                            tint = HorizonFlare,
+                                            tint = palette.accentFlare,
                                             modifier = Modifier.size(12.dp)
                                         )
                                     }
@@ -1593,7 +1609,7 @@ fun ThinkingBox(
                                             textDirection = TextDirection.Content
                                         ),
                                         fontSize = 11.5.sp,
-                                        color = if (isSilverPlace) PaleSilverIvory.copy(alpha = 0.88f) else PaleSilverIvory.copy(alpha = 0.72f),
+                                        color = if (isSilverPlace) palette.textPrimary.copy(alpha = 0.88f) else palette.textPrimary.copy(alpha = 0.72f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.testTag("thinking_step_headline")
@@ -1644,13 +1660,13 @@ fun ThinkingBox(
                         .width(1.5.dp)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(1.dp))
-                        .background(RonovaCrimson.copy(alpha = 0.55f))
+                        .background(palette.accent.copy(alpha = 0.55f))
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = reasoningContent,
                     style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
-                    color = PaleSilverIvory.copy(alpha = 0.74f),
+                    color = palette.textPrimary.copy(alpha = 0.74f),
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                     fontFamily = FontFamily.Monospace,
@@ -1670,6 +1686,7 @@ private fun ProcessTimelineDrawer(
     timelineKey: String,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     val strings = LocalAppStrings.current
     var userToggleOverride by rememberSaveable(timelineKey) { mutableStateOf<Boolean?>(null) }
     var prevHasAnswerStarted by remember(timelineKey) { mutableStateOf(hasAnswerStarted) }
@@ -1726,10 +1743,10 @@ private fun ProcessTimelineDrawer(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = SmokedCrimsonSlate.copy(alpha = 0.85f),
+        color = palette.surfaceCard.copy(alpha = 0.85f),
         border = BorderStroke(
             width = 0.8.dp,
-            color = if (isLiveWorkingPhase) RonovaCrimson.copy(alpha = 0.48f) else CrimsonBorderSubtle
+            color = if (isLiveWorkingPhase) palette.accent.copy(alpha = 0.48f) else palette.borderSubtle
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -1762,7 +1779,7 @@ private fun ProcessTimelineDrawer(
                     style = MaterialTheme.typography.labelMedium.copy(
                         textDirection = TextDirection.Content
                     ),
-                    color = if (isLiveWorkingPhase) PaleSilverIvory else PaleSilverIvory.copy(alpha = 0.88f),
+                    color = if (isLiveWorkingPhase) palette.textPrimary else palette.textPrimary.copy(alpha = 0.88f),
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1773,7 +1790,7 @@ private fun ProcessTimelineDrawer(
                 Icon(
                     imageVector = if (isTimelineExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = if (isTimelineExpanded) strings.timelineTapToCollapse else strings.timelineTapToView,
-                    tint = MutedAsh,
+                    tint = palette.textMuted,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1791,7 +1808,7 @@ private fun ProcessTimelineDrawer(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     HorizontalDivider(
-                        color = CrimsonBorderSubtle.copy(alpha = 0.5f),
+                        color = palette.borderSubtle.copy(alpha = 0.5f),
                         thickness = 0.5.dp,
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
@@ -1809,8 +1826,8 @@ private fun ProcessTimelineDrawer(
                             is RonovaTimelineDisplayItem.ToolCardItem -> {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = ElevatedCrimsonSlate.copy(alpha = 0.72f),
-                                    border = BorderStroke(0.6.dp, CrimsonBorderSubtle.copy(alpha = 0.7f)),
+                                    color = palette.surfaceElevated.copy(alpha = 0.72f),
+                                    border = BorderStroke(0.6.dp, palette.borderSubtle.copy(alpha = 0.7f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("timeline_tool_card_$index")
@@ -1838,7 +1855,8 @@ private fun StepNoteTimelineRow(
     showConnectorBelow: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val dotColor = if (isActiveStep) HorizonFlare else RonovaCrimson.copy(alpha = 0.85f)
+    val palette = ronovaPalette
+    val dotColor = if (isActiveStep) palette.accentFlare else palette.accent.copy(alpha = 0.85f)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1866,7 +1884,7 @@ private fun StepNoteTimelineRow(
                         .width(1.5.dp)
                         .weight(1f)
                         .padding(top = 3.dp)
-                        .background(CrimsonBorderSubtle.copy(alpha = 0.75f))
+                        .background(palette.borderSubtle.copy(alpha = 0.75f))
                 )
             }
         }
@@ -1875,7 +1893,7 @@ private fun StepNoteTimelineRow(
             style = MaterialTheme.typography.bodySmall.copy(
                 textDirection = TextDirection.Content
             ),
-            color = if (isActiveStep) PaleSilverIvory else PaleSilverIvory.copy(alpha = 0.88f),
+            color = if (isActiveStep) palette.textPrimary else palette.textPrimary.copy(alpha = 0.88f),
             lineHeight = 18.sp,
             modifier = Modifier
                 .weight(1f)
@@ -1892,6 +1910,7 @@ private fun RonovaToolStatusStrip(
     attachLegacyTestTags: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     val hadPriorFailureOrFreeze = remember(priorEvents) {
         priorEvents.dropLast(1).any {
             it.state == RonovaToolState.FAILED || it.state == RonovaToolState.FROZEN
@@ -1910,8 +1929,8 @@ private fun RonovaToolStatusStrip(
     )
 
     val accentColor = when (event.state) {
-        RonovaToolState.RUNNING -> HorizonFlare
-        RonovaToolState.ESCALATED -> HorizonFlare
+        RonovaToolState.RUNNING -> palette.accentFlare
+        RonovaToolState.ESCALATED -> palette.accentFlare
         RonovaToolState.SUCCESS -> StatusSuccessEmerald
         RonovaToolState.FAILED -> StatusWarningOrange
         RonovaToolState.FROZEN -> StatusWarningOrange
@@ -1984,14 +2003,14 @@ private fun RonovaToolStatusStrip(
                     text = toolBadgeLabel,
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 10.sp,
-                    color = MutedAsh,
+                    color = palette.textMuted,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     modifier = Modifier
                         .align(Alignment.CenterVertically)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(ElevatedCrimsonSlate)
-                        .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(4.dp))
+                        .background(palette.surfaceElevated)
+                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(4.dp))
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                         .let { base -> if (attachLegacyTestTags) base.testTag("ronova_tool_name_badge") else base }
                 )
@@ -2000,7 +2019,7 @@ private fun RonovaToolStatusStrip(
                     style = MaterialTheme.typography.labelSmall.copy(
                         textDirection = TextDirection.Content
                     ),
-                    color = PaleSilverIvory.copy(alpha = 0.88f),
+                    color = palette.textPrimary.copy(alpha = 0.88f),
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -2013,12 +2032,12 @@ private fun RonovaToolStatusStrip(
                         text = if (event.state == RonovaToolState.SUCCESS) "Recovered" else "Fallback",
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
-                        color = HorizonFlare,
+                        color = palette.accentFlare,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .align(Alignment.CenterVertically)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(RonovaCrimson.copy(alpha = 0.16f))
+                            .background(palette.accent.copy(alpha = 0.16f))
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                             .let { base -> if (attachLegacyTestTags) base.testTag("ronova_tool_fallback_badge") else base }
                     )
@@ -2032,12 +2051,425 @@ private fun RonovaToolStatusStrip(
                         textDirection = TextDirection.Content
                     ),
                     fontSize = 10.5.sp,
-                    color = MutedAsh,
+                    color = palette.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.let { base ->
                         if (attachLegacyTestTags) base.testTag("ronova_tool_status_detail") else base
                     }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AssistantSegmentsTimeline(
+    segments: List<AssistantMessageSegment>,
+    isStreaming: Boolean,
+    messageKey: String,
+    thoughtDurationSecondsFallback: Int? = null,
+    webImageLoader: ImageLoader? = null,
+    onWebImageClick: ((WebImageResult) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("assistant_segments_timeline"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        segments.forEachIndexed { idx, segment ->
+            when (segment) {
+                is AssistantMessageSegment.Thinking -> {
+                    val isActiveSegment = isStreaming && idx == segments.lastIndex && segment.durationMs == null
+                    ThinkingSegmentPill(
+                        segment = segment,
+                        index = idx,
+                        isActiveSegment = isActiveSegment,
+                        messageKey = messageKey,
+                        fallbackDurationSeconds = if (idx == 0) thoughtDurationSecondsFallback else null
+                    )
+                }
+                is AssistantMessageSegment.Text -> {
+                    val cleanedText = remember(segment.content, isStreaming) {
+                        val afterCollam = stripCollamProposalBlock(
+                            messageContent = segment.content,
+                            stripIncompleteStreamingBlock = isStreaming
+                        )
+                        stripMozartProposalBlock(
+                            messageContent = afterCollam,
+                            stripIncompleteStreamingBlock = isStreaming
+                        )
+                    }
+                    if (cleanedText.isNotBlank()) {
+                        val parsedBlocks = remember(cleanedText) {
+                            MessageParser.parse(cleanedText)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp, vertical = 2.dp)
+                                .testTag("text_segment_$idx")
+                        ) {
+                            MessageRenderer(
+                                blocks = parsedBlocks,
+                                messageKey = "${messageKey}_seg_$idx",
+                                imageLoader = webImageLoader,
+                                onImageClick = { img ->
+                                    onWebImageClick?.invoke(
+                                        WebImageResult(
+                                            title = img.caption ?: "Image",
+                                            imageUrl = img.url,
+                                            thumbnailUrl = img.url,
+                                            sourceUrl = img.url
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+                is AssistantMessageSegment.Tool -> {
+                    ToolSegmentCard(
+                        segment = segment,
+                        index = idx
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThinkingSegmentPill(
+    segment: AssistantMessageSegment.Thinking,
+    index: Int,
+    isActiveSegment: Boolean,
+    messageKey: String,
+    fallbackDurationSeconds: Int? = null
+) {
+    val palette = ronovaPalette
+    val hasContent = segment.content.isNotBlank()
+    var userOverride by rememberSaveable(messageKey, index) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(segment.isOpen) {
+        if (!segment.isOpen) {
+            userOverride = null
+        }
+    }
+    val isExpanded = if (hasContent) (userOverride ?: segment.isOpen) else false
+    val label = remember(segment.durationMs, isActiveSegment, fallbackDurationSeconds) {
+        AssistantSegmentAccumulator.formatThinkingLabel(
+            segment = segment,
+            isActiveSegment = isActiveSegment,
+            fallbackDurationSeconds = fallbackDurationSeconds
+        )
+    }
+    val collapsedHeadline = remember(segment.content, isActiveSegment) {
+        if (isActiveSegment) {
+            ReasoningHeadlineExtractor.extractLatestHeadline(segment.content)
+        } else {
+            ReasoningHeadlineExtractor.extractCollapsedSummaryHeadline(segment.content)
+        }
+    }
+    val warmMutedGray = Color(0xFFA69CA3)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing))
+            .testTag("thinking_segment_pill_$index")
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = palette.surfaceCard.copy(alpha = if (isActiveSegment) 0.78f else 0.55f),
+            border = BorderStroke(
+                width = 0.75.dp,
+                color = if (isActiveSegment) palette.accent.copy(alpha = 0.42f) else palette.borderSubtle.copy(alpha = 0.65f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = hasContent) { userOverride = !isExpanded }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("thinking_segment_header_$index"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (isActiveSegment) {
+                    RonovaLoadingIndicator(size = 15.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Psychology,
+                        contentDescription = null,
+                        tint = warmMutedGray,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isActiveSegment) palette.textPrimary else warmMutedGray,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("thinking_segment_label_$index")
+                    )
+                    if (!isExpanded && !collapsedHeadline.isNullOrBlank()) {
+                        Text(
+                            text = collapsedHeadline,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                textDirection = TextDirection.Content
+                            ),
+                            fontSize = 11.sp,
+                            color = palette.textMuted.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (isActiveSegment) {
+                    val activeStartMs = remember(messageKey, index, segment.startedAtMs) {
+                        segment.startedAtMs ?: System.currentTimeMillis()
+                    }
+                    LiveElapsedTimerText(
+                        startedAtMs = activeStartMs,
+                        isRunning = true,
+                        color = palette.accentFlare,
+                        modifier = Modifier.testTag("thinking_segment_timer_$index")
+                    )
+                }
+                if (hasContent) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (isExpanded) "Collapse thinking" else "Expand thinking",
+                        tint = warmMutedGray,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = isExpanded && hasContent,
+            enter = expandVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
+            exit = shrinkVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(1.5.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(palette.accent.copy(alpha = 0.55f))
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = segment.content,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        textDirection = TextDirection.Content
+                    ),
+                    color = palette.textPrimary.copy(alpha = 0.76f),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("thinking_segment_content_$index")
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ToolSegmentCard(
+    segment: AssistantMessageSegment.Tool,
+    index: Int
+) {
+    val palette = ronovaPalette
+    val toolEvent = remember(segment) { segment.toRonovaToolEvent() }
+    val infiniteTransition = rememberInfiniteTransition(label = "tool_segment_pulse_$index")
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "tool_segment_pulse_alpha_$index"
+    )
+    val accentColor = when (segment.state) {
+        SegmentToolState.RUNNING -> palette.accentFlare
+        SegmentToolState.SUCCESS -> StatusSuccessEmerald
+        SegmentToolState.ERROR -> StatusWarningOrange
+    }
+    val borderColor = when (segment.state) {
+        SegmentToolState.RUNNING -> palette.accent.copy(alpha = 0.48f)
+        SegmentToolState.SUCCESS -> palette.borderSubtle.copy(alpha = 0.78f)
+        SegmentToolState.ERROR -> StatusWarningOrange.copy(alpha = 0.45f)
+    }
+    val summaryLine = remember(toolEvent) { toolEvent.formatSummaryLine() }
+    val detailMeta = remember(toolEvent) { toolEvent.formatDetailMeta() }
+    val toolBadgeLabel = remember(toolEvent.tool) { toolEvent.displayToolName() }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = palette.surfaceCard.copy(alpha = 0.85f),
+        border = BorderStroke(0.75.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("tool_segment_$index")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .testTag("tool_segment_state_${segment.state.wireValue}"),
+                contentAlignment = Alignment.Center
+            ) {
+                when (segment.state) {
+                    SegmentToolState.RUNNING -> {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(accentColor.copy(alpha = pulseAlpha))
+                        )
+                    }
+                    SegmentToolState.SUCCESS -> {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Tool succeeded",
+                            tint = accentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    SegmentToolState.ERROR -> {
+                        Icon(
+                            imageVector = if (segment.rawState == RonovaToolState.FROZEN) Icons.Default.AcUnit else Icons.Default.Warning,
+                            contentDescription = "Tool issue",
+                            tint = accentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = toolBadgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = palette.textMuted,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(palette.surfaceElevated)
+                            .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .testTag("tool_segment_badge_$index")
+                    )
+                    Text(
+                        text = summaryLine,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            textDirection = TextDirection.Content
+                        ),
+                        color = palette.textPrimary.copy(alpha = 0.90f),
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .testTag("tool_segment_summary_$index")
+                    )
+                }
+
+                if (!detailMeta.isNullOrBlank()) {
+                    Text(
+                        text = detailMeta,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            textDirection = TextDirection.Content
+                        ),
+                        fontSize = 10.5.sp,
+                        color = palette.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (segment.sources.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val visibleSources = segment.sources.take(3)
+                        visibleSources.forEach { src ->
+                            Text(
+                                text = src,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    textDirection = TextDirection.Content
+                                ),
+                                fontSize = 10.sp,
+                                color = palette.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(palette.surfaceElevated.copy(alpha = 0.8f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (segment.sources.size > visibleSources.size) {
+                            Text(
+                                text = "+${segment.sources.size - visibleSources.size} more",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                color = palette.accentFlare,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .padding(horizontal = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            if (segment.state == SegmentToolState.RUNNING) {
+                val toolStartedAtMs = remember(segment.id) { System.currentTimeMillis() }
+                LiveElapsedTimerText(
+                    startedAtMs = toolStartedAtMs,
+                    isRunning = true,
+                    color = palette.accentFlare,
+                    modifier = Modifier.testTag("tool_segment_timer_$index")
                 )
             }
         }
@@ -2054,6 +2486,7 @@ private fun MessageAttachmentsView(
     loadImageBytes: (suspend (String) -> ByteArray?)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2120,7 +2553,7 @@ private fun MessageAttachmentsView(
                     Card(
                         shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isUser) RonovaCrimson.copy(alpha = 0.14f) else SubtleTonalFill
+                            containerColor = if (isUser) palette.accent.copy(alpha = 0.14f) else palette.surfaceElevated.copy(alpha = 0.72f)
                         ),
                         border = null,
                         modifier = cardModifier
@@ -2133,7 +2566,7 @@ private fun MessageAttachmentsView(
                             Icon(
                                 imageVector = if (openKind == AttachmentOpenKind.IMAGE) Icons.Default.Image else Icons.Default.Description,
                                 contentDescription = null,
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(18.dp)
                             )
                             Column {
@@ -2148,7 +2581,7 @@ private fun MessageAttachmentsView(
                                     text = meta,
                                     style = MaterialTheme.typography.bodySmall,
                                     fontSize = 10.sp,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             }
                         }
@@ -2165,7 +2598,7 @@ private fun MessageAttachmentsView(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                         contentDescription = null,
-                                        tint = HorizonFlare
+                                        tint = palette.accentFlare
                                     )
                                 },
                                 onClick = {
@@ -2193,6 +2626,7 @@ internal fun ChatMessageItem(
     suppressFailedRetryBanner: Boolean = false,
     toolEvents: List<RonovaToolEvent> = emptyList(),
     timelineEntries: List<RonovaTimelineEntry> = emptyList(),
+    segments: List<AssistantMessageSegment> = emptyList(),
     performanceMetrics: MessagePerformanceMetrics? = null,
     fallbackModelName: String? = null,
     ttsPlaybackState: AudioPlaybackState = AudioPlaybackState(),
@@ -2209,16 +2643,46 @@ internal fun ChatMessageItem(
     onWebImageClick: ((WebImageResult) -> Unit)? = null,
     webImageLoader: ImageLoader? = null
 ) {
+    val palette = ronovaPalette
     val isUser = message.role == "user"
     val effectiveContent = displayContentOverride ?: message.content
-    val isCompletedAssistant = !isUser &&
-        message.generationStatus == MessageGenerationStatus.COMPLETED &&
-        (effectiveContent.isNotEmpty() || message.content.isNotEmpty() || !message.reasoningContent.isNullOrBlank())
     val activeAnswer = if (!isUser) {
         message.effectiveAnswerHistory.getOrNull(message.clampedActiveAnswerIndex)
     } else {
         null
     }
+    val resolvedSegments = remember(
+        isUser,
+        message.id,
+        message.activeAnswerIndex,
+        message.answerHistory,
+        message.segments,
+        segments,
+        message.reasoningContent,
+        message.thoughtDurationSeconds,
+        toolEvents,
+        timelineEntries,
+        effectiveContent
+    ) {
+        if (isUser) {
+            emptyList()
+        } else {
+            val explicit = segments.ifEmpty {
+                SegmentStorageKey.resolveExplicitForAssistantMessage(emptyMap(), message)
+            }
+            AssistantSegmentAccumulator.resolveForRender(
+                explicitSegments = explicit,
+                reasoningContent = activeAnswer?.reasoningContent ?: message.reasoningContent,
+                thoughtDurationSeconds = activeAnswer?.thoughtDurationSeconds ?: message.thoughtDurationSeconds,
+                toolEvents = toolEvents,
+                timelineEntries = timelineEntries,
+                content = effectiveContent
+            )
+        }
+    }
+    val isCompletedAssistant = !isUser &&
+        message.generationStatus == MessageGenerationStatus.COMPLETED &&
+        (effectiveContent.isNotEmpty() || message.content.isNotEmpty() || !message.reasoningContent.isNullOrBlank() || resolvedSegments.isNotEmpty())
     val resolvedModelLabel = if (isCompletedAssistant) {
         performanceMetrics?.modelName?.takeIf { it.isNotBlank() }
             ?: activeAnswer?.modelName?.takeIf { it.isNotBlank() }
@@ -2346,209 +2810,185 @@ internal fun ChatMessageItem(
                 )
             }
 
-            // 1. Thinking Box & Process Timeline: rendered for assistant messages when reasoningContent, toolEvents, or timelineEntries are present
-            if (!isUser && (!message.reasoningContent.isNullOrBlank() || toolEvents.isNotEmpty() || timelineEntries.isNotEmpty())) {
-                ThinkingBox(
-                    reasoningContent = message.reasoningContent.orEmpty(),
-                    isLive = false,
-                    thoughtDurationSeconds = message.thoughtDurationSeconds,
-                    initiallyExpanded = false,
-                    toolEvents = toolEvents,
-                    timelineEntries = timelineEntries,
-                    hasAnswerStarted = true,
-                    timelineKey = message.id
-                )
-            }
-
-            // 2. Main Message Bubble: supports RTL, LaTeX formatting, collapsible long user messages, and long-press actions
-            if (effectiveContent.isNotEmpty()) {
+            // 1 & 2. Assistant chronological timeline OR User bubble
+            if (!isUser && resolvedSegments.isNotEmpty()) {
+                Box(
+                    modifier = Modifier.testTag("assistant_message_bubble_${message.id}")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp, vertical = 2.dp)
+                            .testTag("assistant_message_bubble")
+                    ) {
+                        AssistantSegmentsTimeline(
+                            segments = resolvedSegments,
+                            isStreaming = false,
+                            messageKey = "${message.id}_${message.clampedActiveAnswerIndex}",
+                            thoughtDurationSecondsFallback = activeAnswer?.thoughtDurationSeconds ?: message.thoughtDurationSeconds,
+                            webImageLoader = webImageLoader,
+                            onWebImageClick = onWebImageClick
+                        )
+                    }
+                }
+            } else if (isUser && effectiveContent.isNotEmpty()) {
                 val parsedBlocks = remember(effectiveContent) {
                     MessageParser.parse(effectiveContent)
                 }
 
                 Box(
-                    modifier = if (isUser) {
-                        Modifier.testTag("user_message_bubble_${message.id}")
-                    } else {
-                        Modifier.testTag("assistant_message_bubble_${message.id}")
-                    }
+                    modifier = Modifier.testTag("user_message_bubble_${message.id}")
                 ) {
-                    val bubbleModifier = if (isUser) {
-                        Modifier
-                            .pointerInput(message.id) {
-                                detectTapGestures(
-                                    onLongPress = { showUserActionMenu = true }
+                    val bubbleModifier = Modifier
+                        .pointerInput(message.id) {
+                            detectTapGestures(
+                                onLongPress = { showUserActionMenu = true }
+                            )
+                        }
+                        .testTag("user_message_bubble")
+
+                    Card(
+                        shape = RoundedCornerShape(
+                            topStart = 16.dp,
+                            topEnd = 16.dp,
+                            bottomStart = 16.dp,
+                            bottomEnd = 4.dp
+                        ),
+                        colors = CardDefaults.cardColors(
+                            containerColor = palette.surfaceElevated
+                        ),
+                        border = BorderStroke(
+                            width = 0.75.dp,
+                            color = palette.borderSubtle
+                        ),
+                        modifier = bubbleModifier
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
+                            val isCollapsible = remember(message.content, parsedBlocks) {
+                                isUserMessageCollapsible(message.content, parsedBlocks)
+                            }
+                            var isExpanded by rememberSaveable(message.id) { mutableStateOf(false) }
+
+                            if (isCollapsible && !isExpanded) {
+                                val isRtl = remember(message.content) { isRtlText(message.content) }
+                                val collapsedPreview = remember(parsedBlocks, palette) {
+                                    buildCollapsedUserMessagePreview(
+                                        blocks = parsedBlocks,
+                                        mathColor = palette.accentFlare,
+                                        codeBgColor = palette.accentMuted.copy(alpha = 0.35f)
+                                    )
+                                }
+                                Text(
+                                    text = collapsedPreview,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
+                                        textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
+                                    ),
+                                    color = palette.textPrimary,
+                                    lineHeight = 21.sp,
+                                    maxLines = USER_MESSAGE_MAX_COLLAPSED_LINES,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("user_message_collapsed_preview_${message.id}")
+                                )
+                            } else {
+                                MessageRenderer(
+                                    blocks = parsedBlocks,
+                                    messageKey = "${message.id}_user_${message.activeQuestionVersionId ?: 0}",
+                                    imageLoader = webImageLoader,
+                                    onImageClick = { img ->
+                                        onWebImageClick?.invoke(
+                                            WebImageResult(
+                                                title = img.caption ?: "Image",
+                                                imageUrl = img.url,
+                                                thumbnailUrl = img.url,
+                                                sourceUrl = img.url
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("user_message_expanded_content_${message.id}")
                                 )
                             }
-                            .testTag("user_message_bubble")
-                    } else {
-                        Modifier.testTag("assistant_message_bubble")
-                    }
 
-                    if (isUser) {
-                        Card(
-                            shape = RoundedCornerShape(
-                                topStart = 16.dp,
-                                topEnd = 16.dp,
-                                bottomStart = 16.dp,
-                                bottomEnd = 4.dp
-                            ),
-                            colors = CardDefaults.cardColors(
-                                containerColor = ElevatedCrimsonSlate
-                            ),
-                            border = BorderStroke(
-                                width = 0.75.dp,
-                                color = CrimsonBorderSubtle
-                            ),
-                            modifier = bubbleModifier
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
-                                val isCollapsible = remember(message.content, parsedBlocks) {
-                                    isUserMessageCollapsible(message.content, parsedBlocks)
-                                }
-                                var isExpanded by rememberSaveable(message.id) { mutableStateOf(false) }
-
-                                if (isCollapsible && !isExpanded) {
-                                    val isRtl = remember(message.content) { isRtlText(message.content) }
-                                    val collapsedPreview = remember(parsedBlocks) {
-                                        buildCollapsedUserMessagePreview(parsedBlocks)
-                                    }
-                                    Text(
-                                        text = collapsedPreview,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr,
-                                            textAlign = if (isRtl) TextAlign.Right else TextAlign.Left
-                                        ),
-                                        color = PaleSilverIvory,
-                                        lineHeight = 21.sp,
-                                        maxLines = USER_MESSAGE_MAX_COLLAPSED_LINES,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("user_message_collapsed_preview_${message.id}")
-                                    )
-                                } else {
-                                    MessageRenderer(
-                                        blocks = parsedBlocks,
-                                        messageKey = "${message.id}_user_${message.activeQuestionVersionId ?: 0}",
-                                        imageLoader = webImageLoader,
-                                        onImageClick = { img ->
-                                            onWebImageClick?.invoke(
-                                                WebImageResult(
-                                                    title = img.caption ?: "Image",
-                                                    imageUrl = img.url,
-                                                    thumbnailUrl = img.url,
-                                                    sourceUrl = img.url
-                                                )
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("user_message_expanded_content_${message.id}")
-                                    )
-                                }
-
-                                if (isCollapsible) {
-                                    val chatStrings = LocalAppStrings.current
-                                    val isRtl = remember(message.content) { isRtlText(message.content) }
+                            if (isCollapsible) {
+                                val chatStrings = LocalAppStrings.current
+                                val isRtl = remember(message.content) { isRtlText(message.content) }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp),
+                                    horizontalArrangement = if (isRtl) Arrangement.Start else Arrangement.End
+                                ) {
                                     Row(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 6.dp),
-                                        horizontalArrangement = if (isRtl) Arrangement.Start else Arrangement.End
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { isExpanded = !isExpanded }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            .testTag("user_message_collapse_toggle_${message.id}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { isExpanded = !isExpanded }
-                                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                                .testTag("user_message_collapse_toggle_${message.id}"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                                contentDescription = if (isExpanded) chatStrings.showLess else chatStrings.showMore,
-                                                tint = HorizonFlare,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = if (isExpanded) chatStrings.showLess else chatStrings.showMore,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = HorizonFlare
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = if (isExpanded) chatStrings.showLess else chatStrings.showMore,
+                                            tint = palette.accentFlare,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (isExpanded) chatStrings.showLess else chatStrings.showMore,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.accentFlare
+                                        )
                                     }
                                 }
                             }
-                        }
-                    } else {
-                        Column(
-                            modifier = bubbleModifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 2.dp, vertical = 2.dp)
-                        ) {
-                            MessageRenderer(
-                                blocks = parsedBlocks,
-                                messageKey = "${message.id}_${message.clampedActiveAnswerIndex}",
-                                imageLoader = webImageLoader,
-                                onImageClick = { img ->
-                                    onWebImageClick?.invoke(
-                                        WebImageResult(
-                                            title = img.caption ?: "Image",
-                                            imageUrl = img.url,
-                                            thumbnailUrl = img.url,
-                                            sourceUrl = img.url
-                                        )
-                                    )
-                                }
-                            )
                         }
                     }
 
                     // User Message Long-Press Context Menu: Copy (all user messages) + Edit (ONLY latest user message)
-                    if (isUser) {
-                        val chatStrings = LocalAppStrings.current
-                        DropdownMenu(
-                            expanded = showUserActionMenu,
-                            onDismissRequest = { showUserActionMenu = false }
-                        ) {
+                    val chatStrings = LocalAppStrings.current
+                    DropdownMenu(
+                        expanded = showUserActionMenu,
+                        onDismissRequest = { showUserActionMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(chatStrings.copy) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    tint = palette.accentFlare
+                                )
+                            },
+                            onClick = {
+                                showUserActionMenu = false
+                                try {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Ronova AI Message", message.content))
+                                } catch (_: Exception) {}
+                                onCopyMessage?.invoke(message)
+                            },
+                            modifier = Modifier.testTag("copy_user_message_menu_item")
+                        )
+
+                        if (isLatestUserMessage) {
                             DropdownMenuItem(
-                                text = { Text(chatStrings.copy) },
+                                text = { Text("Edit") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.ContentCopy,
+                                        imageVector = Icons.Default.Edit,
                                         contentDescription = null,
-                                        tint = HorizonFlare
+                                        tint = palette.accentFlare
                                     )
                                 },
                                 onClick = {
                                     showUserActionMenu = false
-                                    try {
-                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        clipboard?.setPrimaryClip(ClipData.newPlainText("Ronova AI Message", message.content))
-                                    } catch (_: Exception) {}
-                                    onCopyMessage?.invoke(message)
+                                    onEditMessage?.invoke(message)
                                 },
-                                modifier = Modifier.testTag("copy_user_message_menu_item")
+                                modifier = Modifier.testTag("edit_user_message_menu_item")
                             )
-
-                            if (isLatestUserMessage) {
-                                DropdownMenuItem(
-                                    text = { Text("Edit") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Edit,
-                                            contentDescription = null,
-                                            tint = HorizonFlare
-                                        )
-                                    },
-                                    onClick = {
-                                        showUserActionMenu = false
-                                        onEditMessage?.invoke(message)
-                                    },
-                                    modifier = Modifier.testTag("edit_user_message_menu_item")
-                                )
-                            }
                         }
                     }
                 }
@@ -2583,13 +3023,13 @@ internal fun ChatMessageItem(
                             "Generation failed"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     if (onRetryMessage != null) {
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(RonovaCrimson.copy(alpha = 0.16f))
+                                .background(palette.accent.copy(alpha = 0.16f))
                                 .clickable { onRetryMessage(message.id) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("retry_message_button_${message.id}"),
@@ -2599,14 +3039,14 @@ internal fun ChatMessageItem(
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Retry message",
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = "Retry",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = HorizonFlare
+                                color = palette.accentFlare
                             )
                         }
                     }
@@ -2661,7 +3101,7 @@ internal fun ChatMessageItem(
                                     Icon(
                                         imageVector = if (justCopied) Icons.Default.Check else Icons.Default.ContentCopy,
                                         contentDescription = if (justCopied) "Copied response" else "Copy response",
-                                        tint = if (justCopied) HorizonFlare else MutedAsh,
+                                        tint = if (justCopied) palette.accentFlare else palette.textMuted,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -2682,19 +3122,19 @@ internal fun ChatMessageItem(
                                         when {
                                             isTtsLoading -> CircularProgressIndicator(
                                                 modifier = Modifier.size(14.dp),
-                                                color = HorizonFlare,
+                                                color = palette.accentFlare,
                                                 strokeWidth = 1.8.dp
                                             )
                                             isTtsPlaying -> Icon(
                                                 imageVector = Icons.Default.Stop,
                                                 contentDescription = "Stop reading aloud",
-                                                tint = HorizonFlare,
+                                                tint = palette.accentFlare,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             else -> Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                                 contentDescription = "Read response aloud",
-                                                tint = MutedAsh,
+                                                tint = palette.textMuted,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -2721,7 +3161,7 @@ internal fun ChatMessageItem(
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                                                 contentDescription = "Previous answer",
-                                                tint = if (canGoPrev) HorizonFlare else MutedAsh.copy(alpha = 0.35f),
+                                                tint = if (canGoPrev) palette.accentFlare else palette.textMuted.copy(alpha = 0.35f),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -2730,7 +3170,7 @@ internal fun ChatMessageItem(
                                             text = "${currentIdx + 1} / $totalAnswers",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MutedAsh,
+                                            color = palette.textMuted,
                                             modifier = Modifier
                                                 .padding(horizontal = 2.dp)
                                                 .testTag("answer_history_indicator_${message.id}")
@@ -2748,7 +3188,7 @@ internal fun ChatMessageItem(
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                                 contentDescription = "Next answer",
-                                                tint = if (canGoNext) HorizonFlare else MutedAsh.copy(alpha = 0.35f),
+                                                tint = if (canGoNext) palette.accentFlare else palette.textMuted.copy(alpha = 0.35f),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -2767,7 +3207,7 @@ internal fun ChatMessageItem(
                                             Icon(
                                                 imageVector = Icons.Default.Refresh,
                                                 contentDescription = "Regenerate answer",
-                                                tint = if (!isGenerating) HorizonFlare else MutedAsh.copy(alpha = 0.35f),
+                                                tint = if (!isGenerating) palette.accentFlare else palette.textMuted.copy(alpha = 0.35f),
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -2821,25 +3261,47 @@ internal fun ChatMessageItem(
 }
 
 @Composable
-private fun AssistantStreamingBubble(
+internal fun AssistantStreamingBubble(
     isWaitingForFirstToken: Boolean,
     isReasoningActive: Boolean,
     streamingReasoningContent: String,
     streamingAnswerContent: String,
     thoughtDurationSeconds: Int?,
+    streamingStartedAtMs: Long? = null,
     liveStatusMessage: String? = null,
     toolEvents: List<RonovaToolEvent> = emptyList(),
     timelineEntries: List<RonovaTimelineEntry> = emptyList(),
+    streamingSegments: List<AssistantMessageSegment> = emptyList(),
     streamingWebImages: List<WebImageResult> = emptyList(),
     onWebImageClick: ((WebImageResult) -> Unit)? = null,
     webImageLoader: ImageLoader? = null
 ) {
+    val palette = ronovaPalette
     val hasLiveStatus = !liveStatusMessage.isNullOrBlank()
-    val hasToolEvents = toolEvents.isNotEmpty()
-    val hasTimelineEntries = timelineEntries.isNotEmpty()
-    val isToolPending = toolEvents.lastOrNull()?.state?.isNonTerminal == true ||
-        (hasTimelineEntries && streamingAnswerContent.isBlank())
-    val hasAnswerStarted = streamingAnswerContent.isNotBlank()
+    val isCompactingStatus = liveStatusMessage?.contains("Compacting", ignoreCase = true) == true
+    val effectiveStreamingSegments = remember(
+        streamingSegments,
+        streamingReasoningContent,
+        streamingAnswerContent,
+        thoughtDurationSeconds,
+        toolEvents,
+        timelineEntries
+    ) {
+        if (streamingSegments.isNotEmpty()) {
+            streamingSegments
+        } else {
+            AssistantSegmentAccumulator.synthesizeLegacySegments(
+                reasoningContent = streamingReasoningContent.takeIf { it.isNotBlank() },
+                thoughtDurationSeconds = thoughtDurationSeconds,
+                toolEvents = toolEvents,
+                timelineEntries = timelineEntries,
+                content = streamingAnswerContent
+            )
+        }
+    }
+    val hasStreamingText = effectiveStreamingSegments.any { it is AssistantMessageSegment.Text } ||
+        streamingAnswerContent.isNotBlank()
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start
@@ -2850,8 +3312,8 @@ private fun AssistantStreamingBubble(
                 .fillMaxWidth(0.95f),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Initial gap spinner before any token, SilverPlace status, step note, or ronova_tool event arrives
-            if (isWaitingForFirstToken && streamingReasoningContent.isBlank() && !hasLiveStatus && !hasToolEvents && !hasTimelineEntries) {
+            // Initial gap spinner before any token, SilverPlace status, step note, or segment arrives
+            if (isWaitingForFirstToken && effectiveStreamingSegments.isEmpty() && !hasLiveStatus) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2861,72 +3323,79 @@ private fun AssistantStreamingBubble(
                     Text(
                         text = "Thinking...",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
+                    )
+                    LiveElapsedTimerText(
+                        startedAtMs = streamingStartedAtMs,
+                        isRunning = true,
+                        color = palette.textMuted,
+                        modifier = Modifier.testTag("streaming_waiting_timer")
                     )
                 }
             }
 
             // Subtle inline compacting / handoff status pill (never interrupts streamed answer)
-            if (liveStatusMessage?.contains("Compacting", ignoreCase = true) == true) {
+            if (isCompactingStatus) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = SmokedCrimsonSlate,
-                    border = BorderStroke(0.5.dp, HorizonFlare.copy(alpha = 0.45f)),
+                    color = palette.surfaceCard,
+                    border = BorderStroke(0.5.dp, palette.accentFlare.copy(alpha = 0.45f)),
                     modifier = Modifier.testTag("streaming_compacting_badge")
                 ) {
-                    Text(
-                        text = liveStatusMessage,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = HorizonFlare,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            // Dedicated live Thinking Box & Hybrid Process Timeline Drawer
-            if ((streamingReasoningContent.isNotBlank() || hasLiveStatus || hasToolEvents || hasTimelineEntries) &&
-                liveStatusMessage?.contains("Compacting", ignoreCase = true) != true
-            ) {
-                ThinkingBox(
-                    reasoningContent = streamingReasoningContent,
-                    isLive = isReasoningActive || hasLiveStatus || isToolPending || !hasAnswerStarted,
-                    thoughtDurationSeconds = thoughtDurationSeconds,
-                    initiallyExpanded = false,
-                    liveStatusMessage = liveStatusMessage,
-                    toolEvents = toolEvents,
-                    timelineEntries = timelineEntries,
-                    hasAnswerStarted = hasAnswerStarted,
-                    timelineKey = "streaming_active"
-                )
-            }
-
-            // Borderless main streaming answer directly on the obsidian canvas
-            if (streamingAnswerContent.isNotBlank()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp, vertical = 2.dp)
-                        .testTag("assistant_streaming_bubble")
-                ) {
-                    val parsedBlocks = remember(streamingAnswerContent) {
-                        MessageParser.parse(streamingAnswerContent)
+                    ) {
+                        Text(
+                            text = liveStatusMessage.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accentFlare
+                        )
+                        LiveElapsedTimerText(
+                            startedAtMs = streamingStartedAtMs,
+                            isRunning = true,
+                            color = palette.accentFlare.copy(alpha = 0.85f),
+                            modifier = Modifier.testTag("streaming_status_timer")
+                        )
                     }
-                    MessageRenderer(
-                        blocks = parsedBlocks,
-                        messageKey = "streaming_active",
-                        imageLoader = webImageLoader,
-                        onImageClick = { img ->
-                            onWebImageClick?.invoke(
-                                WebImageResult(
-                                    title = img.caption ?: "Image",
-                                    imageUrl = img.url,
-                                    thumbnailUrl = img.url,
-                                    sourceUrl = img.url
-                                )
-                            )
-                        }
+                }
+            } else if (hasLiveStatus && effectiveStreamingSegments.isEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp)
+                ) {
+                    RonovaLoadingIndicator(size = 16.dp)
+                    Text(
+                        text = liveStatusMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            textDirection = TextDirection.Content
+                        ),
+                        color = palette.textPrimary.copy(alpha = 0.88f)
+                    )
+                    LiveElapsedTimerText(
+                        startedAtMs = streamingStartedAtMs,
+                        isRunning = true,
+                        color = palette.textMuted,
+                        modifier = Modifier.testTag("streaming_status_timer")
                     )
                 }
+            }
+
+            // Chronological Claude-style streaming timeline (Thinking -> Intent Text -> Tool -> Thinking -> Final Answer)
+            if (effectiveStreamingSegments.isNotEmpty()) {
+                AssistantSegmentsTimeline(
+                    segments = effectiveStreamingSegments,
+                    isStreaming = true,
+                    messageKey = "streaming_active",
+                    thoughtDurationSecondsFallback = thoughtDurationSeconds,
+                    webImageLoader = webImageLoader,
+                    onWebImageClick = onWebImageClick,
+                    modifier = Modifier.let { base ->
+                        if (hasStreamingText) base.testTag("assistant_streaming_bubble") else base
+                    }
+                )
             }
 
             if (streamingWebImages.isNotEmpty()) {
@@ -2981,8 +3450,15 @@ internal fun ChatInputBar(
     onToggleVision: () -> Unit = {},
     loadImageBytes: (suspend (String) -> ByteArray?)? = null,
     uploadedRefIdsByAttachmentId: Map<String, String> = emptyMap(),
+    queuedPrompts: List<QueuedPromptItem> = emptyList(),
+    isQueuePaused: Boolean = false,
+    isMediaGenerating: Boolean = false,
+    onOpenQueueSheet: () -> Unit = {},
+    onResumeQueue: () -> Unit = {},
+    onClearQueue: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val palette = ronovaPalette
     var isComposerExpanded by remember { mutableStateOf(false) }
     var isComposerFocused by remember { mutableStateOf(false) }
     val logicalLines = remember(inputText) { inputText.count { it == '\n' } + 1 }
@@ -3010,7 +3486,7 @@ internal fun ChatInputBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(RonovaCrimson.copy(alpha = 0.14f))
+                        .background(palette.accent.copy(alpha = 0.14f))
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                         .testTag("editing_message_banner"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -3024,14 +3500,14 @@ internal fun ChatInputBar(
                         Icon(
                             imageVector = Icons.Default.Edit,
                             contentDescription = null,
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Editing latest message",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                     }
                     IconButton(
@@ -3041,7 +3517,7 @@ internal fun ChatInputBar(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Cancel Edit",
-                            tint = MutedAsh,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -3058,8 +3534,8 @@ internal fun ChatInputBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(SmokedCrimsonSlate)
-                        .border(1.dp, RonovaCrimson, RoundedCornerShape(14.dp))
+                        .background(palette.surfaceCard)
+                        .border(1.dp, palette.accent, RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                         .testTag("stt_recording_banner"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -3073,27 +3549,27 @@ internal fun ChatInputBar(
                         if (isSttTranscribing) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(14.dp),
-                                color = HorizonFlare,
+                                color = palette.accentFlare,
                                 strokeWidth = 2.dp
                             )
                             Text(
                                 text = "Transcribing speech...",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                         } else {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(RonovaCrimson)
+                                    .background(palette.accent)
                             )
                             Text(
                                 text = String.format(java.util.Locale.US, "Listening... %.1fs (tap mic to insert)", sttElapsedSeconds),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                         }
                     }
@@ -3104,7 +3580,7 @@ internal fun ChatInputBar(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Cancel voice recording",
-                            tint = MutedAsh,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -3122,7 +3598,7 @@ internal fun ChatInputBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(SubtleTonalFill)
+                            .background(palette.surfaceElevated.copy(alpha = 0.72f))
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -3135,20 +3611,20 @@ internal fun ChatInputBar(
                             Icon(
                                 imageVector = Icons.Default.Info,
                                 contentDescription = null,
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = notice,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                         }
                         IconButton(onClick = onDismissPasteNotice) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Dismiss",
-                                tint = MutedAsh,
+                                tint = palette.textMuted,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -3177,14 +3653,29 @@ internal fun ChatInputBar(
                 }
             }
 
+            // Minimalist Chat-Scoped Prompt Queue Bar (renders nothing when empty)
+            AnimatedVisibility(
+                visible = queuedPrompts.isNotEmpty(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                PromptQueueBar(
+                    queuedPrompts = queuedPrompts,
+                    isPaused = isQueuePaused,
+                    onOpenSheet = onOpenQueueSheet,
+                    onResume = onResumeQueue,
+                    onClear = onClearQueue
+                )
+            }
+
             // Floating 2-Row Rounded Pill Composer (Matte Dark + 1.dp crimson border when focused)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+                colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
                 border = BorderStroke(
                     width = if (isComposerFocused) 1.dp else 0.75.dp,
-                    color = if (isComposerFocused) RonovaCrimson else CrimsonBorderSubtle
+                    color = if (isComposerFocused) palette.accent else palette.borderSubtle
                 ),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
@@ -3201,7 +3692,7 @@ internal fun ChatInputBar(
                             Text(
                                 text = if (attachments.isNotEmpty()) "Add instructions or send..." else "Ask Ronova AI...",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MutedAsh,
+                                color = palette.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -3221,7 +3712,7 @@ internal fun ChatInputBar(
                                     Icon(
                                         imageVector = if (isComposerExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                         contentDescription = if (isComposerExpanded) "Collapse draft" else "Expand draft",
-                                        tint = HorizonFlare,
+                                        tint = palette.accentFlare,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -3234,13 +3725,13 @@ internal fun ChatInputBar(
                             focusedIndicatorColor = Color.Transparent,
                             unfocusedIndicatorColor = Color.Transparent,
                             disabledIndicatorColor = Color.Transparent,
-                            focusedTextColor = PaleSilverIvory,
-                            unfocusedTextColor = PaleSilverIvory,
-                            cursorColor = HorizonFlare
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            cursorColor = palette.accentFlare
                         ),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             textDirection = TextDirection.Content,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                     )
 
@@ -3252,7 +3743,6 @@ internal fun ChatInputBar(
                         // Left: (+) Unified Media & Tools Button (48.dp touch target)
                         IconButton(
                             onClick = onAttachClick,
-                            enabled = !isGenerating,
                             modifier = Modifier.testTag("attach_file_button")
                         ) {
                             Box(
@@ -3262,7 +3752,7 @@ internal fun ChatInputBar(
                                 Icon(
                                     imageVector = Icons.Default.Add,
                                     contentDescription = "Attach Media or Configure Tools",
-                                    tint = if (isGenerating) MutedAsh.copy(alpha = 0.4f) else PaleSilverIvory,
+                                    tint = palette.textPrimary,
                                     modifier = Modifier.size(22.dp)
                                 )
                                 if (enabledToolsCount > 0) {
@@ -3271,14 +3761,14 @@ internal fun ChatInputBar(
                                             .align(Alignment.TopEnd)
                                             .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(RonovaCrimson)
+                                            .background(palette.accent)
                                             .testTag("plus_tools_active_dot")
                                     )
                                 }
                             }
                         }
 
-                        // Compact borderless Tier + Effort Switcher Pill + Vision Eye Toggle (48.dp touch targets)
+                        // Compact non-clipping Tier Icon + Short Effort Selector Pill (48.dp touch target)
                         val tierPillLabel = resolveActiveTierLabel(
                             currentProfile = currentProfile,
                             activeCategory = activeCategory,
@@ -3290,6 +3780,12 @@ internal fun ChatInputBar(
                         } else {
                             selectedReasoningMode.chipLabel
                         }
+                        val (tierIcon, tierIconTint) = when (tierPillLabel.lowercase()) {
+                            "flash" -> Icons.Default.Bolt to GazeGold
+                            "think" -> Icons.Default.Psychology to palette.accentFlare
+                            "astra" -> Icons.Default.AutoAwesome to StatusSuccessEmerald
+                            else -> Icons.Default.Dns to palette.textPrimary
+                        }
                         Row(
                             modifier = Modifier
                                 .weight(1f)
@@ -3297,40 +3793,59 @@ internal fun ChatInputBar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .heightIn(min = 48.dp)
-                                    .clickable(enabled = !isGenerating) {
-                                        onOpenModelPicker()
-                                    }
-                                    .padding(horizontal = 2.dp)
-                                    .testTag("composer_model_switcher_pill"),
+                            BoxWithConstraints(
+                                modifier = Modifier.weight(1f, fill = false),
                                 contentAlignment = Alignment.CenterStart
                             ) {
-                                Row(
+                                val showEffortLabel = maxWidth >= 82.dp
+                                Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(ElevatedCrimsonSlate.copy(alpha = 0.65f))
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .heightIn(min = 48.dp)
+                                        .clickable(enabled = !isGenerating) {
+                                            onOpenModelPicker()
+                                        }
+                                        .semantics(mergeDescendants = true) {
+                                            contentDescription = "$tierPillLabel • $reasoningLevelLabel"
+                                        }
+                                        .padding(horizontal = 2.dp)
+                                        .testTag("composer_model_switcher_pill"),
+                                    contentAlignment = Alignment.CenterStart
                                 ) {
-                                    Text(
-                                        text = "$tierPillLabel • $reasoningLevelLabel",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = PaleSilverIvory.copy(alpha = 0.86f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.KeyboardArrowDown,
-                                        contentDescription = "Tier and effort: $tierPillLabel, $reasoningLevelLabel",
-                                        tint = MutedAsh,
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(palette.surfaceElevated.copy(alpha = 0.72f))
+                                            .padding(
+                                                horizontal = if (showEffortLabel) 9.dp else 8.dp,
+                                                vertical = 6.dp
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = tierIcon,
+                                            contentDescription = null,
+                                            tint = tierIconTint,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        if (showEffortLabel) {
+                                            Text(
+                                                text = reasoningLevelLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = palette.textPrimary.copy(alpha = 0.90f),
+                                                softWrap = false,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = palette.textMuted,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -3342,124 +3857,153 @@ internal fun ChatInputBar(
                                 when {
                                     isTogglingVision -> CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
-                                        color = HorizonFlare,
+                                        color = palette.accentFlare,
                                         strokeWidth = 2.dp
                                     )
                                     !visionStatus.available -> Icon(
                                         imageVector = Icons.Outlined.Visibility,
                                         contentDescription = "Vision (mmproj) not available for this model",
-                                        tint = MutedAsh.copy(alpha = 0.35f),
+                                        tint = palette.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(20.dp)
                                     )
                                     visionStatus.enabled -> Box(
                                         modifier = Modifier
                                             .size(32.dp)
                                             .clip(CircleShape)
-                                            .background(RonovaCrimson.copy(alpha = 0.18f))
-                                            .border(1.dp, RonovaCrimson, CircleShape),
+                                            .background(palette.accent.copy(alpha = 0.18f))
+                                            .border(1.dp, palette.accent, CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Visibility,
                                             contentDescription = "Vision (mmproj) enabled",
-                                            tint = HorizonFlare,
+                                            tint = palette.accentFlare,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
                                     else -> Icon(
                                         imageVector = Icons.Outlined.Visibility,
                                         contentDescription = "Vision (mmproj) disabled",
-                                        tint = MutedAsh,
+                                        tint = palette.textMuted,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
                         }
 
+                        val canSend = inputText.isNotBlank() || attachments.isNotEmpty()
+                        val hideVoiceControlsForQueue = isGenerating && canSend
+
                         // Right: Speech-to-Text Microphone & RoLiVa Live Voice buttons
-                        IconButton(
-                            onClick = onSttMicClick,
-                            enabled = !isGenerating && !isSttTranscribing,
-                            modifier = Modifier.testTag("voice_input_placeholder_button")
-                        ) {
-                            when {
-                                isSttTranscribing -> CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    color = HorizonFlare,
-                                    strokeWidth = 2.dp
-                                )
-                                isSttRecording -> Icon(
-                                    imageVector = Icons.Default.Stop,
-                                    contentDescription = "Stop recording and transcribe",
-                                    tint = HorizonFlare,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                else -> Icon(
-                                    imageVector = Icons.Default.Mic,
-                                    contentDescription = "Dictate message with microphone",
-                                    tint = MutedAsh,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                        if (!hideVoiceControlsForQueue) {
+                            IconButton(
+                                onClick = onSttMicClick,
+                                enabled = !isGenerating && !isSttTranscribing,
+                                modifier = Modifier.testTag("voice_input_placeholder_button")
+                            ) {
+                                when {
+                                    isSttTranscribing -> CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = palette.accentFlare,
+                                        strokeWidth = 2.dp
+                                    )
+                                    isSttRecording -> Icon(
+                                        imageVector = Icons.Default.Stop,
+                                        contentDescription = "Stop recording and transcribe",
+                                        tint = palette.accentFlare,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    else -> Icon(
+                                        imageVector = Icons.Default.Mic,
+                                        contentDescription = "Dictate message with microphone",
+                                        tint = palette.textMuted,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
-                        }
 
-                        IconButton(
-                            onClick = onOpenRoLiVa,
-                            enabled = !isGenerating && !isSttTranscribing,
-                            modifier = Modifier.testTag("roliva_launch_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.GraphicEq,
-                                contentDescription = "Launch RoLiVa Live Voice",
-                                tint = HorizonFlare,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        // Far Right: Crisp Matte/Crimson Send / Stop Button (48.dp touch target)
-                        if (isGenerating) {
-                            FilledIconButton(
-                                onClick = onCancel,
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = ElevatedCrimsonSlate,
-                                    contentColor = HorizonFlare
-                                ),
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .padding(3.dp)
-                                    .border(1.dp, RonovaCrimson, CircleShape)
-                                    .testTag("cancel_generation_button")
+                            IconButton(
+                                onClick = onOpenRoLiVa,
+                                enabled = !isGenerating && !isSttTranscribing,
+                                modifier = Modifier.testTag("roliva_launch_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Stop,
-                                    contentDescription = "Cancel Generation",
+                                    imageVector = Icons.Default.GraphicEq,
+                                    contentDescription = "Launch RoLiVa Live Voice",
+                                    tint = palette.accentFlare,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
+                        }
+
+                        // Far Right: Crisp Matte/Crimson Send / Queue / Stop Button (48.dp touch target)
+                        if (isGenerating) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                if (canSend) {
+                                    FilledIconButton(
+                                        onClick = onSend,
+                                        colors = IconButtonDefaults.filledIconButtonColors(
+                                            containerColor = palette.surfaceElevated,
+                                            contentColor = palette.textPrimary
+                                        ),
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .padding(3.dp)
+                                            .border(1.dp, palette.accent, CircleShape)
+                                            .testTag("queue_prompt_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Add to Queue",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                FilledIconButton(
+                                    onClick = onCancel,
+                                    colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = palette.surfaceElevated,
+                                        contentColor = palette.accentFlare
+                                    ),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .padding(3.dp)
+                                        .border(1.dp, palette.accent, CircleShape)
+                                        .testTag("cancel_generation_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Stop,
+                                        contentDescription = "Cancel Generation",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         } else {
-                            val canSend = inputText.isNotBlank() || attachments.isNotEmpty()
                             FilledIconButton(
                                 onClick = onSend,
                                 enabled = canSend,
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = ElevatedCrimsonSlate,
-                                    disabledContainerColor = ElevatedCrimsonSlate.copy(alpha = 0.65f),
-                                    contentColor = PaleSilverIvory,
-                                    disabledContentColor = MutedAsh
+                                    containerColor = palette.surfaceElevated,
+                                    disabledContainerColor = palette.surfaceElevated.copy(alpha = 0.65f),
+                                    contentColor = palette.textPrimary,
+                                    disabledContentColor = palette.textMuted
                                 ),
                                 modifier = Modifier
                                     .size(48.dp)
                                     .padding(3.dp)
                                     .border(
                                         width = 1.dp,
-                                        color = if (canSend) RonovaCrimson else CrimsonBorderSubtle,
+                                        color = if (canSend) palette.accent else palette.borderSubtle,
                                         shape = CircleShape
                                     )
                                     .testTag("send_message_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Send Message",
+                                    contentDescription = if (isMediaGenerating) "Add to Queue" else "Send Message",
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -3481,6 +4025,7 @@ private fun AttachmentPreviewChip(
     onOpenWithAnotherApp: () -> Unit = {},
     loadImageBytes: (suspend (String) -> ByteArray?)? = null
 ) {
+    val palette = ronovaPalette
     val openKind = remember(attachment.id, attachment.name, attachment.mimeType, attachment.isImage) {
         classifyAttachment(attachment)
     }
@@ -3517,7 +4062,7 @@ private fun AttachmentPreviewChip(
 
         Card(
             shape = RoundedCornerShape(10.dp),
-            colors = CardDefaults.cardColors(containerColor = SubtleTonalFill),
+            colors = CardDefaults.cardColors(containerColor = palette.surfaceElevated.copy(alpha = 0.72f)),
             border = null,
             modifier = chipModifier
         ) {
@@ -3549,7 +4094,7 @@ private fun AttachmentPreviewChip(
                     Icon(
                         imageVector = if (openKind == AttachmentOpenKind.IMAGE) Icons.Default.Image else Icons.Default.Description,
                         contentDescription = null,
-                        tint = HorizonFlare,
+                        tint = palette.accentFlare,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -3558,7 +4103,7 @@ private fun AttachmentPreviewChip(
                     Text(
                         text = attachment.name,
                         style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Content),
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         modifier = Modifier.widthIn(max = 120.dp)
                     )
@@ -3572,7 +4117,7 @@ private fun AttachmentPreviewChip(
                         text = meta,
                         style = MaterialTheme.typography.bodySmall,
                         fontSize = 9.sp,
-                        color = if (!serverRefId.isNullOrBlank()) HorizonFlare else MutedAsh
+                        color = if (!serverRefId.isNullOrBlank()) palette.accentFlare else palette.textMuted
                     )
                 }
 
@@ -3580,7 +4125,7 @@ private fun AttachmentPreviewChip(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Remove attachment",
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -3598,7 +4143,7 @@ private fun AttachmentPreviewChip(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                             contentDescription = null,
-                            tint = HorizonFlare
+                            tint = palette.accentFlare
                         )
                     },
                     onClick = {
@@ -3676,6 +4221,7 @@ internal fun TxtAttachmentViewerDialog(
     attachment: Attachment,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     val context = LocalContext.current
     val contentState = remember(attachment) {
         resolveTxtAttachmentContent(context, attachment)
@@ -3702,7 +4248,7 @@ internal fun TxtAttachmentViewerDialog(
                 containerColor = MaterialTheme.colorScheme.surface
             ),
             border = CardDefaults.outlinedCardBorder().copy(
-                brush = SolidColor(RonovaCrimson.copy(alpha = 0.48f))
+                brush = SolidColor(palette.accent.copy(alpha = 0.48f))
             ),
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
         ) {
@@ -3711,7 +4257,7 @@ internal fun TxtAttachmentViewerDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(SmokedCrimsonSlate)
+                        .background(palette.surfaceCard)
                         .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -3725,13 +4271,13 @@ internal fun TxtAttachmentViewerDialog(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(RonovaCrimson.copy(alpha = 0.18f)),
+                                .background(palette.accent.copy(alpha = 0.18f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Description,
                                 contentDescription = null,
-                                tint = HorizonFlare,
+                                tint = palette.accentFlare,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -3858,7 +4404,7 @@ internal fun TxtAttachmentViewerDialog(
                                 Icon(
                                     imageVector = Icons.Default.ErrorOutline,
                                     contentDescription = null,
-                                    tint = RonovaCrimson,
+                                    tint = palette.accent,
                                     modifier = Modifier.size(36.dp)
                                 )
                                 Text(

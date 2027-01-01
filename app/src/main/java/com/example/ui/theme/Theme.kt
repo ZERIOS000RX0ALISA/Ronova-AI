@@ -2,57 +2,77 @@ package com.example.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val RonovaDarkColorScheme = darkColorScheme(
-    primary = RonovaCrimson,
-    onPrimary = PaleSilverIvory,
-    primaryContainer = RonovaCrimsonMuted,
-    onPrimaryContainer = PaleSilverIvory,
-    secondary = GazeGold,
-    onSecondary = AbyssObsidian,
-    secondaryContainer = ElevatedCrimsonSlate,
-    onSecondaryContainer = GazeGold,
-    tertiary = HorizonFlare,
-    onTertiary = PaleSilverIvory,
-    tertiaryContainer = RonovaCrimsonMuted,
-    onTertiaryContainer = PaleSilverIvory,
-    background = AbyssObsidian,
-    onBackground = PaleSilverIvory,
-    surface = SmokedCrimsonSlate,
-    onSurface = PaleSilverIvory,
-    surfaceVariant = ElevatedCrimsonSlate,
-    onSurfaceVariant = MutedAsh,
-    surfaceContainerLowest = AbyssObsidian,
-    surfaceContainerLow = SmokedCrimsonSlate,
-    surfaceContainer = SmokedCrimsonSlate,
-    surfaceContainerHigh = ElevatedCrimsonSlate,
-    surfaceContainerHighest = ElevatedCrimsonSlate,
-    outline = CrimsonBorderSubtle,
-    outlineVariant = CrimsonBorderSubtle,
-    error = StatusErrorCrimson,
-    onError = PaleSilverIvory,
-    errorContainer = RonovaCrimsonMuted,
-    onErrorContainer = PaleSilverIvory,
-)
+val LocalRonovaPalette = staticCompositionLocalOf { paletteForMode(RonovaThemeMode.CRIMSON) }
 
-private val RonovaLightColorScheme = lightColorScheme(
-    primary = RonovaCrimson,
+val ronovaPalette: RonovaPalette
+    @Composable
+    get() = LocalRonovaPalette.current
+
+private fun buildDarkColorScheme(palette: RonovaPalette): ColorScheme {
+    val onAccent = if (palette.mode == RonovaThemeMode.PURE_MONOCHROME ||
+        palette.mode == RonovaThemeMode.OBSIDIAN_GOLD ||
+        palette.mode == RonovaThemeMode.ARCTIC_FOCUS
+    ) {
+        Color(0xFF0A0A0D)
+    } else {
+        palette.textPrimary
+    }
+    return darkColorScheme(
+        primary = palette.accent,
+        onPrimary = onAccent,
+        primaryContainer = palette.accentMuted,
+        onPrimaryContainer = palette.textPrimary,
+        secondary = GazeGold,
+        onSecondary = palette.background,
+        secondaryContainer = palette.surfaceElevated,
+        onSecondaryContainer = GazeGold,
+        tertiary = palette.accentFlare,
+        onTertiary = onAccent,
+        tertiaryContainer = palette.accentMuted,
+        onTertiaryContainer = palette.textPrimary,
+        background = palette.background,
+        onBackground = palette.textPrimary,
+        surface = palette.surfaceCard,
+        onSurface = palette.textPrimary,
+        surfaceVariant = palette.surfaceElevated,
+        onSurfaceVariant = palette.textMuted,
+        surfaceContainerLowest = palette.background,
+        surfaceContainerLow = palette.surfaceCard,
+        surfaceContainer = palette.surfaceCard,
+        surfaceContainerHigh = palette.surfaceElevated,
+        surfaceContainerHighest = palette.surfaceElevated,
+        outline = palette.borderSubtle,
+        outlineVariant = palette.borderSubtle,
+        error = StatusErrorCrimson,
+        onError = Color.White,
+        errorContainer = RonovaCrimsonMuted,
+        onErrorContainer = palette.textPrimary
+    )
+}
+
+private fun buildLightColorScheme(palette: RonovaPalette): ColorScheme = lightColorScheme(
+    primary = palette.accent,
     onPrimary = LightSurface,
     primaryContainer = LightSurfaceElevated,
-    onPrimaryContainer = RonovaCrimsonMuted,
+    onPrimaryContainer = palette.accentMuted,
     secondary = GazeGold,
     onSecondary = LightOnBackground,
     secondaryContainer = LightSurfaceVariant,
-    onSecondaryContainer = RonovaCrimson,
-    tertiary = HorizonFlare,
+    onSecondaryContainer = palette.accent,
+    tertiary = palette.accentFlare,
     onTertiary = LightSurface,
     background = LightBackground,
     onBackground = LightOnBackground,
@@ -63,15 +83,17 @@ private val RonovaLightColorScheme = lightColorScheme(
     outline = LightOutline,
     outlineVariant = LightOutlineSubtle,
     error = StatusErrorCrimson,
-    onError = LightSurface,
+    onError = LightSurface
 )
 
 @Composable
 fun RonovaTheme(
-    darkTheme: Boolean = true, // Abyss-first dark aesthetic per Ronova design system
+    darkTheme: Boolean = true,
+    themeMode: RonovaThemeMode = RonovaThemeMode.CRIMSON,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) RonovaDarkColorScheme else RonovaLightColorScheme
+    val palette = paletteForMode(themeMode)
+    val colorScheme = if (darkTheme) buildDarkColorScheme(palette) else buildLightColorScheme(palette)
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -92,9 +114,11 @@ fun RonovaTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    CompositionLocalProvider(LocalRonovaPalette provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }

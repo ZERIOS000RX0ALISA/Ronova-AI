@@ -548,6 +548,9 @@ class RoTeViaPhase2BTest {
             composeTestRule.onNodeWithTag("rotevia_toggle_authority").performScrollTo().performClick()
             composeTestRule.waitForIdle()
             assertTrue(shizukuPermRequested)
+            composeTestRule.waitUntil(timeoutMillis = 3000L) {
+                latestSaved?.rotevia?.authorityLayerEnabled == true
+            }
             assertEquals(true, latestSaved?.rotevia?.authorityLayerEnabled)
 
             // Select com.fawazapp.blackhole in App Blacklist dialog and tap Save
@@ -559,6 +562,9 @@ class RoTeViaPhase2BTest {
             // Must retain 1 blocked instead of reverting to 0 blocked
             composeTestRule.onNodeWithText("  App Blacklist (1 blocked)").performScrollTo().assertIsDisplayed()
             composeTestRule.onNodeWithText("Saved to Ronova").assertIsDisplayed()
+            composeTestRule.waitUntil(timeoutMillis = 3000L) {
+                latestSaved?.rotevia?.appBlacklist == setOf("com.fawazapp.blackhole")
+            }
             assertEquals(setOf("com.fawazapp.blackhole"), latestSaved?.rotevia?.appBlacklist)
 
             // Update Agent Timeout (seconds) to 300 and tap Apply
@@ -567,6 +573,9 @@ class RoTeViaPhase2BTest {
             composeTestRule.onNodeWithTag("rotevia_agent_timeout_apply_button").performScrollTo().performClick()
             composeTestRule.waitForIdle()
 
+            composeTestRule.waitUntil(timeoutMillis = 3000L) {
+                latestSaved?.rotevia?.agentTimeoutSecs == 300
+            }
             assertEquals(300, latestSaved?.rotevia?.agentTimeoutSecs)
         } finally {
             server.shutdown()

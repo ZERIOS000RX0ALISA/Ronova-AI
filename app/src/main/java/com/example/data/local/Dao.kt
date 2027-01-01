@@ -94,6 +94,15 @@ interface WorkspaceDao {
     @Query("SELECT * FROM workspaces ORDER BY createdAt ASC")
     fun getAllWorkspaces(): Flow<List<WorkspaceEntity>>
 
+    @Query("SELECT * FROM workspaces WHERE isPrivate = 0 ORDER BY createdAt ASC")
+    fun getPublicWorkspaces(): Flow<List<WorkspaceEntity>>
+
+    @Query("SELECT * FROM workspaces WHERE isPrivate = 1 ORDER BY createdAt ASC")
+    fun getPrivateWorkspaces(): Flow<List<WorkspaceEntity>>
+
+    @Query("SELECT isPrivate FROM workspaces WHERE id = :id LIMIT 1")
+    suspend fun isWorkspacePrivate(id: String): Boolean?
+
     @Query("SELECT * FROM workspaces WHERE id = :id LIMIT 1")
     suspend fun getWorkspaceById(id: String): WorkspaceEntity?
 
@@ -118,6 +127,17 @@ interface ConversationDao {
     @Query("SELECT * FROM conversations ORDER BY updatedAt DESC LIMIT 1")
     suspend fun getLatestConversation(): ConversationEntity?
 
+    @Query(
+        """
+        SELECT c.* FROM conversations c
+        INNER JOIN workspaces w ON w.id = c.workspaceId
+        WHERE w.isPrivate = 0
+        ORDER BY c.updatedAt DESC
+        LIMIT 1
+        """
+    )
+    suspend fun getLatestPublicConversation(): ConversationEntity?
+
     @Upsert
     suspend fun insertConversation(conversation: ConversationEntity)
 
@@ -132,6 +152,9 @@ interface ConversationDao {
 
     @Query("UPDATE conversations SET isThinkingEnabled = :enabled, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateThinkingEnabled(id: String, enabled: Boolean, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE conversations SET workspaceId = :workspaceId, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateWorkspaceId(id: String, workspaceId: String, updatedAt: Long = System.currentTimeMillis())
 
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteConversation(id: String)

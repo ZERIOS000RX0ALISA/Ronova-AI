@@ -72,12 +72,7 @@ import com.example.data.model.AppSettings
 import com.example.domain.ronova.RonovaServerClient
 import com.example.localization.LocalAppStrings
 import com.example.localization.RonovaLocalization
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
-import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.ronovaPalette
 
 @Composable
 fun SettingsDialog(
@@ -88,6 +83,7 @@ fun SettingsDialog(
     onSaveRonovaCredentials: ((String, String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     val strings = LocalAppStrings.current
     var selectedLanguage by remember { mutableStateOf(AppLanguage.fromCode(currentSettings.language)) }
     var thinkingEnabled by remember { mutableStateOf(currentSettings.defaultThinkingEnabled) }
@@ -121,7 +117,7 @@ fun SettingsDialog(
                     .fillMaxWidth()
                     .widthIn(max = 520.dp),
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = SmokedCrimsonSlate),
+                colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
                 Column(
@@ -138,13 +134,13 @@ fun SettingsDialog(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(RonovaCrimson.copy(alpha = 0.14f)),
+                            .background(palette.accent.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Settings,
                             contentDescription = null,
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -153,12 +149,12 @@ fun SettingsDialog(
                             text = "Preferences",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = "Workspace behavior, language & diagnostics",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                 }
@@ -178,7 +174,7 @@ fun SettingsDialog(
                         SectionHeader(
                             icon = Icons.Default.Palette,
                             title = "APPEARANCE",
-                            tint = RonovaCrimson
+                            tint = palette.accent
                         )
                         Row(
                             modifier = Modifier
@@ -191,15 +187,15 @@ fun SettingsDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Ronova Obsidian",
+                                    text = "Ronova Theme",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                                 Text(
-                                    text = "Crimson & obsidian dark theme active",
+                                    text = "Active appearance palette",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             }
                             Row(
@@ -210,13 +206,13 @@ fun SettingsDialog(
                                     modifier = Modifier
                                         .size(12.dp)
                                         .clip(CircleShape)
-                                        .background(AbyssObsidian)
+                                        .background(palette.background)
                                 )
                                 Box(
                                     modifier = Modifier
                                         .size(12.dp)
                                         .clip(CircleShape)
-                                        .background(RonovaCrimson)
+                                        .background(palette.accent)
                                 )
                             }
                         }
@@ -229,12 +225,12 @@ fun SettingsDialog(
                         SectionHeader(
                             icon = Icons.Default.Language,
                             title = strings.languageAndDirection,
-                            tint = RonovaCrimson
+                            tint = palette.accent
                         )
                         Text(
                             text = strings.languageDirectionHelp,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
 
                         AppLanguage.entries.forEach { lang ->
@@ -245,7 +241,7 @@ fun SettingsDialog(
                                     .heightIn(min = 52.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(
-                                        if (isSelected) RonovaCrimson.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f)
+                                        if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f)
                                     )
                                     .clickable { selectedLanguage = lang }
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -258,22 +254,22 @@ fun SettingsDialog(
                                         text = lang.displayName,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = PaleSilverIvory
+                                        color = palette.textPrimary
                                     )
                                     val dirSubtitle = RonovaLocalization.directionSubtitle(lang, strings)
                                     Text(
                                         text = dirSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
                                         fontSize = 11.sp,
-                                        color = MutedAsh
+                                        color = palette.textMuted
                                     )
                                 }
                                 RadioButton(
                                     selected = isSelected,
                                     onClick = { selectedLanguage = lang },
                                     colors = RadioButtonDefaults.colors(
-                                        selectedColor = RonovaCrimson,
-                                        unselectedColor = MutedAsh
+                                        selectedColor = palette.accent,
+                                        unselectedColor = palette.textMuted
                                     )
                                 )
                             }
@@ -287,7 +283,7 @@ fun SettingsDialog(
                         SectionHeader(
                             icon = Icons.Default.Psychology,
                             title = "REASONING",
-                            tint = HorizonFlare
+                            tint = palette.accentFlare
                         )
                         Row(
                             modifier = Modifier
@@ -309,13 +305,13 @@ fun SettingsDialog(
                                     text = "Default Reasoning Mode",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                                 Text(
                                     text = "Enable thinking traces for supporting models",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontSize = 11.sp,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             }
                             Switch(
@@ -323,8 +319,8 @@ fun SettingsDialog(
                                 onCheckedChange = { thinkingEnabled = it },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
-                                    checkedTrackColor = RonovaCrimson,
-                                    uncheckedThumbColor = MutedAsh,
+                                    checkedTrackColor = palette.accent,
+                                    uncheckedThumbColor = palette.textMuted,
                                     uncheckedTrackColor = Color.White.copy(alpha = 0.08f),
                                     uncheckedBorderColor = Color.Transparent
                                 )
@@ -339,12 +335,12 @@ fun SettingsDialog(
                         SectionHeader(
                             icon = Icons.Default.Person,
                             title = "LOCAL IDENTITY (MEMORY PROFILE)",
-                            tint = HorizonFlare
+                            tint = palette.accentFlare
                         )
                         Text(
                             text = "Isolates long-term memory per user on Ronova Server (sent via X-Ronova-User & X-Ronova-Pin).",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                         TextField(
                             value = ronovaUsername,
@@ -358,14 +354,14 @@ fun SettingsDialog(
                                 Icon(
                                     imageVector = Icons.Default.Person,
                                     contentDescription = null,
-                                    tint = MutedAsh
+                                    tint = palette.textMuted
                                 )
                             },
                             supportingText = {
                                 Text(
                                     text = "Letters, numbers, _ and - only",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -376,12 +372,12 @@ fun SettingsDialog(
                                 unfocusedIndicatorColor = Color.Transparent,
                                 disabledIndicatorColor = Color.Transparent,
                                 errorIndicatorColor = Color.Transparent,
-                                focusedLabelColor = HorizonFlare,
-                                unfocusedLabelColor = MutedAsh,
-                                focusedTextColor = PaleSilverIvory,
-                                unfocusedTextColor = PaleSilverIvory,
-                                focusedPlaceholderColor = MutedAsh,
-                                unfocusedPlaceholderColor = MutedAsh
+                                focusedLabelColor = palette.accentFlare,
+                                unfocusedLabelColor = palette.textMuted,
+                                focusedTextColor = palette.textPrimary,
+                                unfocusedTextColor = palette.textPrimary,
+                                focusedPlaceholderColor = palette.textMuted,
+                                unfocusedPlaceholderColor = palette.textMuted
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -399,7 +395,7 @@ fun SettingsDialog(
                                 Icon(
                                     imageVector = Icons.Default.Lock,
                                     contentDescription = null,
-                                    tint = MutedAsh
+                                    tint = palette.textMuted
                                 )
                             },
                             trailingIcon = {
@@ -410,7 +406,7 @@ fun SettingsDialog(
                                     Icon(
                                         imageVector = if (isPinVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                         contentDescription = if (isPinVisible) "Hide PIN" else "Show PIN",
-                                        tint = MutedAsh
+                                        tint = palette.textMuted
                                     )
                                 }
                             },
@@ -422,12 +418,12 @@ fun SettingsDialog(
                                 unfocusedIndicatorColor = Color.Transparent,
                                 disabledIndicatorColor = Color.Transparent,
                                 errorIndicatorColor = Color.Transparent,
-                                focusedLabelColor = HorizonFlare,
-                                unfocusedLabelColor = MutedAsh,
-                                focusedTextColor = PaleSilverIvory,
-                                unfocusedTextColor = PaleSilverIvory,
-                                focusedPlaceholderColor = MutedAsh,
-                                unfocusedPlaceholderColor = MutedAsh
+                                focusedLabelColor = palette.accentFlare,
+                                unfocusedLabelColor = palette.textMuted,
+                                focusedTextColor = palette.textPrimary,
+                                unfocusedTextColor = palette.textPrimary,
+                                focusedPlaceholderColor = palette.textMuted,
+                                unfocusedPlaceholderColor = palette.textMuted
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -442,7 +438,7 @@ fun SettingsDialog(
                         SectionHeader(
                             icon = Icons.Default.BugReport,
                             title = "DIAGNOSTICS / RONOVA LOG",
-                            tint = RonovaCrimson
+                            tint = palette.accent
                         )
                         Row(
                             modifier = Modifier
@@ -461,19 +457,19 @@ fun SettingsDialog(
                                     text = "Ronova Log (Diagnostics)",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = PaleSilverIvory
+                                    color = palette.textPrimary
                                 )
                                 Text(
                                     text = "Inspect local logs, analyze warnings, export TXT",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontSize = 11.sp,
-                                    color = MutedAsh
+                                    color = palette.textMuted
                                 )
                             }
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = "Open Diagnostics",
-                                tint = MutedAsh,
+                                tint = palette.textMuted,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -495,7 +491,7 @@ fun SettingsDialog(
                     ) {
                         Text(
                             text = strings.cancel,
-                            color = MutedAsh,
+                            color = palette.textMuted,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -512,7 +508,7 @@ fun SettingsDialog(
                             onDismiss()
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = RonovaCrimson,
+                            containerColor = palette.accent,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(12.dp),
@@ -538,6 +534,7 @@ private fun SectionHeader(
     title: String,
     tint: Color
 ) {
+    val palette = ronovaPalette
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -553,7 +550,7 @@ private fun SectionHeader(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp,
-            color = MutedAsh
+            color = palette.textMuted
         )
     }
 }

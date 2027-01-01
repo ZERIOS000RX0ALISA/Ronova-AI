@@ -1,12 +1,17 @@
 package com.example.ui.screens.settings
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -39,22 +44,28 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -98,6 +109,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,13 +119,16 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.AppSettings
 import com.example.data.model.ReasoningMode
 import com.example.domain.mozart.MozartEngineStatus
+import com.example.domain.notifications.GenerationCompletionNotifier
 import com.example.domain.overlay.FloatingOverlayMode
 import com.example.domain.overlay.FloatingOverlaySettings
 import com.example.domain.overlay.QuickChatThinkingLevel
 import com.example.domain.ronova.CatalogEntry
 import com.example.domain.ronova.RonovaServerCatalog
+import com.example.domain.ronova.RonovaServerClient
 import com.example.domain.ronova.RonovaServerState
 import com.example.domain.ronova.RonovaUserSelection
+import com.example.domain.ronova.ServerUrlSlot
 import com.example.domain.safety.SafetyMode
 import com.example.domain.uitools.ClientUiToolsConfig
 import com.example.domain.uitools.UiToolComponent
@@ -123,21 +138,17 @@ import com.example.localization.LocalAppStrings
 import com.example.localization.RonovaLocalization
 import com.example.ui.components.RonovaLogDialog
 import com.example.ui.components.RonovaPresetAvatar
+import com.example.ui.components.ServerPasswordDialog
 import com.example.ui.safety.SafetyPinDialog
 import com.example.ui.safety.SafetyPinDialogMode
-import com.example.ui.theme.AbyssObsidian
-import com.example.ui.theme.CrimsonBorderSubtle
-import com.example.ui.theme.ElevatedCrimsonSlate
 import com.example.ui.theme.GazeGold
-import com.example.ui.theme.HorizonFlare
-import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.PaleSilverIvory
-import com.example.ui.theme.RonovaCrimson
 import com.example.ui.theme.RonovaMonospaceStyle
-import com.example.ui.theme.SmokedCrimsonSlate
+import com.example.ui.theme.RonovaThemeMode
 import com.example.ui.theme.StatusErrorCrimson
 import com.example.ui.theme.StatusSuccessEmerald
 import com.example.ui.theme.StatusWarningOrange
+import com.example.ui.theme.paletteForMode
+import com.example.ui.theme.ronovaPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -192,13 +203,49 @@ fun SettingsScreen(
     onSelectQuickChatThinking: (QuickChatThinkingLevel) -> Unit = {},
     clientUiToolsConfig: ClientUiToolsConfig = ClientUiToolsConfig(),
     onToggleUiTool: (UiToolComponent, Boolean) -> Unit = { _, _ -> },
+    onSwitchServerUrl: suspend (url: String, slotHint: ServerUrlSlot?) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onSaveServerPassword: suspend (url: String, password: String) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onClearServerPassword: (url: String) -> Unit = {},
+    onSyncRonovaServer: suspend () -> Result<Unit> = { Result.success(Unit) },
+    activeThemeMode: RonovaThemeMode = RonovaThemeMode.CRIMSON,
+    onSelectThemeMode: (RonovaThemeMode) -> Unit = {},
+    showWelcomeArtwork: Boolean = true,
+    onToggleWelcomeArtwork: (Boolean) -> Unit = {},
+    completionAlertsEnabled: Boolean = true,
+    onToggleCompletionAlerts: (Boolean) -> Unit = {},
+    hasPrivateVaultCredential: Boolean = false,
+    onOpenPrivateVaultSecurity: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
+    val palette = ronovaPalette
     val strings = LocalAppStrings.current
     val coroutineScope = rememberCoroutineScope()
+    var notificationPermissionGranted by remember(context) {
+        mutableStateOf(GenerationCompletionNotifier.hasNotificationPermission(context))
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationPermissionGranted = granted
+    }
+    val toggleCompletionAlertsWithPermission: (Boolean) -> Unit = { enabled ->
+        onToggleCompletionAlerts(enabled)
+        if (enabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !GenerationCompletionNotifier.hasNotificationPermission(context)
+        ) {
+            runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
     var activeDialog by remember { mutableStateOf<SettingsSubDialog?>(null) }
+    var isServerPasswordDialogOpen by remember { mutableStateOf(false) }
+    var isServerSwitchingOrSyncing by remember { mutableStateOf(false) }
+    var serverConnectionFeedback by remember { mutableStateOf<String?>(null) }
     var pendingTargetSafetyMode by remember { mutableStateOf<SafetyMode?>(null) }
     var pendingModeAfterPinSetup by remember { mutableStateOf<SafetyMode?>(null) }
     var isSafetyPinSetDialogOpen by remember { mutableStateOf(false) }
@@ -243,12 +290,12 @@ fun SettingsScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = AbyssObsidian,
+        containerColor = palette.background,
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AbyssObsidian)
+                    .background(palette.background)
                     .statusBarsPadding()
             ) {
                 Row(
@@ -265,7 +312,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = strings.back,
-                            tint = PaleSilverIvory
+                            tint = palette.textPrimary
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -273,12 +320,12 @@ fun SettingsScreen(
                             text = strings.settingsTitle,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = strings.settingsSubtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                 }
@@ -324,20 +371,20 @@ fun SettingsScreen(
                         text = strings.localProfile,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
                         text = serverState.username.ifBlank { "Set Profile" },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
-                        tint = MutedAsh,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -346,7 +393,7 @@ fun SettingsScreen(
 
                 SettingsGroupRow(
                     icon = Icons.Default.DataUsage,
-                    iconTint = HorizonFlare,
+                    iconTint = palette.accentFlare,
                     title = strings.usageAndContext,
                     valueText = usageSummary,
                     testTag = "settings_row_usage_context",
@@ -360,16 +407,61 @@ fun SettingsScreen(
 
                 SettingsGroupRow(
                     icon = Icons.Default.Dns,
-                    iconTint = if (serverState.isConnected) StatusSuccessEmerald else RonovaCrimson,
+                    iconTint = if (serverState.isConnected) StatusSuccessEmerald else palette.accent,
                     title = strings.ronovaServerAndModels,
                     valueText = if (serverState.isConnected) strings.connected else "Setup",
                     testTag = "settings_row_ronova_server",
                     onClick = onOpenRonovaServer
                 )
+
+                GeneralServerQuickSwitchCard(
+                    serverState = serverState,
+                    isSyncing = isServerSwitchingOrSyncing,
+                    feedbackMessage = serverConnectionFeedback,
+                    onSelectUrl = { targetUrl, slotHint ->
+                        serverConnectionFeedback = null
+                        coroutineScope.launch {
+                            isServerSwitchingOrSyncing = true
+                            onSwitchServerUrl(targetUrl, slotHint)
+                                .onSuccess {
+                                    isServerSwitchingOrSyncing = false
+                                    serverConnectionFeedback = "Connected to ${RonovaServerClient.normalizeServerBaseUrl(targetUrl)}"
+                                }
+                                .onFailure { err ->
+                                    isServerSwitchingOrSyncing = false
+                                    serverConnectionFeedback = err.localizedMessage ?: "Unable to connect."
+                                }
+                        }
+                    },
+                    onSyncNow = {
+                        serverConnectionFeedback = null
+                        coroutineScope.launch {
+                            isServerSwitchingOrSyncing = true
+                            onSyncRonovaServer()
+                                .onSuccess {
+                                    isServerSwitchingOrSyncing = false
+                                    serverConnectionFeedback = "Synced with server."
+                                }
+                                .onFailure { err ->
+                                    isServerSwitchingOrSyncing = false
+                                    serverConnectionFeedback = err.localizedMessage ?: "Sync failed."
+                                }
+                        }
+                    },
+                    onOpenPasswordDialog = { isServerPasswordDialogOpen = true },
+                    onClearPassword = {
+                        val activeNorm = RonovaServerClient.normalizeServerBaseUrl(serverState.serverBaseUrl)
+                        if (activeNorm.isNotBlank()) {
+                            onClearServerPassword(activeNorm)
+                            serverConnectionFeedback = "Saved password cleared."
+                        }
+                    },
+                    onOpenConfigure = onOpenRonovaServer
+                )
                 RowDivider()
                 SettingsGroupRow(
                     icon = Icons.Default.Shield,
-                    iconTint = HorizonFlare,
+                    iconTint = palette.accentFlare,
                     title = strings.ronovaAndRoTeVia,
                     valueText = "Brain • Layers • Blacklist",
                     testTag = "settings_row_ronova_rotevia",
@@ -378,7 +470,7 @@ fun SettingsScreen(
                 RowDivider()
                 SettingsGroupRow(
                     icon = Icons.Default.Layers,
-                    iconTint = if (floatingOverlaySettings.overlayEnabled) StatusSuccessEmerald else RonovaCrimson,
+                    iconTint = if (floatingOverlaySettings.overlayEnabled) StatusSuccessEmerald else palette.accent,
                     title = strings.floatingAssistantAndArc,
                     valueText = "${if (floatingOverlaySettings.overlayEnabled) "ON" else "OFF"} • ${floatingOverlaySettings.floatingMode.displayName}",
                     testTag = "settings_row_floating_assistant",
@@ -396,7 +488,7 @@ fun SettingsScreen(
                 RowDivider()
                 SettingsGroupRow(
                     icon = Icons.Default.AutoAwesome,
-                    iconTint = HorizonFlare,
+                    iconTint = palette.accentFlare,
                     title = strings.aiPersona,
                     valueText = "${serverState.personaTraits.size} traits",
                     testTag = "settings_row_ai_persona",
@@ -405,7 +497,7 @@ fun SettingsScreen(
                 RowDivider()
                 SettingsGroupRow(
                     icon = Icons.Default.Psychology,
-                    iconTint = HorizonFlare,
+                    iconTint = palette.accentFlare,
                     title = strings.generationAndReasoning,
                     valueText = "${serverState.defaultReasoningMode.chipLabel} • ${formatContextTurnsLabel(serverState.contextWindowTurns)} • T ${String.format(Locale.US, "%.1f", serverState.generationTemperature)}",
                     testTag = "settings_row_generation_reasoning",
@@ -414,16 +506,208 @@ fun SettingsScreen(
                 RowDivider()
                 SettingsGroupRow(
                     icon = Icons.Default.Language,
-                    iconTint = HorizonFlare,
+                    iconTint = palette.accentFlare,
                     title = strings.appearanceAndLanguage,
-                    valueText = AppLanguage.fromCode(currentSettings.language).displayName,
+                    valueText = "${activeThemeMode.displayName} • ${AppLanguage.fromCode(currentSettings.language).displayName}",
                     testTag = "settings_row_appearance_language",
                     onClick = { activeDialog = SettingsSubDialog.APPEARANCE_LANGUAGE }
                 )
+
+                // Theme Engine 5-Theme Selector Strip
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("settings_theme_selector_section"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ColorLens,
+                            contentDescription = "Theme",
+                            tint = palette.accentFlare,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "App Theme",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = activeThemeMode.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textMuted,
+                            modifier = Modifier.testTag("settings_active_theme_label")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RonovaThemeMode.entries.forEach { mode ->
+                            val previewPalette = paletteForMode(mode)
+                            val isSelected = activeThemeMode == mode
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isSelected) palette.accent.copy(alpha = 0.22f)
+                                        else palette.surfaceCard
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) palette.accent else palette.borderSubtle,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onSelectThemeMode(mode) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("settings_theme_${mode.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(previewPalette.background)
+                                        .border(1.5.dp, previewPalette.accent, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(previewPalette.accent)
+                                    )
+                                }
+                                Text(
+                                    text = mode.displayName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) palette.textPrimary else palette.textMuted,
+                                    maxLines = 1
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = palette.accentFlare,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Welcome Screen Stealth Mode Toggle
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onToggleWelcomeArtwork(!showWelcomeArtwork) }
+                        .padding(horizontal = 6.dp, vertical = 8.dp)
+                        .testTag("settings_show_welcome_artwork_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Visibility,
+                        contentDescription = null,
+                        tint = if (showWelcomeArtwork) palette.accentFlare else palette.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Show Welcome Artwork",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = "Display eye illustration on empty chat screen (turn off for minimal stealth)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted
+                        )
+                    }
+                    Switch(
+                        checked = showWelcomeArtwork,
+                        onCheckedChange = onToggleWelcomeArtwork,
+                        modifier = Modifier.testTag("settings_show_welcome_artwork_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = palette.onAccent,
+                            checkedTrackColor = palette.accent,
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.surfaceElevated
+                        )
+                    )
+                }
+
+                // Completion Alerts (Foreground Haptic & Background Notification for >8s generations)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { toggleCompletionAlertsWithPermission(!completionAlertsEnabled) }
+                        .padding(horizontal = 6.dp, vertical = 8.dp)
+                        .testTag("settings_completion_alerts_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Notifications,
+                        contentDescription = null,
+                        tint = if (completionAlertsEnabled) palette.accentFlare else palette.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Completion Alerts",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary
+                        )
+                        val alertSubtext = if (completionAlertsEnabled &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !notificationPermissionGranted
+                        ) {
+                            "Foreground haptic pulse active (notification permission not granted)"
+                        } else {
+                            "Haptic pulse or background notification when long tasks (>8s) finish"
+                        }
+                        Text(
+                            text = alertSubtext,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted
+                        )
+                    }
+                    Switch(
+                        checked = completionAlertsEnabled,
+                        onCheckedChange = toggleCompletionAlertsWithPermission,
+                        modifier = Modifier.testTag("settings_completion_alerts_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = palette.onAccent,
+                            checkedTrackColor = palette.accent,
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.surfaceElevated
+                        )
+                    )
+                }
+
                 RowDivider()
                 SettingsGroupRow(
                     icon = Icons.Default.Extension,
-                    iconTint = HorizonFlare,
+                    iconTint = palette.accentFlare,
                     title = strings.skillsAndPlugins,
                     valueText = if (serverState.miyoEnabled) "SilverPlace ON • Collam" else "SilverPlace OFF • Collam",
                     testTag = "settings_row_skills_plugins",
@@ -446,7 +730,7 @@ fun SettingsScreen(
                 }
                 SettingsGroupRow(
                     icon = Icons.Default.GraphicEq,
-                    iconTint = HorizonFlare,
+                    iconTint = palette.accentFlare,
                     title = strings.voiceAndAudio,
                     valueText = activeVoiceSummary,
                     testTag = "settings_row_voice_audio",
@@ -497,7 +781,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = rowIcon,
                                 contentDescription = null,
-                                tint = if (isEnabled) HorizonFlare else MutedAsh,
+                                tint = if (isEnabled) palette.accentFlare else palette.textMuted,
                                 modifier = Modifier.size(20.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -505,14 +789,14 @@ fun SettingsScreen(
                                     text = titleText,
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.Medium,
-                                    color = PaleSilverIvory,
+                                    color = palette.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = component.subtitle,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MutedAsh,
+                                    color = palette.textMuted,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -522,10 +806,10 @@ fun SettingsScreen(
                                 onCheckedChange = { checked -> onToggleUiTool(component, checked) },
                                 modifier = Modifier.testTag("ui_tool_toggle_${component.wireName}"),
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = RonovaCrimson,
-                                    uncheckedThumbColor = MutedAsh,
-                                    uncheckedTrackColor = ElevatedCrimsonSlate
+                                    checkedThumbColor = palette.onAccent,
+                                    checkedTrackColor = palette.accent,
+                                    uncheckedThumbColor = palette.textMuted,
+                                    uncheckedTrackColor = palette.surfaceElevated
                                 )
                             )
                         }
@@ -636,7 +920,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Default.Shield,
                             contentDescription = "Safety Mode",
-                            tint = HorizonFlare,
+                            tint = palette.accentFlare,
                             modifier = Modifier.size(20.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -644,12 +928,12 @@ fun SettingsScreen(
                                 text = "Safety Mode",
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                             Text(
                                 text = serverState.safetyMode.description,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                     }
@@ -713,16 +997,16 @@ fun SettingsScreen(
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = RonovaCrimson.copy(alpha = 0.24f),
-                                    selectedLabelColor = PaleSilverIvory,
-                                    containerColor = SmokedCrimsonSlate,
-                                    labelColor = MutedAsh
+                                    selectedContainerColor = palette.accent.copy(alpha = 0.24f),
+                                    selectedLabelColor = palette.textPrimary,
+                                    containerColor = palette.surfaceCard,
+                                    labelColor = palette.textMuted
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
                                     selected = isSelected,
-                                    borderColor = CrimsonBorderSubtle,
-                                    selectedBorderColor = RonovaCrimson
+                                    borderColor = palette.borderSubtle,
+                                    selectedBorderColor = palette.accent
                                 ),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
@@ -770,12 +1054,12 @@ fun SettingsScreen(
                             text = "Self-Safety Protection: Always Active",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = "Mandatory crisis & self-harm safeguard enabled in all modes",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                     Text(
@@ -790,7 +1074,7 @@ fun SettingsScreen(
 
                 SettingsGroupRow(
                     icon = Icons.Default.Lock,
-                    iconTint = if (serverState.hasSafetyPin) StatusSuccessEmerald else HorizonFlare,
+                    iconTint = if (serverState.hasSafetyPin) StatusSuccessEmerald else palette.accentFlare,
                     title = "Set / Change Safety PIN",
                     valueText = if (serverState.hasSafetyPin) "PIN Active" else "Set 4–6 digits",
                     testTag = "settings_row_safety_pin",
@@ -805,6 +1089,18 @@ fun SettingsScreen(
                     }
                 )
 
+                if (onOpenPrivateVaultSecurity != null) {
+                    RowDivider()
+                    SettingsGroupRow(
+                        icon = Icons.Default.Lock,
+                        iconTint = if (hasPrivateVaultCredential) StatusSuccessEmerald else palette.accentFlare,
+                        title = "Private Vault Security",
+                        valueText = if (hasPrivateVaultCredential) "PIN / Biometric" else "Setup Vault",
+                        testTag = "settings_row_private_vault_security",
+                        onClick = onOpenPrivateVaultSecurity
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Section: Diagnostics
@@ -812,7 +1108,7 @@ fun SettingsScreen(
 
                 SettingsGroupRow(
                     icon = Icons.Default.Security,
-                    iconTint = HorizonFlare,
+                    iconTint = palette.accentFlare,
                     title = "Permissions & Diagnostics",
                     valueText = "Mic Meter • App Access",
                     testTag = "settings_row_permissions_diagnostics",
@@ -823,7 +1119,7 @@ fun SettingsScreen(
 
                 SettingsGroupRow(
                     icon = Icons.Default.BugReport,
-                    iconTint = RonovaCrimson,
+                    iconTint = palette.accent,
                     title = "Ronova Log",
                     valueText = "Inspect & Export",
                     testTag = "open_ronova_log_button",
@@ -871,6 +1167,8 @@ fun SettingsScreen(
         SettingsSubDialog.APPEARANCE_LANGUAGE -> {
             AppearanceLanguageDialog(
                 currentSettings = currentSettings,
+                activeThemeMode = activeThemeMode,
+                onSelectThemeMode = onSelectThemeMode,
                 onSave = { updated ->
                     onSaveAppSettings(updated)
                     activeDialog = null
@@ -1016,6 +1314,314 @@ fun SettingsScreen(
             }
         )
     }
+
+    if (isServerPasswordDialogOpen && serverState.serverBaseUrl.isNotBlank()) {
+        val activeUrl = RonovaServerClient.normalizeServerBaseUrl(serverState.serverBaseUrl)
+        ServerPasswordDialog(
+            serverUrl = activeUrl,
+            title = if (serverState.hasSavedPasswordForActiveUrl) "Update Server Password" else "Set Server Password",
+            subtitle = "Saved passwords are encrypted per server URL and attached automatically as Authorization: Bearer.",
+            hasExistingPassword = serverState.hasSavedPasswordForActiveUrl,
+            confirmLabel = "Save & Sync",
+            onSave = { newPassword ->
+                isServerPasswordDialogOpen = false
+                coroutineScope.launch {
+                    isServerSwitchingOrSyncing = true
+                    onSaveServerPassword(activeUrl, newPassword)
+                        .onSuccess {
+                            isServerSwitchingOrSyncing = false
+                            serverConnectionFeedback = "Password updated and server synced."
+                        }
+                        .onFailure { err ->
+                            isServerSwitchingOrSyncing = false
+                            serverConnectionFeedback = err.localizedMessage ?: "Password saved; sync failed."
+                        }
+                }
+            },
+            onClear = {
+                isServerPasswordDialogOpen = false
+                onClearServerPassword(activeUrl)
+                serverConnectionFeedback = "Saved password cleared."
+            },
+            onDismiss = { isServerPasswordDialogOpen = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GeneralServerQuickSwitchCard(
+    serverState: RonovaServerState,
+    isSyncing: Boolean,
+    feedbackMessage: String?,
+    onSelectUrl: (String, ServerUrlSlot?) -> Unit,
+    onSyncNow: () -> Unit,
+    onOpenPasswordDialog: () -> Unit,
+    onClearPassword: () -> Unit,
+    onOpenConfigure: () -> Unit
+) {
+    val palette = ronovaPalette
+    val activeNorm = RonovaServerClient.normalizeServerBaseUrl(serverState.serverBaseUrl)
+    val localNorm = RonovaServerClient.normalizeServerBaseUrl(serverState.localServerUrl)
+    val remoteNorm = RonovaServerClient.normalizeServerBaseUrl(serverState.remoteServerUrl)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .testTag("settings_server_quick_switch_card"),
+        colors = CardDefaults.cardColors(containerColor = palette.surfaceCard),
+        border = BorderStroke(1.dp, palette.borderSubtle),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isSyncing -> palette.accentFlare
+                                serverState.isConnected -> StatusSuccessEmerald
+                                else -> StatusWarningOrange
+                            }
+                        )
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (activeNorm.isNotBlank()) activeNorm else "No active server URL",
+                        style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
+                        color = if (activeNorm.isNotBlank()) palette.textPrimary else palette.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("settings_active_server_url_text")
+                    )
+                    Text(
+                        text = when {
+                            isSyncing -> "Connecting..."
+                            serverState.isConnected -> "Connected • ${serverState.activeServerSlot?.label ?: "Server"}"
+                            activeNorm.isNotBlank() -> "Disconnected"
+                            else -> "Configure Local or Remote URL"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textMuted
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        if (activeNorm.isNotBlank()) onSyncNow() else onOpenConfigure()
+                    },
+                    enabled = !isSyncing,
+                    modifier = Modifier.testTag("settings_sync_server_button")
+                ) {
+                    if (isSyncing) {
+                        CircularProgressIndicator(
+                            color = palette.accentFlare,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Sync Server",
+                            tint = palette.accentFlare,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (localNorm.isNotBlank() || remoteNorm.isNotBlank() || serverState.savedServerPresets.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (localNorm.isNotBlank()) {
+                        val selected = activeNorm.equals(localNorm, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            enabled = !isSyncing,
+                            onClick = { onSelectUrl(localNorm, ServerUrlSlot.LOCAL) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Home,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (serverState.hasPasswordFor(localNorm)) "Local 🔒" else "Local",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = palette.accent.copy(alpha = 0.24f),
+                                selectedLabelColor = palette.textPrimary,
+                                containerColor = palette.surfaceElevated,
+                                labelColor = palette.textMuted
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = palette.borderSubtle,
+                                selectedBorderColor = palette.accent
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_switch_local_button")
+                        )
+                    }
+
+                    if (remoteNorm.isNotBlank()) {
+                        val selected = activeNorm.equals(remoteNorm, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            enabled = !isSyncing,
+                            onClick = { onSelectUrl(remoteNorm, ServerUrlSlot.REMOTE) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Public,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (serverState.hasPasswordFor(remoteNorm)) "Remote 🔒" else "Remote",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = palette.accent.copy(alpha = 0.24f),
+                                selectedLabelColor = palette.textPrimary,
+                                containerColor = palette.surfaceElevated,
+                                labelColor = palette.textMuted
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = palette.borderSubtle,
+                                selectedBorderColor = palette.accent
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_switch_remote_button")
+                        )
+                    }
+
+                    serverState.savedServerPresets.forEach { preset ->
+                        val isSameAsSlot = preset.url.equals(localNorm, ignoreCase = true) ||
+                            preset.url.equals(remoteNorm, ignoreCase = true)
+                        if (!isSameAsSlot) {
+                            val selected = activeNorm.equals(preset.url, ignoreCase = true)
+                            FilterChip(
+                                selected = selected,
+                                enabled = !isSyncing,
+                                onClick = { onSelectUrl(preset.url, preset.slot) },
+                                label = {
+                                    Text(
+                                        text = if (serverState.hasPasswordFor(preset.url)) "${preset.label} 🔒" else preset.label,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = palette.accent.copy(alpha = 0.24f),
+                                    selectedLabelColor = palette.textPrimary,
+                                    containerColor = palette.surfaceElevated,
+                                    labelColor = palette.textMuted
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = palette.borderSubtle,
+                                    selectedBorderColor = palette.accent
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_preset_chip_${preset.id}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (activeNorm.isNotBlank()) {
+                HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = if (serverState.hasSavedPasswordForActiveUrl) StatusSuccessEmerald else palette.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (serverState.hasSavedPasswordForActiveUrl) {
+                            "Password saved"
+                        } else {
+                            "No server password saved"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (serverState.hasSavedPasswordForActiveUrl) palette.textPrimary else palette.textMuted,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onOpenPasswordDialog,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_update_server_password_button")
+                    ) {
+                        Text(
+                            text = if (serverState.hasSavedPasswordForActiveUrl) "Update" else "Set",
+                            color = palette.accentFlare
+                        )
+                    }
+                    if (serverState.hasSavedPasswordForActiveUrl) {
+                        TextButton(
+                            onClick = onClearPassword,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_clear_server_password_button")
+                        ) {
+                            Text("Clear", color = StatusErrorCrimson)
+                        }
+                    }
+                }
+            }
+
+            if (!feedbackMessage.isNullOrBlank()) {
+                Text(
+                    text = feedbackMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (feedbackMessage.contains("Connected", ignoreCase = true) ||
+                        feedbackMessage.contains("Synced", ignoreCase = true) ||
+                        feedbackMessage.contains("updated", ignoreCase = true) ||
+                        feedbackMessage.contains("cleared", ignoreCase = true)
+                    ) {
+                        StatusSuccessEmerald
+                    } else {
+                        StatusErrorCrimson
+                    },
+                    modifier = Modifier.testTag("settings_server_feedback_text")
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1029,6 +1635,7 @@ private fun SilverPlaceEnginesSection(
     onUpdateEnginePaths: (engineId: String, paths: List<String>) -> Unit,
     onTriggerGlobalQueue: () -> Unit
 ) {
+    val palette = ronovaPalette
     val isQueueActive = isTriggering || indexingStatus.isIndexing
     val queuedCount = indexingStatus.queuedCount
     var expandedEngineIds by remember { mutableStateOf(emptySet<String>()) }
@@ -1074,10 +1681,10 @@ private fun SilverPlaceEnginesSection(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (isQueueActive) SmokedCrimsonSlate else ElevatedCrimsonSlate)
+                .background(if (isQueueActive) palette.surfaceCard else palette.surfaceElevated)
                 .border(
                     width = 1.dp,
-                    color = if (!isQueueActive && isPressed) RonovaCrimson else CrimsonBorderSubtle,
+                    color = if (!isQueueActive && isPressed) palette.accent else palette.borderSubtle,
                     shape = RoundedCornerShape(12.dp)
                 )
                 .clickable(
@@ -1093,7 +1700,7 @@ private fun SilverPlaceEnginesSection(
         ) {
             if (isQueueActive) {
                 CircularProgressIndicator(
-                    color = MutedAsh,
+                    color = palette.textMuted,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(16.dp)
                 )
@@ -1102,13 +1709,13 @@ private fun SilverPlaceEnginesSection(
                     text = if (queuedCount > 0) "Indexing ($queuedCount waiting)..." else "Indexing...",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Medium,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
             } else {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
                     contentDescription = null,
-                    tint = PaleSilverIvory,
+                    tint = palette.textPrimary,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -1119,13 +1726,13 @@ private fun SilverPlaceEnginesSection(
                         text = "Start SilverPlace Queue Now",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     if (queuedCount > 0) {
                         Text(
                             text = "$queuedCount ${if (queuedCount == 1) "file" else "files"} waiting across workspaces",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                 }
@@ -1147,9 +1754,9 @@ private fun SilverPlaceEnginesSection(
     addPathTargetEngine?.let { target ->
         AlertDialog(
             onDismissRequest = { addPathTargetEngine = null },
-            containerColor = SmokedCrimsonSlate,
-            titleContentColor = PaleSilverIvory,
-            textContentColor = PaleSilverIvory,
+            containerColor = palette.surfaceCard,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textPrimary,
             modifier = Modifier.testTag("indexing_add_path_dialog"),
             title = {
                 Text(
@@ -1163,7 +1770,7 @@ private fun SilverPlaceEnginesSection(
                     Text(
                         text = "Add a model file or folder path for ${target.displayLabel}.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     OutlinedTextField(
                         value = draftPathInput,
@@ -1172,15 +1779,15 @@ private fun SilverPlaceEnginesSection(
                         placeholder = { Text("/opt/models/${target.modelName}") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = RonovaCrimson,
-                            unfocusedBorderColor = CrimsonBorderSubtle,
-                            focusedLabelColor = RonovaCrimson,
-                            unfocusedLabelColor = MutedAsh,
-                            focusedTextColor = PaleSilverIvory,
-                            unfocusedTextColor = PaleSilverIvory,
-                            focusedContainerColor = ElevatedCrimsonSlate,
-                            unfocusedContainerColor = ElevatedCrimsonSlate,
-                            cursorColor = RonovaCrimson
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.borderSubtle,
+                            focusedLabelColor = palette.accent,
+                            unfocusedLabelColor = palette.textMuted,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedContainerColor = palette.surfaceElevated,
+                            unfocusedContainerColor = palette.surfaceElevated,
+                            cursorColor = palette.accent
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -1203,10 +1810,10 @@ private fun SilverPlaceEnginesSection(
                     },
                     enabled = cleanDraft.isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ElevatedCrimsonSlate,
-                        contentColor = PaleSilverIvory
+                        containerColor = palette.surfaceElevated,
+                        contentColor = palette.textPrimary
                     ),
-                    border = BorderStroke(1.dp, RonovaCrimson),
+                    border = BorderStroke(1.dp, palette.accent),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -1220,7 +1827,7 @@ private fun SilverPlaceEnginesSection(
                     onClick = { addPathTargetEngine = null },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Cancel", color = MutedAsh)
+                    Text("Cancel", color = palette.textMuted)
                 }
             }
         )
@@ -1238,6 +1845,7 @@ private fun IndexingEngineCard(
     onOpenAddPath: () -> Unit,
     onRemovePath: (String) -> Unit
 ) {
+    val palette = ronovaPalette
     val statusColor = if (engine.isReady) StatusSuccessEmerald else StatusWarningOrange
     val statusLabel = if (engine.isReady) "Ready" else "Not Found"
     val resolvedPaths = engine.resolvedPaths
@@ -1258,10 +1866,10 @@ private fun IndexingEngineCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (isExpanded) ElevatedCrimsonSlate else SmokedCrimsonSlate)
+            .background(if (isExpanded) palette.surfaceElevated else palette.surfaceCard)
             .border(
                 width = 1.dp,
-                color = if (isExpanded || isHeaderPressed) RonovaCrimson else CrimsonBorderSubtle,
+                color = if (isExpanded || isHeaderPressed) palette.accent else palette.borderSubtle,
                 shape = RoundedCornerShape(12.dp)
             )
     ) {
@@ -1291,14 +1899,14 @@ private fun IndexingEngineCard(
                         text = engine.displayLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = engine.modelName,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedAsh,
+                        color = palette.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1306,7 +1914,7 @@ private fun IndexingEngineCard(
                 Text(
                     text = summaryPath,
                     style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                    color = MutedAsh,
+                    color = palette.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1331,7 +1939,7 @@ private fun IndexingEngineCard(
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription = if (isExpanded) "Collapse ${engine.displayLabel}" else "Expand ${engine.displayLabel}",
-                    tint = MutedAsh,
+                    tint = palette.textMuted,
                     modifier = Modifier
                         .size(18.dp)
                         .rotate(chevronRotation)
@@ -1346,12 +1954,12 @@ private fun IndexingEngineCard(
                     .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                HorizontalDivider(thickness = 0.5.dp, color = CrimsonBorderSubtle)
+                HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
 
                 if (isSaving) {
                     LinearProgressIndicator(
-                        color = RonovaCrimson,
-                        trackColor = SmokedCrimsonSlate,
+                        color = palette.accent,
+                        trackColor = palette.surfaceCard,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1361,7 +1969,7 @@ private fun IndexingEngineCard(
                     Text(
                         text = "Active Model",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                     var modelMenuExpanded by remember { mutableStateOf(false) }
                     val selectorInteraction = remember { MutableInteractionSource() }
@@ -1373,10 +1981,10 @@ private fun IndexingEngineCard(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(SmokedCrimsonSlate)
+                                .background(palette.surfaceCard)
                                 .border(
                                     width = 1.dp,
-                                    color = if (modelMenuExpanded || isSelectorPressed) RonovaCrimson else CrimsonBorderSubtle,
+                                    color = if (modelMenuExpanded || isSelectorPressed) palette.accent else palette.borderSubtle,
                                     shape = RoundedCornerShape(10.dp)
                                 )
                                 .clickable(
@@ -1394,7 +2002,7 @@ private fun IndexingEngineCard(
                             Text(
                                 text = engine.modelName,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = PaleSilverIvory,
+                                color = palette.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -1402,7 +2010,7 @@ private fun IndexingEngineCard(
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = "Select active model",
-                                tint = MutedAsh,
+                                tint = palette.textMuted,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1410,11 +2018,11 @@ private fun IndexingEngineCard(
                         DropdownMenu(
                             expanded = modelMenuExpanded,
                             onDismissRequest = { modelMenuExpanded = false },
-                            containerColor = SmokedCrimsonSlate
+                            containerColor = palette.surfaceCard
                         ) {
                             if (availableModels.isEmpty()) {
                                 DropdownMenuItem(
-                                    text = { Text("No models discovered", color = MutedAsh) },
+                                    text = { Text("No models discovered", color = palette.textMuted) },
                                     onClick = { modelMenuExpanded = false },
                                     enabled = false
                                 )
@@ -1425,7 +2033,7 @@ private fun IndexingEngineCard(
                                         text = {
                                             Text(
                                                 text = candidate,
-                                                color = if (isCurrent) PaleSilverIvory else MutedAsh,
+                                                color = if (isCurrent) palette.textPrimary else palette.textMuted,
                                                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
                                             )
                                         },
@@ -1465,7 +2073,7 @@ private fun IndexingEngineCard(
                         Text(
                             text = "Configured Paths",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                         val addPathInteraction = remember { MutableInteractionSource() }
                         val isAddPathPressed by addPathInteraction.collectIsPressedAsState()
@@ -1473,10 +2081,10 @@ private fun IndexingEngineCard(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(SmokedCrimsonSlate)
+                                .background(palette.surfaceCard)
                                 .border(
                                     width = 1.dp,
-                                    color = if (isAddPathPressed) RonovaCrimson else CrimsonBorderSubtle,
+                                    color = if (isAddPathPressed) palette.accent else palette.borderSubtle,
                                     shape = RoundedCornerShape(10.dp)
                                 )
                                 .clickable(
@@ -1493,14 +2101,14 @@ private fun IndexingEngineCard(
                             Icon(
                                 imageVector = Icons.Default.Add,
                                 contentDescription = null,
-                                tint = PaleSilverIvory,
+                                tint = palette.textPrimary,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "Add Path / Folder",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                         }
                     }
@@ -1509,7 +2117,7 @@ private fun IndexingEngineCard(
                         Text(
                             text = "No folders configured yet. Tap + Add Path / Folder to discover models.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     } else {
                         resolvedPaths.forEachIndexed { index, pathValue ->
@@ -1517,15 +2125,15 @@ private fun IndexingEngineCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(SmokedCrimsonSlate)
-                                    .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(8.dp))
+                                    .background(palette.surfaceCard)
+                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(8.dp))
                                     .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = pathValue,
                                     style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                                    color = PaleSilverIvory,
+                                    color = palette.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -1538,7 +2146,7 @@ private fun IndexingEngineCard(
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "Remove path $pathValue",
-                                        tint = MutedAsh,
+                                        tint = palette.textMuted,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -1559,6 +2167,7 @@ private fun MozartEngineStatusCard(
     catalogMusicModels: List<CatalogEntry>,
     catalogMusicEngines: List<CatalogEntry>
 ) {
+    val palette = ronovaPalette
     val resolvedModelsDir = engineStatus?.modelsDir?.takeIf { it.isNotBlank() }
         ?: catalogMusicModels.firstOrNull()?.path?.takeIf { it.isNotBlank() }
         ?: catalogMusicEngines.firstOrNull()?.path?.takeIf { it.isNotBlank() }
@@ -1578,7 +2187,7 @@ private fun MozartEngineStatusCard(
     val statusColor = when {
         resolvedReady -> StatusSuccessEmerald
         isConnected -> StatusWarningOrange
-        else -> MutedAsh
+        else -> palette.textMuted
     }
     val statusLabel = when {
         resolvedReady -> "Ready"
@@ -1591,8 +2200,8 @@ private fun MozartEngineStatusCard(
             .fillMaxWidth()
             .padding(horizontal = 4.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(SmokedCrimsonSlate)
-            .border(1.dp, CrimsonBorderSubtle, RoundedCornerShape(12.dp))
+            .background(palette.surfaceCard)
+            .border(1.dp, palette.borderSubtle, RoundedCornerShape(12.dp))
             .padding(12.dp)
             .testTag("settings_mozart_engine_card"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1605,7 +2214,7 @@ private fun MozartEngineStatusCard(
             Icon(
                 imageVector = Icons.Default.MusicNote,
                 contentDescription = "Mozart Music Engine",
-                tint = HorizonFlare,
+                tint = palette.accentFlare,
                 modifier = Modifier.size(18.dp)
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -1613,14 +2222,14 @@ private fun MozartEngineStatusCard(
                     text = engineStatus?.engineName?.ifBlank { "Mozart" } ?: "Mozart",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = PaleSilverIvory,
+                    color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = resolvedActiveModel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MutedAsh,
+                    color = palette.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1645,7 +2254,7 @@ private fun MozartEngineStatusCard(
             }
         }
 
-        HorizontalDivider(thickness = 0.5.dp, color = CrimsonBorderSubtle)
+        HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1655,12 +2264,12 @@ private fun MozartEngineStatusCard(
             Text(
                 text = "Device",
                 style = MaterialTheme.typography.labelSmall,
-                color = MutedAsh
+                color = palette.textMuted
             )
             Text(
                 text = resolvedDevice,
                 style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                color = PaleSilverIvory,
+                color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("settings_mozart_device_text")
@@ -1675,13 +2284,13 @@ private fun MozartEngineStatusCard(
             Text(
                 text = "Models Dir",
                 style = MaterialTheme.typography.labelSmall,
-                color = MutedAsh,
+                color = palette.textMuted,
                 modifier = Modifier.padding(end = 12.dp)
             )
             Text(
                 text = resolvedModelsDir,
                 style = RonovaMonospaceStyle.copy(fontSize = 11.sp),
-                color = PaleSilverIvory,
+                color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -1694,12 +2303,13 @@ private fun MozartEngineStatusCard(
 
 @Composable
 private fun SettingsSectionHeader(title: String) {
+    val palette = ronovaPalette
     Text(
         text = title,
         style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.sp,
-        color = MutedAsh,
+        color = palette.textMuted,
         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
     )
 }
@@ -1722,6 +2332,7 @@ private fun SettingsGroupRow(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val palette = ronovaPalette
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1744,7 +2355,7 @@ private fun SettingsGroupRow(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = PaleSilverIvory,
+                color = palette.textPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1753,7 +2364,7 @@ private fun SettingsGroupRow(
             Text(
                 text = valueText,
                 style = MaterialTheme.typography.bodySmall,
-                color = MutedAsh,
+                color = palette.textMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 128.dp)
@@ -1762,7 +2373,7 @@ private fun SettingsGroupRow(
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
-            tint = MutedAsh,
+            tint = palette.textMuted,
             modifier = Modifier.size(18.dp)
         )
     }
@@ -1775,6 +2386,7 @@ private fun AiPersonaEditDialog(
     onSave: (Set<String>) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     val presetTraits = remember {
         listOf("Technical", "Concise", "Creative", "Formal", "Analytical", "Direct", "Sovereign")
     }
@@ -1786,9 +2398,9 @@ private fun AiPersonaEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = { Text("AI Persona") },
         text = {
             Column(
@@ -1798,7 +2410,7 @@ private fun AiPersonaEditDialog(
                 Text(
                     text = "Select style traits or add a custom persona directive.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1818,10 +2430,10 @@ private fun AiPersonaEditDialog(
                             label = { Text(trait) },
                             modifier = Modifier.heightIn(min = 48.dp),
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = RonovaCrimson.copy(alpha = 0.22f),
-                                selectedLabelColor = PaleSilverIvory,
+                                selectedContainerColor = palette.accent.copy(alpha = 0.22f),
+                                selectedLabelColor = palette.textPrimary,
                                 containerColor = Color.White.copy(alpha = 0.05f),
-                                labelColor = MutedAsh
+                                labelColor = palette.textMuted
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
@@ -1848,11 +2460,11 @@ private fun AiPersonaEditDialog(
                             unfocusedIndicatorColor = Color.Transparent,
                             focusedContainerColor = Color.White.copy(alpha = 0.05f),
                             unfocusedContainerColor = Color.White.copy(alpha = 0.05f),
-                            focusedTextColor = PaleSilverIvory,
-                            unfocusedTextColor = PaleSilverIvory,
-                            focusedLabelColor = HorizonFlare,
-                            unfocusedLabelColor = MutedAsh,
-                            cursorColor = HorizonFlare
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedLabelColor = palette.accentFlare,
+                            unfocusedLabelColor = palette.textMuted,
+                            cursorColor = palette.accentFlare
                         ),
                         modifier = Modifier.weight(1f)
                     )
@@ -1868,7 +2480,7 @@ private fun AiPersonaEditDialog(
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "Add Trait",
-                            tint = HorizonFlare
+                            tint = palette.accentFlare
                         )
                     }
                 }
@@ -1877,7 +2489,7 @@ private fun AiPersonaEditDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(selectedTraits) },
-                colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text("Save")
@@ -1888,7 +2500,7 @@ private fun AiPersonaEditDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel", color = MutedAsh)
+                Text("Cancel", color = palette.textMuted)
             }
         }
     )
@@ -1907,15 +2519,16 @@ private fun GenerationReasoningDialog(
     onSave: (temperature: Float, defaultReasoningMode: ReasoningMode, contextWindowTurns: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     var temperature by remember { mutableFloatStateOf(initialTemperature) }
     var selectedMode by remember { mutableStateOf(initialDefaultMode) }
     var selectedContextTurns by remember { mutableIntStateOf(initialContextWindowTurns) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = { Text("Generation & Reasoning") },
         text = {
             Column(
@@ -1943,12 +2556,12 @@ private fun GenerationReasoningDialog(
                             text = "Auto Tier Reasoning Defaults",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = "Flash: Off • Think: Med • Astra: High",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                     Switch(
@@ -1957,8 +2570,8 @@ private fun GenerationReasoningDialog(
                             selectedMode = if (checked) ReasoningMode.AUTO else ReasoningMode.MEDIUM
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = RonovaCrimson
+                            checkedThumbColor = palette.onAccent,
+                            checkedTrackColor = palette.accent
                         )
                     )
                 }
@@ -1970,7 +2583,7 @@ private fun GenerationReasoningDialog(
                         text = "Default Reasoning Level",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1986,10 +2599,10 @@ private fun GenerationReasoningDialog(
                                     .heightIn(min = 48.dp)
                                     .testTag("generation_reasoning_mode_${mode.name}"),
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = RonovaCrimson.copy(alpha = 0.22f),
-                                    selectedLabelColor = PaleSilverIvory,
+                                    selectedContainerColor = palette.accent.copy(alpha = 0.22f),
+                                    selectedLabelColor = palette.textPrimary,
                                     containerColor = Color.White.copy(alpha = 0.05f),
-                                    labelColor = MutedAsh
+                                    labelColor = palette.textMuted
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
@@ -2003,7 +2616,7 @@ private fun GenerationReasoningDialog(
                     Text(
                         text = selectedMode.subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 }
 
@@ -2014,7 +2627,7 @@ private fun GenerationReasoningDialog(
                         text = "Context Window Turns",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2031,10 +2644,10 @@ private fun GenerationReasoningDialog(
                                     .heightIn(min = 48.dp)
                                     .testTag("generation_context_turns_$turnsOption"),
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = RonovaCrimson.copy(alpha = 0.22f),
-                                    selectedLabelColor = PaleSilverIvory,
+                                    selectedContainerColor = palette.accent.copy(alpha = 0.22f),
+                                    selectedLabelColor = palette.textPrimary,
                                     containerColor = Color.White.copy(alpha = 0.05f),
-                                    labelColor = MutedAsh
+                                    labelColor = palette.textMuted
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
@@ -2052,7 +2665,7 @@ private fun GenerationReasoningDialog(
                             "Sends last $selectedContextTurns complete turns (${selectedContextTurns * 2} history messages) plus system prompt."
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 }
 
@@ -2067,12 +2680,12 @@ private fun GenerationReasoningDialog(
                             text = "Temperature",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = String.format(Locale.US, "%.2f", temperature),
                             style = RonovaMonospaceStyle.copy(fontWeight = FontWeight.Bold),
-                            color = HorizonFlare
+                            color = palette.accentFlare
                         )
                     }
                     Slider(
@@ -2081,8 +2694,8 @@ private fun GenerationReasoningDialog(
                         valueRange = 0.0f..2.0f,
                         steps = 19,
                         colors = SliderDefaults.colors(
-                            thumbColor = RonovaCrimson,
-                            activeTrackColor = RonovaCrimson,
+                            thumbColor = palette.accent,
+                            activeTrackColor = palette.accent,
                             inactiveTrackColor = Color.White.copy(alpha = 0.12f)
                         )
                     )
@@ -2105,7 +2718,7 @@ private fun GenerationReasoningDialog(
                     Text(
                         text = "Streaming requests never time out on long reasoning or large prompts (connect 15s, read ∞, call ∞). Tap Stop at any time to abort.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh
+                        color = palette.textMuted
                     )
                 }
             }
@@ -2113,7 +2726,7 @@ private fun GenerationReasoningDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(temperature, selectedMode, selectedContextTurns) },
-                colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text("Save")
@@ -2124,67 +2737,91 @@ private fun GenerationReasoningDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel", color = MutedAsh)
+                Text("Cancel", color = palette.textMuted)
             }
         }
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppearanceLanguageDialog(
     currentSettings: AppSettings,
+    activeThemeMode: RonovaThemeMode = RonovaThemeMode.CRIMSON,
+    onSelectThemeMode: (RonovaThemeMode) -> Unit = {},
     onSave: (AppSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     val strings = LocalAppStrings.current
     var selectedLanguage by remember { mutableStateOf(AppLanguage.fromCode(currentSettings.language)) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = { Text(strings.appearanceAndLanguage) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color.White.copy(alpha = 0.05f))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.obsidianThemeTitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
-                        )
-                        Text(
-                            text = strings.obsidianThemeSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(AbyssObsidian)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(RonovaCrimson)
-                        )
+                    Text(
+                        text = "Theme Palette",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RonovaThemeMode.entries.forEach { mode ->
+                            val previewPalette = paletteForMode(mode)
+                            val isSelected = activeThemeMode == mode
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isSelected) palette.accent.copy(alpha = 0.22f)
+                                        else palette.surfaceElevated
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) palette.accent else palette.borderSubtle,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { onSelectThemeMode(mode) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("dialog_theme_${mode.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(previewPalette.background)
+                                        .border(1.5.dp, previewPalette.accent, CircleShape)
+                                )
+                                Text(
+                                    text = mode.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) palette.textPrimary else palette.textMuted
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -2198,7 +2835,7 @@ private fun AppearanceLanguageDialog(
                             .heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (isSelected) RonovaCrimson.copy(alpha = 0.14f) else Color.Transparent
+                                if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.Transparent
                             )
                             .clickable { selectedLanguage = lang }
                             .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -2211,22 +2848,22 @@ private fun AppearanceLanguageDialog(
                                 text = lang.displayName,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = PaleSilverIvory
+                                color = palette.textPrimary
                             )
                             val dirSubtitle = RonovaLocalization.directionSubtitle(lang, strings)
                             Text(
                                 text = dirSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontSize = 11.sp,
-                                color = MutedAsh
+                                color = palette.textMuted
                             )
                         }
                         RadioButton(
                             selected = isSelected,
                             onClick = { selectedLanguage = lang },
                             colors = RadioButtonDefaults.colors(
-                                selectedColor = RonovaCrimson,
-                                unselectedColor = MutedAsh
+                                selectedColor = palette.accent,
+                                unselectedColor = palette.textMuted
                             )
                         )
                     }
@@ -2236,7 +2873,7 @@ private fun AppearanceLanguageDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(currentSettings.copy(language = selectedLanguage.code)) },
-                colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("save_language_dialog_button")
@@ -2249,7 +2886,7 @@ private fun AppearanceLanguageDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(strings.cancel, color = MutedAsh)
+                Text(strings.cancel, color = palette.textMuted)
             }
         }
     )
@@ -2261,11 +2898,12 @@ private fun SkillsPluginsDialog(
     onToggleMiyoEnabled: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = { Text("Skills & Plugins") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2282,7 +2920,7 @@ private fun SkillsPluginsDialog(
                     Icon(
                         imageVector = Icons.Default.Extension,
                         contentDescription = null,
-                        tint = if (miyoEnabled) HorizonFlare else MutedAsh,
+                        tint = if (miyoEnabled) palette.accentFlare else palette.textMuted,
                         modifier = Modifier.size(20.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
@@ -2290,12 +2928,12 @@ private fun SkillsPluginsDialog(
                             text = "SilverPlace",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = "SilverPlace search, retrieval & archive mapping engine",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                     Switch(
@@ -2303,10 +2941,10 @@ private fun SkillsPluginsDialog(
                         onCheckedChange = onToggleMiyoEnabled,
                         modifier = Modifier.testTag("skills_silverplace_toggle"),
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = RonovaCrimson,
-                            uncheckedThumbColor = MutedAsh,
-                            uncheckedTrackColor = ElevatedCrimsonSlate
+                            checkedThumbColor = palette.onAccent,
+                            checkedTrackColor = palette.accent,
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.surfaceElevated
                         )
                     )
                 }
@@ -2322,7 +2960,7 @@ private fun SkillsPluginsDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text("Close")
@@ -2338,6 +2976,7 @@ private fun SkillInfoCard(
     description: String,
     badge: String
 ) {
+    val palette = ronovaPalette
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2346,15 +2985,15 @@ private fun SkillInfoCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = HorizonFlare, modifier = Modifier.size(20.dp))
+        Icon(imageVector = icon, contentDescription = null, tint = palette.accentFlare, modifier = Modifier.size(20.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = PaleSilverIvory)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MutedAsh)
+            Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
         }
         Text(
             text = badge,
             style = MaterialTheme.typography.labelSmall,
-            color = HorizonFlare
+            color = palette.accentFlare
         )
     }
 }
@@ -2364,20 +3003,21 @@ private fun VoiceAudioDialog(
     serverState: RonovaServerState,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     val ttsModels = serverState.catalog?.ttsModels?.size ?: 0
     val sttModels = serverState.catalog?.sttModels?.size ?: 0
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = { Text("Voice & Audio") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Voice pipeline integration with Ronova Server TTS & STT models is scheduled for the next update.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh
+                    color = palette.textMuted
                 )
                 Column(
                     modifier = Modifier
@@ -2390,12 +3030,12 @@ private fun VoiceAudioDialog(
                     Text(
                         text = "TTS Selection: ${serverState.selection.tts} ($ttsModels cataloged)",
                         style = RonovaMonospaceStyle.copy(fontSize = 12.sp),
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                     Text(
                         text = "STT Selection: ${serverState.selection.stt} ($sttModels cataloged)",
                         style = RonovaMonospaceStyle.copy(fontSize = 12.sp),
-                        color = PaleSilverIvory
+                        color = palette.textPrimary
                     )
                 }
             }
@@ -2403,7 +3043,7 @@ private fun VoiceAudioDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text("Close")
@@ -2424,6 +3064,7 @@ private fun FloatingAssistantSettingsDialog(
     onOpenPermissions: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = ronovaPalette
     var modelMenuExpanded by remember { mutableStateOf(false) }
     val modelOptions = remember(catalogModels) {
         (listOf(RonovaUserSelection.AUTO) + catalogModels.map { it.name }.filter { it.isNotBlank() }).distinct()
@@ -2431,9 +3072,9 @@ private fun FloatingAssistantSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SmokedCrimsonSlate,
-        titleContentColor = PaleSilverIvory,
-        textContentColor = PaleSilverIvory,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = { Text("Floating Assistant & Arc") },
         text = {
             Column(
@@ -2456,12 +3097,12 @@ private fun FloatingAssistantSettingsDialog(
                             text = "Enable Floating Orb",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaleSilverIvory
+                            color = palette.textPrimary
                         )
                         Text(
                             text = "Dynamic Radial Arc over apps, Quick Chat, Translate & Kill Switch",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedAsh
+                            color = palette.textMuted
                         )
                     }
                     Switch(
@@ -2469,10 +3110,10 @@ private fun FloatingAssistantSettingsDialog(
                         onCheckedChange = onToggleOverlay,
                         modifier = Modifier.testTag("floating_overlay_enabled_switch"),
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = RonovaCrimson,
-                            uncheckedThumbColor = MutedAsh,
-                            uncheckedTrackColor = ElevatedCrimsonSlate
+                            checkedThumbColor = palette.onAccent,
+                            checkedTrackColor = palette.accent,
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.surfaceElevated
                         )
                     )
                 }
@@ -2483,7 +3124,7 @@ private fun FloatingAssistantSettingsDialog(
                 Text(
                     text = "Floating Mode",
                     style = MaterialTheme.typography.labelLarge,
-                    color = HorizonFlare
+                    color = palette.accentFlare
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2496,16 +3137,16 @@ private fun FloatingAssistantSettingsDialog(
                             onClick = { onSelectMode(mode) },
                             label = { Text(mode.displayName) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = RonovaCrimson.copy(alpha = 0.28f),
-                                selectedLabelColor = PaleSilverIvory,
-                                containerColor = ElevatedCrimsonSlate,
-                                labelColor = MutedAsh
+                                selectedContainerColor = palette.accent.copy(alpha = 0.28f),
+                                selectedLabelColor = palette.textPrimary,
+                                containerColor = palette.surfaceElevated,
+                                labelColor = palette.textMuted
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = selected,
-                                borderColor = CrimsonBorderSubtle,
-                                selectedBorderColor = RonovaCrimson
+                                borderColor = palette.borderSubtle,
+                                selectedBorderColor = palette.accent
                             ),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
@@ -2518,13 +3159,13 @@ private fun FloatingAssistantSettingsDialog(
                 Text(
                     text = "Quick Chat Default Model",
                     style = MaterialTheme.typography.labelLarge,
-                    color = HorizonFlare
+                    color = palette.accentFlare
                 )
                 Box {
                     androidx.compose.material3.OutlinedButton(
                         onClick = { modelMenuExpanded = true },
-                        border = BorderStroke(1.dp, CrimsonBorderSubtle),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PaleSilverIvory),
+                        border = BorderStroke(1.dp, palette.borderSubtle),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2546,11 +3187,11 @@ private fun FloatingAssistantSettingsDialog(
                     DropdownMenu(
                         expanded = modelMenuExpanded,
                         onDismissRequest = { modelMenuExpanded = false },
-                        containerColor = SmokedCrimsonSlate
+                        containerColor = palette.surfaceCard
                     ) {
                         modelOptions.forEach { modelName ->
                             DropdownMenuItem(
-                                text = { Text(modelName, color = PaleSilverIvory) },
+                                text = { Text(modelName, color = palette.textPrimary) },
                                 onClick = {
                                     onSelectQuickChatModel(modelName)
                                     modelMenuExpanded = false
@@ -2565,7 +3206,7 @@ private fun FloatingAssistantSettingsDialog(
                 Text(
                     text = "Quick Chat Thinking Level",
                     style = MaterialTheme.typography.labelLarge,
-                    color = HorizonFlare
+                    color = palette.accentFlare
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2578,16 +3219,16 @@ private fun FloatingAssistantSettingsDialog(
                             onClick = { onSelectThinkingLevel(level) },
                             label = { Text(level.displayName) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = RonovaCrimson.copy(alpha = 0.28f),
-                                selectedLabelColor = PaleSilverIvory,
-                                containerColor = ElevatedCrimsonSlate,
-                                labelColor = MutedAsh
+                                selectedContainerColor = palette.accent.copy(alpha = 0.28f),
+                                selectedLabelColor = palette.textPrimary,
+                                containerColor = palette.surfaceElevated,
+                                labelColor = palette.textMuted
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = selected,
-                                borderColor = CrimsonBorderSubtle,
-                                selectedBorderColor = RonovaCrimson
+                                borderColor = palette.borderSubtle,
+                                selectedBorderColor = palette.accent
                             ),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
@@ -2598,8 +3239,8 @@ private fun FloatingAssistantSettingsDialog(
 
                 androidx.compose.material3.OutlinedButton(
                     onClick = onOpenPermissions,
-                    border = BorderStroke(1.dp, CrimsonBorderSubtle),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = HorizonFlare),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.accentFlare),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2619,7 +3260,7 @@ private fun FloatingAssistantSettingsDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = RonovaCrimson, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text("Done")
